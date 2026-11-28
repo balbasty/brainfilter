@@ -25,7 +25,16 @@ jobs:
       matrix:
         # Oldest supported (requires-python) and newest released Python
         python-version: ["3.10", "3.14"]
+        os: [ubuntu-24.04]
+        # String listings and local paths must behave the same everywhere:
+        # one job on each other platform.
+        include:
+          - python-version: "3.12"
+            os: windows-latest
+          - python-version: "3.12"
+            os: macos-latest
     uses: ./.github/workflows/test.yaml
     with:
       tag: ${{ inputs.tag }}
       python-version: ${{ matrix.python-version }}
+      os: ${{ matrix.os }}
