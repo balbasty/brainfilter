@@ -112,9 +112,9 @@ def test_a_string_listing_builds_one_path_object_per_directory(monkeypatch):
     built = []
 
     class Counted(names_module.PurePosixPath):
-        def __init__(self, *args):
+        def __new__(cls, *args):
             built.append(args)
-            super().__init__(*args)
+            return super().__new__(cls, *args)
 
     names_module._directory.cache_clear()
     monkeypatch.setattr(names_module, "PurePosixPath", Counted)
