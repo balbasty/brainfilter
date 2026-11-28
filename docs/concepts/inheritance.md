@@ -204,7 +204,10 @@ events table and not the image, and the `companions` property of a data file
 lists them instead; see
 [Companions and fieldmaps](../tutorials/associated-files.md). A companion is
 a file of its own as well, so a filter that names it (`suffix="events"`)
-selects it with its own sidecars, and not the recordings it describes.
+selects it with its own sidecars, and not the recordings it describes. It
+also brings its subject's `sessions.tsv`, which every kept file of a subject
+needs for the subject to stay valid BIDS; a `scans.tsv` comes only with a
+recording it lists.
 
 ```pycon
 >>> from brainfilter import BidsFilter

@@ -48,10 +48,13 @@ The input is a listing of files; see `BidsFilter.select` for directories.
    of their subject or session, whatever its `acq`. A recording (a data
    file that is not a companion, or a companion recording such as
    `*_physio.tsv.gz`) brings along the metadata and the companions that
-   apply to it; any other data file (`*_events.tsv`, `*_photo.jpg`) its
-   JSON sidecars alone. A `photo`, `headshape` or `markers` file with an
-   `acq` applies only to the recordings with that `acq` label when one of
-   the recordings it would apply to otherwise has it; when none has it,
+   apply to it; any other data file (`*_events.tsv`, `*_photo.jpg`,
+   `*_scans.tsv`) its JSON sidecars and its subject's `*_sessions.tsv`
+   alone. So a `scans.tsv` comes along with a recording it lists, and the
+   `sessions.tsv` with any kept data file of its subject. A `photo`,
+   `headshape` or `markers` file with an `acq` applies only to the
+   recordings with that `acq` label when one of the recordings it would
+   apply to otherwise has it; when none has it,
    the label names what the file shows (`acq-NAS`, the nasion), and is not
    compared. A metadata file applies to a data file from the data file's
    directory up to its dataset root, the nearest directory of the listing
@@ -1732,7 +1735,8 @@ class _Plan:
 
         A recording (see `ParsedPath.has_companions`) brings the metadata
         and the companions that apply to it (`applies_to`); any other data
-        item (`events.tsv`, `photo.jpg`) its JSON sidecars alone. An
+        item (`events.tsv`, `photo.jpg`, `scans.tsv`) its JSON sidecars and
+        its subject's `sessions.tsv` (with its JSON) alone. An
         `acq`-tagged `photo`, `headshape` or `markers` file needs its `acq`
         matched only when `_required` says so, given `all_data`; without
         `all_data`, its `acq` is not compared, which tells as well whether
@@ -1742,6 +1746,10 @@ class _Plan:
             return False
         scopes = self.scopes
         if not d.has_companions:
+            if _is_sessions_table(x):
+                # Every kept file of a subject needs its sessions table:
+                # it makes the `ses-*` folders a valid subject's.
+                return scopes.applies_to(x, d)
             return (
                 x.extension == ".json" and x.suffix is not None
                 and scopes.applies_to(x, d, companions=False)
@@ -1877,6 +1885,14 @@ class _Plan:
             ):
                 kept.add(m.path)
         return sorted(kept)
+
+
+def _is_sessions_table(x: ParsedPath) -> bool:
+    """Whether `x` is a `sessions.tsv` table, or its JSON sidecar."""
+    return (
+        x.suffix == "sessions" and x.extension in (".tsv", ".json")
+        and x.item == x.path
+    )
 
 
 def _same_acq(x: ParsedPath, d: ParsedPath) -> bool:

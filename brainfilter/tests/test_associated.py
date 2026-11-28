@@ -745,4 +745,12 @@ def test_companions_and_sidecars_are_what_the_filter_keeps(memory_store, seed):
         found = set(companions) | set(sidecars)
         assert len(found) == len(companions) + len(sidecars)
         assert found <= kept, (rel, found - kept)
-        assert kept - always <= found, (rel, kept - always - found)
+        extra = kept - always - found
+        if not recording:
+            # A data file that is not a recording keeps its subject's
+            # sessions table, which does not describe it (#72).
+            subject = rel.split("/", 1)[0]
+            sessions = {f"{subject}/{subject}_sessions{ext}"
+                        for ext in (".tsv", ".json")}
+            extra -= sessions
+        assert not extra, (rel, extra)

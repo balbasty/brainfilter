@@ -190,8 +190,11 @@ def search_companions(path: _P) -> _Search:
     a metadata file that is not one of its JSON sidecars, a recording with
     a companion suffix (`physio.tsv.gz`, `blood.tsv`), or a companion file
     (`photo.jpg`, `headshape.pos`, a MEG crosstalk file): the files
-    `BidsFilter` keeps along with `path`, but its sidecars. Nearer
-    directories first, by name within one.
+    `BidsFilter` keeps along with `path`, but its sidecars. (A data file
+    that is not a recording has none; the filter keeps its subject's
+    `sessions.tsv` with it all the same, which describes the subject's
+    sessions rather than the file.) Nearer directories first, by name
+    within one.
     """
     levels = yield from _companion_levels(path)
     return tuple(file for level in levels for file in level)
