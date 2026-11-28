@@ -95,7 +95,9 @@ The input is a listing of files; see `BidsFilter.select` for directories.
    comes along with them; an ignored `participants.tsv` is still read by the
    participants filters, and kept.
 6. Last, the `exclude` patterns remove any kept file but
-   `dataset_description.json`.
+   `dataset_description.json`. A file inside a data file that is a
+   directory is matched on the path of that directory, as `include` is, so
+   the directory is removed whole or not at all.
 
 Combining filters
 -----------------
@@ -666,7 +668,8 @@ class BidsFilter:
         (a string is a glob, a `re.Pattern` a regex; a list is any-of).
         `include` selects data files; `exclude` removes any kept file but
         `dataset_description.json` (in a combination, any file this filter
-        keeps).
+        keeps). Both match a data file that is a directory (`*_meg.ds/`)
+        on its own path, so they keep or remove it whole.
     folders
         Optional top-level folders to keep, among `derivatives`,
         `sourcedata`, `code` and `stimuli`. They are kept whole. `None`
@@ -1686,7 +1689,10 @@ class _Plan:
         if not self.excludes or path in _PROTECTED:
             return None
         if path not in self._exclusions:
-            hits = [bool(leaf.exclude and leaf.exclude(path))
+            # A file inside a data directory is matched as that data file,
+            # which is kept or removed whole (rule 1).
+            target = _data_item(path)
+            hits = [bool(leaf.exclude and leaf.exclude(target))
                     for leaf in self.leaves]
             self._exclusions[path] = hits if any(hits) else None
         return self._exclusions[path]
@@ -1883,6 +1889,13 @@ def _same_acq(x: ParsedPath, d: ParsedPath) -> bool:
     """Whether `d` has the `acq` label of `x`."""
     label, other = x.entities.get("acq"), d.entities.get("acq")
     return None not in (label, other) and same_label("acq", label, other)
+
+
+def _data_item(path: str) -> str:
+    """Return the data item `path` belongs to: a data directory, or itself."""
+    parts = path.split("/")
+    boundary = data_directory(parts)
+    return path if boundary is None else "/".join(parts[:boundary + 1])
 
 
 def _dataset_level(path: str) -> bool:

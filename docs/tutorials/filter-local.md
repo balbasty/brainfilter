@@ -320,6 +320,10 @@ sub-02/ses-1/func/sub-02_ses-1_task-rest_bold.nii.gz
 last, to everything that survived, sidecars included. The only file that
 `exclude` never removes is `dataset_description.json`, because a dataset
 without it is no longer a BIDS dataset.
+A recording that is a directory, such as a CTF MEG `*_meg.ds/` or an
+OME-Zarr `*.ome.zarr/`, is one file to both keywords: they match the path of
+the directory, never the files inside it. So `exclude="*_meg.ds"` removes the
+whole recording, while `exclude="*.meg4"` does not cut a `.meg4` out of it.
 
 ## Combining filters
 
