@@ -137,6 +137,10 @@ keeps every subject but `02`. A file without the entity passes `Not(x)`
 unless `x` keeps such a file, so `Not(Missing)` is `Present`. `Not` goes around
 the whole value (`Not({"01", "02"})`), and works on sidecar and
 participants filters too.
+An empty collection (`sub=[]`, `sub=set()`) is no filter, as `None` is, so
+an empty set computed elsewhere keeps every subject; `Not` of one
+(`sub=Not(set())`) keeps no data file. On a sidecar or participants filter,
+where a list is one value, an empty set is no filter.
 Plain labels may keep their `<key>-` prefix (`"sub-01"` is `"01"`); a
 pattern is matched against the bare label.
 
@@ -467,21 +471,49 @@ def _equal(value: object, expected: object) -> bool:
         return False
 
 
+class _ValueTest:
+    """`value -> bool` for one value of a sidecar or table filter.
+
+    `kind` says how `item` is compared; a class, not a closure, so that a
+    filter pickles.
+    """
+
+    def __init__(self, kind: str, item: object = None) -> None:
+        self.kind = kind
+        self.item = item
+
+    def __call__(self, value: object) -> bool:
+        kind, item = self.kind, self.item
+        if kind == "absent":
+            return value is _ABSENT
+        if kind == "present":
+            return value is not _ABSENT
+        if kind == "null":
+            return value is None
+        if kind == "pattern":
+            return isinstance(value, str) and bool(item(value))  # type: ignore
+        if value is _ABSENT:
+            return False
+        if kind == "test":
+            return _guarded(item, value)  # type: ignore[arg-type]
+        return _equal(value, item)
+
+
 def _value_test(item: object) -> Callable[[object], bool]:
     """Build `value -> bool` for one value of a sidecar or table filter."""
     _refuse_nested_not(item)
     if _is_marker(item, _ABSENT_MARKERS):
-        return lambda value: value is _ABSENT
+        return _ValueTest("absent")
     if _is_marker(item, _PRESENT_MARKERS):
-        return lambda value: value is not _ABSENT
+        return _ValueTest("present")
     if item is None:
-        return lambda value: value is None
+        return _ValueTest("null")
     cond = _as_condition(item)
     if cond is not None:
-        return lambda value: isinstance(value, str) and cond(value)
+        return _ValueTest("pattern", cond)
     if _is_test(item):
-        return lambda value: value is not _ABSENT and _guarded(item, value)
-    return lambda value: value is not _ABSENT and _equal(value, item)
+        return _ValueTest("test", item)
+    return _ValueTest("equal", item)
 
 
 class _ValueMatch:
@@ -613,7 +645,10 @@ class BidsFilter:
     refused among other values: "absent" is `Missing`
     (`datatype=Missing`). `Not(value)` keeps
     what `value` does not (`sub=Not("02")`); a file without the entity
-    passes it unless `value` keeps such a file. A file's subject and
+    passes it unless `value` keeps such a file. An empty collection
+    (`sub=set()`) is no filter either, so it keeps every subject, while
+    `Not` of one keeps no data file: write "no subject" as
+    `sub=Not(set())`. A file's subject and
     session are those its name gives, else those of its `sub-<label>/` and
     `ses-<label>/` folders.
 
