@@ -6,7 +6,6 @@ and `Or` combine conditions; `Globish` and `Regexish` build a single
 condition, or an any-of, from one or several patterns.
 """
 import fnmatch
-import os
 import re
 from functools import reduce
 from pathlib import Path
@@ -196,8 +195,9 @@ class Globish(Condition):
 class Glob(Globish):
     """A glob condition, matched with `fnmatch`.
 
-    A pattern that starts with `/` is anchored at the filesystem root;
-    any other pattern is relative to the current directory when iterated.
+    An absolute pattern (one that starts with `/`, or with a drive on
+    Windows) is anchored at the filesystem root; any other pattern is
+    relative to the current directory when iterated.
     """
 
     def __init__(self, pattern: str | Path) -> None:
@@ -207,9 +207,12 @@ class Glob(Globish):
         if isinstance(pattern, Glob):
             pattern = str(pattern)
         pattern = str(pattern)
-        if pattern[:1] in ("/", os.sep):
-            root = Path("/")
-            pattern = pattern[1:]
+        # An absolute pattern (`/x/*.json`, `C:\\x\\*.json` on Windows) is
+        # iterated from its anchor: `Path.glob` takes relative patterns only.
+        anchor = Path(pattern).anchor
+        if anchor:
+            root = Path(anchor)
+            pattern = str(Path(pattern).relative_to(anchor))
         else:
             root = Path(".")
         self.pattern = pattern

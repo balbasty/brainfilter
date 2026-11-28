@@ -21,7 +21,7 @@ def ds(request):
 
 
 def rel(path, ds):
-    return str(path)[len(str(ds)) + 1:]
+    return path.as_posix()[len(ds.as_posix()) + 1:]
 
 
 @pytest.mark.parametrize("left, name, expected", [

@@ -170,7 +170,7 @@ def test_with_entities_replace_and_keep():
         p.with_entities(ses=None, keep_existing=True).name
         == "sub-01_T1w.nii.gz"
     )
-    assert str(p.with_entities(run=1).parent) == "ds/sub-01/ses-1/anat"
+    assert (p.with_entities(run=1).parent).as_posix() == "ds/sub-01/ses-1/anat"
 
 
 def test_sort_unknown_entities_last():
@@ -230,24 +230,24 @@ def test_with_extension_on_non_bids_name():
 
 def test_with_subject_rewrites_directories():
     p = PureBidsPath(T1W)
-    assert str(p.with_subject("02")) == (
+    assert (p.with_subject("02")).as_posix() == (
         "ds/sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz"
     )
-    assert str(p.with_session("b")) == (
+    assert (p.with_session("b")).as_posix() == (
         "ds/sub-01/ses-b/anat/sub-01_ses-b_T1w.nii.gz"
     )
     # a directory path: only the directories change
-    assert str(PureBidsPath("ds/sub-01/anat").with_subject("02")) == (
+    assert (PureBidsPath("ds/sub-01/anat").with_subject("02")).as_posix() == (
         "ds/sub-02/anat"
     )
     # the path is itself the subject directory
-    assert str(PureBidsPath("ds/sub-01").with_subject("02")) == "ds/sub-02"
+    assert (PureBidsPath("ds/sub-01").with_subject("02")).as_posix() == "ds/sub-02"
     # no subject anywhere: the entity is added, in canonical order
-    assert str(PureBidsPath("ds/task-rest_bold.json").with_subject(3)) == (
+    assert (PureBidsPath("ds/task-rest_bold.json").with_subject(3)).as_posix() == (
         "ds/sub-3_task-rest_bold.json"
     )
     # sub-01 in the path but not in the name: the name is left alone
-    assert str(PureBidsPath("ds/sub-01/sub-01/x.txt").with_subject("02")) == (
+    assert (PureBidsPath("ds/sub-01/sub-01/x.txt").with_subject("02")).as_posix() == (
         "ds/sub-02/sub-02/x.txt"
     )
 
@@ -438,18 +438,18 @@ def test_editors_add_no_entity_to_a_name_that_is_not_a_file(path, edit):
 
 
 def test_editors_still_rename_directories_and_files():
-    assert str(PureBidsPath("ds/sub-01/anat").with_subject("02")) == (
+    assert (PureBidsPath("ds/sub-01/anat").with_subject("02")).as_posix() == (
         "ds/sub-02/anat"
     )
-    assert str(PureBidsPath("ds/sub-01/ses-1").with_session("2")) == (
+    assert (PureBidsPath("ds/sub-01/ses-1").with_session("2")).as_posix() == (
         "ds/sub-01/ses-2"
     )
-    assert str(PureBidsPath("ds/sub-01").with_entities(sub="02")) == "ds/sub-02"
-    assert str(PureBidsPath("ds/README").with_entities({})) == "ds/README"
-    assert str(PureBidsPath("ds/T1w.json").with_session("1")) == (
+    assert (PureBidsPath("ds/sub-01").with_entities(sub="02")).as_posix() == "ds/sub-02"
+    assert (PureBidsPath("ds/README").with_entities({})).as_posix() == "ds/README"
+    assert (PureBidsPath("ds/T1w.json").with_session("1")).as_posix() == (
         "ds/ses-1_T1w.json"
     )
-    assert str(PureBidsPath("ds/sub-01_T1w").with_session("1")) == (
+    assert (PureBidsPath("ds/sub-01_T1w").with_session("1")).as_posix() == (
         "ds/sub-01_ses-1_T1w"
     )
 
