@@ -55,8 +55,9 @@ The input is a listing of files; see `BidsFilter.select` for directories.
    the label names what the file shows (`acq-NAS`, the nasion), and is not
    compared. A metadata file applies to a data file from the data file's
    directory up to its dataset root, the nearest directory of the listing
-   above it that holds a `dataset_description.json`; without one, only the
-   metadata in the data file's own directory applies. These are the files
+   above it that holds a `dataset_description.json` (or the listing root,
+   for `select(..., rooted=True)`); without one, only the metadata in the
+   data file's own directory applies. These are the files
    `path.sidecars` and `path.companions` find.
 3. A metadata file that applies to no data file of the listing at all
    (`beh/*_beh.json` alone, `T1w.json` of a dataset with no `T1w`) is
@@ -707,7 +708,7 @@ class BidsFilter:
     companion files come along with the data files that are kept. A data
     file's sidecars are the ones `path.sidecars` finds, so a listing without
     a `dataset_description.json` inherits nothing from above a data file's
-    own directory.
+    own directory, unless `select` is told the listing is `rooted`.
     The filter sees only what it walks or selects: walked from a folder
     inside a dataset, it finds no `dataset_description.json` above it, so
     walk from the dataset root (or a nested dataset with its own
@@ -974,7 +975,9 @@ class BidsFilter:
         return _evaluate(self._node, values) is not False
 
     # -- listings ------------------------------------------------------------
-    def select(self, paths: Iterable[T], root: object = None) -> list[T]:
+    def select(
+        self, paths: Iterable[T], root: object = None, *, rooted: bool = False,
+    ) -> list[T]:
         """Return the subset of `paths` to keep, sorted by relative path.
 
         The paths should be files, as `walk` lists them. A directory cannot
@@ -1003,6 +1006,16 @@ class BidsFilter:
             path objects are made relative to it first.
         root
             The dataset root the path objects are under.
+        rooted
+            Whether the paths are relative to a dataset root, whether or not
+            its `dataset_description.json` is in the listing: a partial
+            listing (one subject's files, a page of a listing) then inherits
+            and judges metadata as the whole dataset would, as if the
+            description were listed. It is not added to the result. A
+            nested `dataset_description.json` of the listing is still the
+            root of the tree below it. By default, inheritance stops at the
+            nearest `dataset_description.json` of the listing, and without
+            one only the metadata in a data file's own directory applies.
 
         Returns
         -------
@@ -1054,7 +1067,7 @@ class BidsFilter:
         if self._reads_participants:
             assert base is not None
             subjects = self._subject_sets(self._participants(base, None))
-        plan = _Plan(self, items, ignore, subjects)
+        plan = _Plan(self, items, ignore, subjects, rooted=rooted)
         contents = {rel: _read_json(items[rel]) for rel in plan.reads}
         return [items[rel] for rel in plan.finish(contents)]
 
@@ -1593,6 +1606,7 @@ class _Plan:
         paths: Iterable[str],
         ignore: _BidsIgnore | None = None,
         subjects: list[set[str] | None] | None = None,
+        rooted: bool = False,
     ) -> None:
         self.filter = f
         self.leaves = f._leaves
@@ -1609,7 +1623,7 @@ class _Plan:
         self.ignored_meta: set[str] = set()
         self.kept: set[str] = set()
         self.ignore = ignore
-        self.scopes = _Scopes()
+        self.scopes = _Scopes(rooted)
         self.required: dict[str, bool] = {}       # see `_required`
         self.tagged: set[str] = set()             # see `unsure`
         self.listed = list(paths)
@@ -1937,11 +1951,12 @@ class _Scopes:
     directory up to its dataset root: the nearest of those directories that
     holds a `dataset_description.json`. Without one, only the data file's
     own directory counts. This is the search `path.sidecars` makes, on the
-    listing instead of the store.
+    listing instead of the store. With `rooted`, the listing root is a
+    dataset root, listed or not.
     """
 
-    def __init__(self) -> None:
-        self.roots: set[PurePosixPath] = set()
+    def __init__(self, rooted: bool = False) -> None:
+        self.roots: set[PurePosixPath] = {PurePosixPath()} if rooted else set()
         self._cache: dict[PurePosixPath, tuple] = {}
 
     def note(self, path: str) -> None:

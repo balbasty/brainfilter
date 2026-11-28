@@ -256,6 +256,10 @@ the sidecars up there are neither read for its values nor kept with it.
 Such a sidecar is not kept on its own either: outside every dataset root, a
 metadata file is kept only when it applies to a kept recording in its own
 folder.
+A partial listing, such as one subject's files or one page of a store's
+listing, often has no `dataset_description.json` even though its paths are
+relative to the dataset root. Say so with `select(listing, rooted=True)`: the
+listing root is then the dataset root, as if its description were listed.
 
 The filter sees only the folder it walks from. Walking from a folder inside a
 dataset, such as `sub-01/`, finds no `dataset_description.json` in the listing

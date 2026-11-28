@@ -760,3 +760,66 @@ def test_a_range_is_any_of_on_an_index_entity():
 def test_a_string_is_one_label():
     assert _images(BidsFilter(acq="fse")) == _images(BidsFilter(acq={"fse"}))
     assert _images(BidsFilter(acq=b"fse")) == set()
+
+
+# -- a listing rooted at a dataset root without its description --------------------
+
+PARTIAL = [
+    "T1w.json",
+    "sub-01/sub-01_T1w.json",
+    "sub-01/anat/sub-01_T1w.json",
+    "sub-01/anat/sub-01_T1w.nii.gz",
+    "sub-02/anat/sub-02_T1w.nii.gz",
+]
+
+
+def test_a_listing_without_a_description_inherits_nothing_by_default():
+    assert BidsFilter(sub="01").select(PARTIAL) == [
+        "sub-01/anat/sub-01_T1w.json", "sub-01/anat/sub-01_T1w.nii.gz",
+    ]
+    assert BidsFilter(sub="01").select(PARTIAL, rooted=False) == (
+        BidsFilter(sub="01").select(PARTIAL)
+    )
+
+
+@pytest.mark.parametrize("f", [
+    BidsFilter(), BidsFilter(sub="01"), BidsFilter(sub="02"),
+    BidsFilter(acq="x"), BidsFilter(datatype="func"), BidsFilter(suffix="T1w"),
+    BidsFilter(sub="01") | BidsFilter(sub="02"), ~BidsFilter(sub="01"),
+    BidsFilter(exclude="T1w.json"),
+])
+def test_rooted_selects_as_if_the_description_were_listed(f):
+    described = f.select(["dataset_description.json", *PARTIAL])
+    assert f.select(PARTIAL, rooted=True) == [
+        p for p in described if p != "dataset_description.json"
+    ]
+
+
+def test_rooted_keeps_the_sidecars_above_a_data_file():
+    assert BidsFilter(sub="01").select(PARTIAL, rooted=True) == [
+        "T1w.json", "sub-01/anat/sub-01_T1w.json",
+        "sub-01/anat/sub-01_T1w.nii.gz", "sub-01/sub-01_T1w.json",
+    ]
+
+
+def test_rooted_still_honours_a_nested_description():
+    listing = [*PARTIAL, "sub-01/dataset_description.json"]
+    kept = BidsFilter(sub="01").select(listing, rooted=True)
+    # sub-01 is a dataset of its own: what is above it does not apply to it
+    assert "T1w.json" not in kept
+    assert "sub-01/sub-01_T1w.json" in kept
+    # sub-02 inherits from the listing root
+    assert "T1w.json" in BidsFilter(sub="02").select(listing, rooted=True)
+
+
+def test_rooted_reads_the_same_sidecars_as_a_described_listing(tmp_path):
+    root = BidsPath(str(tmp_path / "partial"))
+    _write(root, {**ROOTLESS, **DESCRIPTION})
+    listing = [p for p in root.rglob("*") if p.is_file()
+               and p.name != "dataset_description.json"]
+    f = BidsFilter(RepetitionTime=2)
+    assert _data(f.select(listing, root=root), root) == set()
+    assert _data(f.select(listing, root=root, rooted=True), root) == {
+        "sub-01/func/sub-01_task-rest_bold.nii.gz",
+        "sub-02/func/sub-02_task-rest_bold.nii.gz",
+    }

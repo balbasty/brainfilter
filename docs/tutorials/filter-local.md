@@ -567,6 +567,21 @@ Two details apply to `select()`: it expects files, so a list that includes
 directories must be reduced with `is_file()` first, and it returns the result
 sorted by relative path.
 
+Sidecars are inherited up to the nearest `dataset_description.json` of the
+listing. A partial listing (one subject's files, one page of an API listing)
+often has none, so pass `rooted=True` to treat its root as the dataset root:
+
+```pycon
+>>> listing = [
+...     "task-rest_bold.json",
+...     "sub-01/func/sub-01_task-rest_bold.nii.gz",
+... ]
+>>> BidsFilter(sub="01").select(listing)
+['sub-01/func/sub-01_task-rest_bold.nii.gz']
+>>> BidsFilter(sub="01").select(listing, rooted=True)
+['sub-01/func/sub-01_task-rest_bold.nii.gz', 'task-rest_bold.json']
+```
+
 Most filters only look at names, so they work on plain strings. The others
 need something to read. A filter on participants reads `participants.tsv`
 under `root`, a filter on sidecar values reads the sidecars of the listing,
