@@ -173,7 +173,15 @@ import json
 import pathlib
 import re
 import typing
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import TypeVar
 
@@ -189,8 +197,9 @@ from brainfilter._names import (
     SORTED_ENTITIES,
     TOP_LEVEL_FILES,
     ParsedPath,
+    _parse_parts,
     acq_required,
-    applies_to,
+    applies_by_name,
     data_directory,
     index_value,
     is_acq_tagged,
@@ -944,7 +953,7 @@ class BidsFilter:
         `partial` (for a metadata file that applies to no data file), an
         entity filter on an entity it does not have passes if it is lenient.
         """
-        ent = _with_directory_entities(name)
+        ent = _with_directory_entities(name) if self.entities else {}
         for key, match in self.entities.items():
             label = ent.get(key)
             if label is None and partial:
@@ -983,6 +992,13 @@ class BidsFilter:
         `derivatives`, ...) are skipped, but any other one (a folder inside
         `derivatives/`, say) is treated as a file. So filter the output of
         `root.rglob("*")` on `is_file()` first.
+
+        A listing of relative strings is read as it is: each path is
+        split once, and no path object is built for it. The files of the
+        subject and session folders that the filters on their labels (and
+        on `participants.tsv`) leave out are set aside without being
+        parsed, as `walk` leaves those folders out, unless a metadata file
+        above one of them may depend on it.
 
         Most filters need nothing but the names. The others read files:
 
@@ -1054,9 +1070,95 @@ class BidsFilter:
         if self._reads_participants:
             assert base is not None
             subjects = self._subject_sets(self._participants(base, None))
-        plan = _Plan(self, items, ignore, subjects)
+        plan = self._plan_pruned(items, ignore, subjects)
         contents = {rel: _read_json(items[rel]) for rel in plan.reads}
         return [items[rel] for rel in plan.finish(contents)]
+
+    def _plan_pruned(
+        self,
+        paths: Iterable[str],
+        ignore: _BidsIgnore | None,
+        subjects: list[set[str] | None] | None,
+    ) -> _Plan:
+        """Plan a selection, leaving out the folders the filters rule out.
+
+        The paths of a subject or session folder that the filters on its
+        labels (and on `participants.tsv`) leave out are set aside, as a
+        walk prunes them, and the plan sorts the others alone. A pruned
+        folder is put back when a metadata file above it may depend on it
+        (`_Plan.unsure`, as in `walk`), so the result is what the whole
+        listing gives. A name that gives another subject or session than
+        its folder (not valid BIDS) is never set aside: it is judged on its
+        name, as the whole listing judges it.
+        """
+        state = _Walk()
+        state.subjects = subjects
+        holds: dict[tuple[str, ...], bool] = {}
+        listed: list[str] = []
+        pruned: dict[str, list[str]] = {}
+        kept_whole: set[str] = set()    # folders with a name that disagrees
+        for path in paths:
+            folder, agrees = self._pruned_folder(path, state, holds)
+            if folder is None:
+                listed.append(path)
+                continue
+            pruned.setdefault(folder, []).append(path)
+            if not agrees:
+                kept_whole.add(folder)
+        for folder in kept_whole:
+            # Not pruned at all: its other files (a `dataset_description.json`
+            # among them) decide how the disagreeing name is judged.
+            listed.extend(pruned.pop(folder))
+        plan = _Plan(self, listed, ignore, subjects)
+        if not pruned:
+            return plan
+        unsure = plan.unsure(list(pruned))
+        added = False
+        for folder in sorted(pruned):
+            if not _above_any(unsure, folder):
+                continue
+            unsure = plan.settle(unsure, pruned[folder])
+            listed.extend(pruned[folder])
+            added = True
+        if added:
+            plan = _Plan(self, listed, ignore, subjects)
+        return plan
+
+    def _pruned_folder(
+        self, path: str, state: _Walk, holds: dict[tuple[str, ...], bool],
+    ) -> tuple[str | None, bool]:
+        """Return the pruned subject or session folder `path` is in, or `None`.
+
+        And whether the file's name agrees with the folder: it gives no
+        other subject (session) label than the folder's, as far as a quick
+        look at its text tells. `holds` caches, per folder, whether the
+        filters may keep a file of it (`_may_hold`).
+        """
+        parts = path.split("/", 2)
+        if len(parts) < 2 or not _is_entity_directory(parts[0], "sub"):
+            return None, True
+        sub = parts[0][4:]
+        depth = None
+        key = (parts[0],)
+        if key not in holds:
+            holds[key] = self._may_hold(parts[0], "sub", state)
+        if not holds[key]:
+            depth = 1
+        elif len(parts) > 2 and _is_entity_directory(parts[1], "ses"):
+            key = (parts[0], parts[1])
+            if key not in holds:
+                holds[key] = self._may_hold(parts[1], "ses", state, (parts[0],))
+            if not holds[key]:
+                depth = 2
+        if depth is None:
+            return None, True
+        parts = path.split("/")
+        boundary = data_directory(parts)
+        name = parts[-1] if boundary is None else parts[boundary]
+        agrees = _labelled_as(name, "sub", sub) and (
+            depth == 1 or _labelled_as(name, "ses", parts[1][4:])
+        )
+        return "/".join(parts[:depth]), agrees
 
     def walk(self, root: object) -> list[BidsPath]:
         """List a dataset and return the files to keep, sorted.
@@ -1482,7 +1584,7 @@ def _shown_option(value: object) -> str:
 
 
 def _evaluate(
-    node: object, values: list[bool | None], negation: bool | None = None,
+    node: object, values: Sequence[bool | None], negation: bool | None = None,
 ) -> bool | None:
     """Evaluate an expression of `_Combined` on the answers of its filters.
 
@@ -1552,8 +1654,10 @@ class _Walk:
 
 def _above_any(metadata: list[ParsedPath], directory: str) -> bool:
     """Whether a metadata file is in an ancestor of `directory`."""
-    parents = PurePosixPath(directory).parents
-    return any(m.directory in parents for m in metadata)
+    parents = _ancestry(directory if _is_normal(directory) else str(
+        PurePosixPath(directory)
+    ))[1:]
+    return any(str(m.directory) in parents for m in metadata)
 
 
 class _Plan:
@@ -1617,16 +1721,25 @@ class _Plan:
             self._sort(path)
         # The answers of each filter on every data item the expression may
         # keep, `None` where only its sidecar can tell.
-        self.answers: dict[str, list[bool | None]] = {}
-        for item, d in self.data.items():
-            if not self.members.get(item):
-                continue
-            answers = [
-                leaf._by_name(d, subjects)
-                for leaf, subjects in zip(self.leaves, self.subjects)
-            ]
-            if _evaluate(self.node, answers) is not False:
-                self.answers[item] = answers
+        self.answers: dict[str, tuple[bool | None, ...]] = {}
+        if self.node == 0:
+            # One filter (the common case): its answer is the expression's.
+            leaf, subjects = self.leaves[0], self.subjects[0]
+            for item, d in self.data.items():
+                if self.members.get(item):
+                    answer = leaf._by_name(d, subjects)
+                    if answer is not False:
+                        self.answers[item] = (answer,)
+        else:
+            for item, d in self.data.items():
+                if not self.members.get(item):
+                    continue
+                answers = tuple([
+                    leaf._by_name(d, subjects)
+                    for leaf, subjects in zip(self.leaves, self.subjects)
+                ])
+                if _evaluate(self.node, answers) is not False:
+                    self.answers[item] = answers
         self.passed = set(self.answers)
         # The sidecars are read for a data item whose fate they decide, and,
         # with an `exclude`, wherever a filter's answer is open: which
@@ -1691,7 +1804,7 @@ class _Plan:
             self._exclusions[path] = hits if any(hits) else None
         return self._exclusions[path]
 
-    def _keeps(self, answers: list[bool | None], path: str) -> bool:
+    def _keeps(self, answers: Sequence[bool | None], path: str) -> bool:
         """Whether the expression keeps `path`, given the filters' answers.
 
         Each filter whose `exclude` names the file answers `False`.
@@ -1721,7 +1834,7 @@ class _Plan:
         """
         if x.path not in self.required:
             self.required[x.path] = acq_required(
-                x, all_data.get(x.directory, ()), self.scopes.applies_to
+                x, all_data.get(str(x.directory), ()), self.scopes.applies_to
             )
         return self.required[x.path]
 
@@ -1789,7 +1902,7 @@ class _Plan:
             if any(
                 d.has_companions and not _same_acq(x, d)
                 and scopes.applies_to(x, d, acq=False)
-                for d in passed.get(x.directory, ())
+                for d in passed.get(str(x.directory), ())
             ):
                 candidates.append(x)
                 self.tagged.add(x.path)
@@ -1833,7 +1946,7 @@ class _Plan:
         """Return the kept paths, sorted, given the sidecars in `reads`."""
         kept = {path for path in self.kept if self._kept_anyway(path)}
         # The kept data items, with the answers of each filter on them.
-        passed: dict[str, list[bool | None]] = {}
+        passed: dict[str, Sequence[bool | None]] = {}
         for item, answers in self.answers.items():
             if item in self.chains:
                 chain = [contents[r] for r in self.chains[item]]
@@ -1848,8 +1961,11 @@ class _Plan:
                 p for p in self.members[item] if self._keeps(answers, p)
             )
         scopes = self.scopes
-        kept_data = scopes.index(self.data[item] for item in passed)
         all_data = scopes.index(self.data.values())
+        kept_data = (
+            all_data if passed.keys() == self.data.keys()
+            else scopes.index(self.data[item] for item in passed)
+        )
         self.required.clear()
 
         def brought(x: ParsedPath, path: str) -> bool:
@@ -1857,7 +1973,7 @@ class _Plan:
             return any(
                 self._relates(x, d, all_data)
                 and self._keeps(passed[d.item], path)
-                for d in kept_data.get(x.directory, ())
+                for d in kept_data.get(str(x.directory), ())
             )
 
         # A companion (`events.tsv`, `physio.tsv.gz`, `photo.jpg`) follows
@@ -1885,9 +2001,35 @@ def _same_acq(x: ParsedPath, d: ParsedPath) -> bool:
     return None not in (label, other) and same_label("acq", label, other)
 
 
+def _labelled_as(name: str, key: str, label: str) -> bool:
+    """Whether a file name has no `key` entity, or `key-<label>` exactly.
+
+    A quick test on the text, which may answer `False` for a name that has
+    the label (the entity twice in the name, or inside another label): the
+    caller then parses the name.
+    """
+    entity = key + "-"
+    count = name.count(entity)
+    if not count:
+        return True
+    if count > 1:
+        return False
+    start = name.index(entity)
+    if start and name[start - 1] != "_":
+        return False
+    start += len(entity)
+    end = start + len(label)
+    return name[start:end] == label and name[end:end + 1] in ("_", ".")
+
+
+def _hidden(path: str) -> bool:
+    """Whether a normal path has a part that starts with a dot."""
+    return path.startswith(".") or "/." in path
+
+
 def _dataset_level(path: str) -> bool:
     """Whether a file `_classify` keeps is a dataset-level file (rule 4)."""
-    parts = PurePosixPath(path).parts
+    parts = _parts(path)
     return len(parts) == 1 or parts[0] == "phenotype"
 
 
@@ -1900,7 +2042,7 @@ def _classify(
     kept whatever the filters, `("skip", None)` for one never kept. Whether
     `.bidsignore` names the file is not asked here.
     """
-    parts = PurePosixPath(path).parts
+    parts = _parts(path)
     if not parts:
         return "skip", None
     if path in TOP_LEVEL_FILES:
@@ -1908,12 +2050,18 @@ def _classify(
     # Names inside a data directory (`.zattrs`) belong to the data
     boundary = data_directory(parts)
     named = parts if boundary is None else parts[:boundary + 1]
-    if any(p.startswith(".") for p in named) or _is_bids_directory(parts):
+    if (
+        any(p.startswith(".") for p in named) if not isinstance(parts, list)
+        else _hidden("/".join(named) if boundary is not None else path)
+    ) or _is_bids_directory(parts):
         return "skip", None
     top = parts[0]
     if len(parts) > 1 and top in OPTIONAL_FOLDERS:
         return ("keep" if top in folders else "skip"), None
-    name = parse_path(path)
+    if isinstance(parts, list):     # a normal path: split already
+        name = _parse_parts(path, parts, boundary)
+    else:
+        name = parse_path(path)
     if top.startswith("sub-") and len(parts) > 1:
         # A companion (`events.tsv`, `photo.jpg`, a MEG crosstalk file) is
         # a data file too; its JSON sidecar (`events.json`) is metadata.
@@ -1938,39 +2086,48 @@ class _Scopes:
     holds a `dataset_description.json`. Without one, only the data file's
     own directory counts. This is the search `path.sidecars` makes, on the
     listing instead of the store.
+
+    Directories are keyed by their string (`.` at the listing root), which
+    hashes once, rather than by path objects: a listing of 200,000 files
+    asks this about each of them several times.
     """
 
     def __init__(self) -> None:
-        self.roots: set[PurePosixPath] = set()
-        self._cache: dict[PurePosixPath, tuple] = {}
+        self.roots: set[str] = set()
+        self._cache: dict[str, tuple[tuple[str, ...], str | None]] = {}
 
     def note(self, path: str) -> None:
         """Record a listed file, if it is a `dataset_description.json`."""
         if path.rpartition("/")[2] == _DESCRIPTION:
-            self.roots.add(PurePosixPath(path).parent)
+            parent = path.rpartition("/")[0] or "."
+            if not _is_normal(path):
+                parent = str(PurePosixPath(path).parent)
+            self.roots.add(parent)
             self._cache.clear()
 
     def scope(
-        self, directory: PurePosixPath
-    ) -> tuple[tuple[PurePosixPath, ...], PurePosixPath | None]:
+        self, directory: PurePosixPath | str
+    ) -> tuple[tuple[str, ...], str | None]:
         """Return the directories inheritance reaches from `directory`.
 
         Nearest first, with the dataset root they end at (`None` without
-        one).
+        one), as the keys of `index`.
         """
-        if directory not in self._cache:
+        key = str(directory)
+        cached = self._cache.get(key)
+        if cached is None:
             reached = []
             found = None
-            for parent in (directory, *directory.parents):
+            for parent in _ancestry(key):
                 reached.append(parent)
                 if parent in self.roots:
                     found = parent
                     break
-            self._cache[directory] = (
+            cached = self._cache[key] = (
                 (tuple(reached), found) if found is not None
-                else ((directory,), None)
+                else ((key,), None)
             )
-        return self._cache[directory]
+        return cached
 
     def applies_to(
         self, meta: ParsedPath, data: ParsedPath, companions: bool = True,
@@ -1978,16 +2135,20 @@ class _Scopes:
     ) -> bool:
         """Whether `meta` applies to `data` within the data file's dataset."""
         dirs, root = self.scope(data.directory)
-        if meta.directory not in dirs:
+        if str(meta.directory) not in dirs:
             return False
-        if root is not None and root.parts:
+        if root is not None and root != ".":
             # Judged relative to the dataset root, as `path.sidecars` does.
             meta, data = _rerooted(meta, root), _rerooted(data, root)
-        return applies_to(meta, data, companions=companions, acq=acq)
+        # `meta` is in a directory inheritance reaches from `data`'s.
+        return applies_by_name(meta, data, companions, acq)
 
-    def index(self, data: Iterable[ParsedPath]) -> dict:
-        """Index data items by every directory inheritance reaches them from."""
-        by_dir: dict[PurePosixPath, list[ParsedPath]] = {}
+    def index(self, data: Iterable[ParsedPath]) -> dict[str, list[ParsedPath]]:
+        """Index data items by every directory inheritance reaches them from.
+
+        Look a directory up by its string (`by_dir.get(str(directory))`).
+        """
+        by_dir: dict[str, list[ParsedPath]] = {}
         for d in data:
             for parent in self.scope(d.directory)[0]:
                 by_dir.setdefault(parent, []).append(d)
@@ -1998,10 +2159,28 @@ class _Scopes:
         relation: Callable[[ParsedPath, ParsedPath], bool],
     ) -> bool:
         """Whether `relation(meta, d)` holds for a data item `d` of an `index`."""
-        return any(relation(meta, d) for d in by_dir.get(meta.directory, ()))
+        return any(
+            relation(meta, d) for d in by_dir.get(str(meta.directory), ())
+        )
 
 
-def _rerooted(name: ParsedPath, root: PurePosixPath) -> ParsedPath:
+def _ancestry(directory: str) -> tuple[str, ...]:
+    """Return a directory string and its parents', nearest first.
+
+    As `PurePosixPath` prints them: `a/b`, `a`, `.`.
+    """
+    if directory == ".":
+        return (directory,)
+    if directory.startswith("/"):
+        path = PurePosixPath(directory)
+        return (directory, *map(str, path.parents))
+    parts = directory.split("/")
+    return (directory, *(
+        "/".join(parts[:i]) or "." for i in range(len(parts) - 1, -1, -1)
+    ))
+
+
+def _rerooted(name: ParsedPath, root: str) -> ParsedPath:
     """Parse a path again, relative to a dataset root below the listing's."""
     return parse_path(PurePosixPath(name.path).relative_to(root).as_posix())
 
@@ -2018,12 +2197,12 @@ def _sidecar_chains(
     entities. `meta` may hold data items too: a `coordsystem.json` is the
     sidecar of the one below it.
     """
-    by_dir: dict[PurePosixPath, list[ParsedPath]] = {}
+    by_dir: dict[str, list[ParsedPath]] = {}
     for m in meta:
         if m.extension == ".json" and m.suffix is not None:
-            by_dir.setdefault(m.directory, []).append(m)
+            by_dir.setdefault(str(m.directory), []).append(m)
     for sidecars in by_dir.values():
-        sidecars.sort(key=lambda m: (-len(m.entities), PurePosixPath(m.path).name))
+        sidecars.sort(key=lambda m: (-len(m.entities), m.path.rpartition("/")[2]))
     chains = {}
     for d in data:
         chain = []
@@ -2135,16 +2314,43 @@ def _with_directory_entities(name: ParsedPath) -> dict:
     entity, the name wins.
     """
     entities = dict(name.entities)
-    parts = PurePosixPath(name.path).parts[:-1]
+    parts = name.path.split("/", 2)[:-1]     # the two folders it may be in
+    if "" in parts or "." in parts:
+        parts = list(PurePosixPath(name.path).parts[:-1])
     if parts and _is_entity_directory(parts[0], "sub"):
-        entities.setdefault("sub", parse_name(parts[0]).entities["sub"])
+        entities.setdefault("sub", parts[0][4:])
         if len(parts) > 1 and _is_entity_directory(parts[1], "ses"):
-            entities.setdefault("ses", parse_name(parts[1]).entities["ses"])
+            entities.setdefault("ses", parts[1][4:])
     return entities
 
 
+def _is_normal(path: str) -> bool:
+    """Whether a relative path string is as `PurePosixPath` would print it.
+
+    It has no empty part (`a//b`, `/a`, `a/`) and no `.` part (`./a`).
+    """
+    return not (
+        not path or path[0] == "/" or path[-1] == "/" or "//" in path
+        or path == "." or path.startswith("./") or path.endswith("/.")
+        or "/./" in path
+    )
+
+
+def _parts(path: str) -> list[str] | tuple[str, ...]:
+    """`PurePosixPath(path).parts`, by a split when the path is normal."""
+    parts = path.split("/")
+    if "" in parts or "." in parts:
+        return PurePosixPath(path).parts
+    return parts
+
+
+@lru_cache(maxsize=1 << 14)
 def _is_entity_directory(name: str, key: str) -> bool:
-    """Whether `name` is a `<key>-<label>` directory (`sub-01`, `ses-1`)."""
+    """Whether `name` is a `<key>-<label>` directory (`sub-01`, `ses-1`).
+
+    Its label is then `name[len(key) + 1:]`. Cached: a listing repeats its
+    folder names.
+    """
     parsed = parse_name(name)
     return (
         parsed.suffix is None and not parsed.extension
@@ -2158,12 +2364,14 @@ def _is_bids_directory(parts: tuple[str, ...]) -> bool:
     These are the top-level `sub-<label>`, `phenotype` and optional folders,
     and `sub-<label>/ses-<label>` and the datatype directories below them.
     """
+    if len(parts) > 3:
+        return False
     subject = _is_entity_directory(parts[0], "sub")
     if len(parts) == 1:
         return (
             subject or parts[0] == "phenotype" or parts[0] in OPTIONAL_FOLDERS
         )
-    if not subject or len(parts) > 3:
+    if not subject:
         return False
     session = _is_entity_directory(parts[1], "ses")
     if len(parts) == 2:
@@ -2498,6 +2706,8 @@ def _walk_tree(
 def _relative(path: object, root: object) -> str:
     """Return `path` relative to `root` (if given), `/`-separated."""
     if isinstance(path, str) and root is None:
+        if _is_normal(path):
+            return path         # already in the form `PurePosixPath` gives
         return PurePosixPath(path).as_posix()
     if root is not None:
         if isinstance(root, str):

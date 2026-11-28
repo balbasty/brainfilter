@@ -3,6 +3,13 @@ import sys
 import pytest
 
 
+def pytest_configure(config):
+    # here rather than in pyproject.toml: the tests also run installed
+    config.addinivalue_line(
+        "markers", "slow: a benchmark, skipped unless BRAINFILTER_BENCHMARK=1"
+    )
+
+
 @pytest.fixture
 def anyio_backend():
     """Run the async tests on asyncio (bagof-paths' bridge needs it)."""
