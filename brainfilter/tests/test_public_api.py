@@ -31,6 +31,18 @@ PUBLIC = [
     "TransactionError",
     "Version",
     "__version__",
+    "names",
+]
+
+# The public lexical API: `from brainfilter import names`.
+NAMES = [
+    "DATATYPES",
+    "INDEX_ENTITIES",
+    "OPTIONAL_FOLDERS",
+    "ParsedPath",
+    "TOP_LEVEL_FILES",
+    "applies_to",
+    "parse_path",
 ]
 
 
@@ -43,6 +55,19 @@ def test_each_name_imports_from_the_top(name):
     namespace = {}
     exec(f"from brainfilter import {name}", namespace)
     assert namespace[name] is getattr(brainfilter, name)
+
+
+def test_names_lists_the_lexical_api():
+    from brainfilter import _names, names
+
+    assert sorted(names.__all__) == sorted(NAMES)
+    for name in NAMES:
+        assert getattr(names, name) is getattr(_names, name)
+    # shown under the public module, and kept out of the top level
+    assert names.ParsedPath.__module__ == "brainfilter.names"
+    assert names.parse_path.__module__ == "brainfilter.names"
+    for name in NAMES:
+        assert not hasattr(brainfilter, name)
 
 
 def test_top_level_names_are_the_submodules_own():
@@ -130,7 +155,8 @@ def test_cross_references_name_top_level_names():
         for target in CROSS_REFERENCE.findall(doc)
     }
     assert targets
-    assert {t for t in targets if t.split(".", 1)[1] not in PUBLIC} == set()
+    public = {*PUBLIC, *(f"names.{name}" for name in NAMES)}
+    assert {t for t in targets if t.split(".", 1)[1] not in public} == set()
 
 
 def test_the_check_catches_a_submodule_import():

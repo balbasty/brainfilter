@@ -22,6 +22,7 @@ nav = [
   {"API reference" = [
     {"Paths" = "api/paths.md"},
     {"Filtering" = "api/filtering.md"},
+    {"Names" = "api/names.md"},
     {"Transactions and errors" = "api/transactions.md"},
     {"Tables and versions" = "api/tables.md"},
   ]},

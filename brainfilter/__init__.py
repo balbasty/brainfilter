@@ -5,7 +5,11 @@ The public API is importable from here:
 ```python
 from brainfilter import AsyncBidsPath, BidsPath, BidsFilter, PureBidsPath
 ```
+
+The lexical rules the filter reads names with are in `brainfilter.names`
+(`from brainfilter import names`).
 """
+from brainfilter import names
 from brainfilter.bidspath import (
     AsyncBidsPath,
     BidsEntities,
@@ -44,6 +48,7 @@ __all__ = [
     "TransactionError",
     "Version",
     "__version__",
+    "names",
 ]
 
 # Show exported names as `brainfilter.X` (in reprs and tracebacks), not

@@ -541,8 +541,10 @@ def datatype_of(parts: Sequence[str]) -> str | None:
 class ParsedPath(NamedTuple):
     """The BIDS components of a path, relative to its dataset root.
 
-    For a file inside a directory-shaped data file (`sub-01_meg.ds/x`, see
-    `data_directory`), every component but `path` is that data file's.
+    For a file inside a directory-shaped data file (`sub-01_meg.ds/x`: a
+    BIDS file name with an extension the schema gives to directories,
+    `.ds`, `.mefd`, `.ome.zarr`, or with no extension directly in a
+    datatype directory), every component but `path` is that data file's.
     """
 
     path: str
@@ -564,9 +566,11 @@ class ParsedPath(NamedTuple):
     def is_metadata(self) -> bool:
         """Whether the name is a metadata file (`.json`, `.tsv`, ...).
 
+        The extensions of metadata are `.json`, `.tsv`, `.bval` and `.bvec`.
         A `.tsv` file whose suffix is a data suffix (`beh`, `motion`,
-        `blood`; see `TABULAR_DATA_SUFFIXES`) is data, not metadata, and so
-        is every file inside a directory-shaped data file.
+        `blood`) is data, not metadata, and so is every file inside a
+        directory-shaped data file. A companion table (`events.tsv`) is
+        metadata too: see `is_companion`.
         """
         return is_metadata(self.suffix, self.extension)
 
@@ -575,8 +579,9 @@ class ParsedPath(NamedTuple):
         """Whether the name is a companion file (`photo.jpg`, ...).
 
         A file that is not metadata but describes recordings without being
-        one; see `is_companion_file`. Never a file inside a directory-shaped
-        data file.
+        one: a `photo`, `headshape` or `markers` file, or a MEG
+        fine-calibration or crosstalk file. Never a file inside a
+        directory-shaped data file.
         """
         if self.item != self.path:
             return False
@@ -586,8 +591,14 @@ class ParsedPath(NamedTuple):
     def is_companion(self) -> bool:
         """Whether the data item is a companion (`events.tsv`, `photo.jpg`).
 
-        See `is_companion`. Never a file inside a directory-shaped data
-        file.
+        A file of its own that describes other files: one whose suffix is
+        a companion suffix (`events`, `channels`, `scans`, `sessions`,
+        `physio`, `photo`, ...), but not the JSON sidecar of one
+        (`events.json`) nor a gradient table, or a MEG fine-calibration or
+        crosstalk file. A `coordsystem.json` is the companion itself. A
+        filter treats a companion as a data file, and keeps it with the
+        recordings it applies to as well. Never a file inside a
+        directory-shaped data file.
         """
         if self.item != self.path:
             return False
@@ -597,7 +608,10 @@ class ParsedPath(NamedTuple):
     def has_companions(self) -> bool:
         """Whether the data item is a recording, which has companions.
 
-        See `has_companions`; a directory-shaped data file is one.
+        A BIDS file name (a suffix, and entities or an extension) that is
+        neither metadata (`events.tsv`, `coordsystem.json`) nor a companion
+        file (`photo.jpg`, a MEG crosstalk file). A directory-shaped data
+        file is one, and so is a companion recording (`physio.tsv.gz`).
         """
         return has_companions(self.suffix, self.extension, self.entities)
 
@@ -726,21 +740,20 @@ def applies_to(
       label (index entities, such as `run`, compare by number: `run-1` is
       `run-01`);
     - its suffix is the data file's suffix, or (when `companions` is true)
-      a companion suffix (`events`, `scans`, `sessions`, `physio`, ...; see
-      `COMPANION_SUFFIXES`);
+      a companion suffix (`events`, `scans`, `sessions`, `physio`, ...);
     - if it is in a datatype directory, the data file is in one of the
       same datatype.
 
     A companion may also have an entity that the data file lacks, when that
     entity names the companion's own space or recording (`space`,
-    `recording`; see `COMPANION_ONLY_ENTITIES`): `sub-01_space-CapTrak_
-    electrodes.tsv` describes `sub-01_task-x_eeg.edf`.
+    `recording`): `sub-01_space-CapTrak_electrodes.tsv` describes
+    `sub-01_task-x_eeg.edf`.
 
-    A MEG system file (`sub-01_acq-crosstalk_meg.fif`; see
-    `meg_system_file`) is a companion of the MEG recordings (suffix `meg`,
-    none a system file itself), and its `acq` is not compared with theirs.
-    With `acq` false, a companion's `acq` is not compared either (for a
-    `photo`, `headshape` or `markers` file; see `acq_required`).
+    A MEG fine-calibration or crosstalk file (`sub-01_acq-crosstalk_meg.fif`)
+    is a companion of the MEG recordings (suffix `meg`, none such a file
+    itself), and its `acq` is not compared with theirs. With `acq` false, a
+    companion's `acq` is not compared either (for a `photo`, `headshape` or
+    `markers` file, whose `acq` may name what it shows: `acq-NAS`).
 
     Pass `companions=False` for a JSON sidecar's metadata: a companion's
     sidecar (`events.json`) describes the companion file, not the data.
