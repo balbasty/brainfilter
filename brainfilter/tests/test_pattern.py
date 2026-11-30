@@ -797,6 +797,7 @@ FILTERS = [
     BidsFilter(suffix=Glob("T*"), extension=".json", acq=Present),
     BidsFilter(RepetitionTime={2, Missing}, participants={"age": Not({None})}),
     BidsFilter(folders="derivatives", bidsignore=False, associated=False),
+    BidsFilter(sub="01", associated={"table", "data", "sidecar"}),
     ~BidsFilter(exclude="*.json") | BidsFilter(kind="sidecar") & BidsFilter(sub=1),
 ]
 
@@ -812,6 +813,8 @@ def test_filters_pickle_and_copy(f, clone):
         assert g.matches(name) == f.matches(name)
     for prefix in ("sub-01", "sub-02/meg", "code", DS):
         assert g.could_match(prefix) == f.could_match(prefix)
+    if not f._reads_participants:
+        assert g.select(LISTING) == f.select(LISTING)
 
 
 def test_typing_markers_are_presence():
