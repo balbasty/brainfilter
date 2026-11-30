@@ -385,11 +385,29 @@ brainfilter.FilteredOutError: cannot write to 'ds/README': the path is virtual, 
 ```
 
 In a virtual dataset, a file the filter would list may be written: one it
-lists, a new one whose name it selects, or one `associated=` would bring.
-`rmdir(recursive=True)`, `move()`, `rename()` and `replace()` of a folder are
-refused, since the folder may hold files the filter does not list; copying a
-file out of a virtual dataset is allowed. The `wrapped` driver object, `fs`
-and `pathinfo` are not filtered.
+lists, a new one whose name it selects in a folder it lists, or one
+`associated=` would bring. A file it would not list is refused, and so is a
+file of a virtual dataset moved or renamed to such a name in the dataset,
+whatever the destination is given as (a path, a string). `rmdir(recursive=True)`,
+`move()`, `rename()`, `replace()` and `staged()` of a folder are refused,
+since the folder may hold files the filter does not list, and so is a folder
+copied or moved onto a virtual path; copying a file out of a virtual dataset
+is allowed. With a sidecar filter, a new file is judged as if its JSON
+sidecar were empty, so a new recording that the filter would keep for its
+sidecar values cannot be written through the virtual dataset: write it
+through a path that is not virtual. Inside a block, a file the block holds
+is read (`read_text()`, `read_bytes()`, `open()`) as the block holds it.
+The `wrapped` driver object, `fs`, `pathinfo`, `owner()`, `group()`,
+`resolve(strict=True)`, `samefile()` and `as_url()` are not filtered: they
+answer for a file the filter does not list too.
+
+A path that `rename()`, `move()` or `copy()` returns has the filter of the
+destination given when that one has a filter; otherwise, the filter of the
+path moved or copied when the destination lies in its dataset's tree, and
+none elsewhere. A symbolic link to a folder is shown as a folder by
+`iterdir()` and `glob()`, given among the file names by `walk()` (as
+`pathlib` gives it), and never walked into. `staged()` of a filtered path
+stages a new version of the whole path, as on a path without a filter.
 
 **What a listing costs.** Without `associated`, a sidecar filter or
 `virtual=True`, each listing streams: it lists what it needs, skips the
@@ -397,10 +415,12 @@ folders the filter rules out, and lists a folder below which nothing more
 can be ruled out in one recursive listing on a remote store. With any of
 those, the first listing makes one selection of the whole dataset, which is
 kept on the filtered path and shared by every path derived from it: later
-listings make no request. Writes made through brainfilter, through any path
-and from any thread (a transaction's commit included), keep it up to date;
-a change another program makes is not seen until a new
-`with_filter(...)`, which starts afresh. Inside a block (`with ds:`), the
+listings make no request. The selection is of the whole dataset, from its
+root, also for a path below it (`ds_root / "sub-01"` filtered lists that
+folder twice the first time: once to find the root). Writes made through
+brainfilter, through any path and from any thread (a transaction's commit
+included), keep it up to date; a change another program makes is not seen
+until a new `with_filter(...)`, which starts afresh. Inside a block (`with ds:`), the
 listings show the files the block holds. Symbolic links are not followed
 (`walk(follow_symlinks=True)` and `glob(recurse_symlinks=True)` raise), and
 copying a filtered folder whole is not available yet
