@@ -77,13 +77,15 @@ def test_unknown_name_is_untyped():
 
 
 def test_lexical_surface_is_shared():
-    p = AsyncBidsPath("/ds/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz")
+    # a concrete path is a location: relative to the working directory, it
+    # is read as its absolute form
+    p = AsyncBidsPath("ds/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz")
     assert isinstance(p, B.BidsPathMixin)
     assert p.entities == {"sub": "01", "ses": "1"}
     assert (p.suffix, p.extension, p.datatype) == ("T1w", ".nii.gz", "anat")
     moved = p.with_subject("02")
     assert type(moved) is AsyncBidsPath
-    assert (moved).as_posix() == "/ds/sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz"
+    assert (moved).as_posix() == "ds/sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz"
     assert type(p.with_suffix("scans").with_extension(".tsv")) is (
         B.AsyncBidsScansFile
     )

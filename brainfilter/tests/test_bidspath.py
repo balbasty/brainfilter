@@ -373,7 +373,7 @@ def test_explicit_class():
 
 
 def test_derived_paths_reparse():
-    p = BidsPath("/ds/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz")
+    p = BidsPath("ds/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz")
     parent = p.parent
     assert type(parent) is BidsPath
     assert parent.name == "anat" and parent.entities == {}
@@ -386,7 +386,7 @@ def test_derived_paths_reparse():
     assert renamed.entities == {"sub": "01", "ses": "1"}
     assert type(renamed.joinpath("x")) is BidsPath
     assert all(type(q) is BidsPath for q in p.parents)
-    assert type(BidsPath("/ds") / "dataset_description.json") is (
+    assert type(BidsPath("ds") / "dataset_description.json") is (
         B.BidsDatasetDescriptionFile
     )
     assert type(p.with_suffix("scans").with_extension(".tsv")) is B.BidsScansFile

@@ -5,7 +5,7 @@ import pytest
 import typing_extensions
 
 from brainfilter._names import applies_to, parse_path
-from brainfilter.bidspath import BidsPath, PureBidsPath
+from brainfilter.bidspath import AsyncBidsPath, BidsPath, PureBidsPath
 from brainfilter.conditions import And, Glob, Missing, Not, Or, Regex
 from brainfilter.filter import BidsFilter
 from brainfilter.tests.conftest import walk
@@ -870,9 +870,18 @@ def test_directory_shaped_data_parses_as_the_directory():
     assert p.datatype == "meg" and not p.is_metadata
     assert PureBidsPath(f"/ds/{zarr}").datatype == "micr"
     assert PureBidsPath("/ds/sub-01/meg/sub-01_task-x_meg.ds").datatype == "meg"
-    # a relative path is relative to its dataset root
+    # a relative pure path is a name relative to its dataset root
     assert PureBidsPath("sub-01/meg/sub-01_task-x_meg.ds").datatype == "meg"
     assert PureBidsPath("ds/sub-01/meg/sub-01_task-x_meg.ds").datatype is None
+    assert PureBidsPath(f"ds/{zarr}").kind == "data"
+    # a concrete path is a location, read as its absolute form
+    p = BidsPath("ds/sub-01/meg/sub-01_task-x_meg.ds/BadChannels")
+    assert p.datatype == "meg" and p.kind == "data" and not p.is_metadata
+    assert p.recording == BidsPath("ds/sub-01/meg/sub-01_task-x_meg.ds")
+    assert BidsPath(f"ds/{zarr}").datatype == "micr"
+    assert BidsPath("ds/sub-01/anat/sub-01_T1w.json").kind == "sidecar"
+    assert PureBidsPath("ds/sub-01/anat/sub-01_T1w.json").kind == "other"
+    assert AsyncBidsPath("ds/sub-01/anat/sub-01_T1w.json").datatype == "anat"
 
 
 def test_walk_keeps_hidden_names_inside_data_directories(tmp_path):
