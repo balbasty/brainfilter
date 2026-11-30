@@ -317,7 +317,7 @@ class _LabelMatch:
     def lenient(self) -> bool:
         """Whether a file without the entity passes, judged on its own name.
 
-        For selection rule 3: a filter that admits a file without the entity
+        For rule 3 of `_Plan`: a filter that admits a file without the entity
         (`Never` among its values), or one made of values only. A filter
         that asks for the entity to be there (`Any`, `Required`, with or
         without other values) does not.
@@ -352,7 +352,7 @@ class _NotMatch:
         self, inner: Callable[[object], bool] | None, missing: object,
     ) -> None:
         self.inner = inner
-        # Selection rule 3: a file without the entity passes, judged on its
+        # Rule 3 of `_Plan`: a file without the entity passes, judged on its
         # own name, exactly when `Not(...)` keeps a file without it.
         self.lenient = inner is not None and not inner(missing)
 
@@ -484,7 +484,7 @@ class _ValueMatch:
     def __init__(self, value: object) -> None:
         items = list(value) if isinstance(value, (set, frozenset)) else [value]
         self.tests = [_value_test(item) for item in items]
-        # Whether a file without the field passes, for selection rule 3:
+        # Whether a file without the field passes, for rule 3 of `_Plan`:
         # one with `Never` among its values, or one made of values only.
         self.lenient = any(
             _is_marker(item, _ABSENT_MARKERS) for item in items
@@ -931,7 +931,9 @@ class BidsFilter:
             if value is None:
                 answer = None
         for part, match in self.parts.items():
-            value = _over(match, getattr(below, part, None))
+            # a suffix or an extension may be any below a folder
+            known = {"datatype": below.datatype, "kind": below.kind}.get(part)
+            value = _over(match, known)
             if value is False:
                 return False
             if value is None:
@@ -1041,7 +1043,8 @@ class BidsFilter:
         acq-mprage` is the start of `sub-01_acq-mprage_T1w.nii.gz`, not of
         `sub-01_acq-mprage2_T1w.nii.gz`). `False` means that no name below
         it matches; `True` means that one may. No file is read, so a
-        sidecar or participants filter never rules a folder out.
+        sidecar or participants condition never rules a folder out on its
+        own.
 
         The labels of the `sub-<label>/` and `ses-<label>/` folders are
         those of every file below them, as BIDS requires: a name that
@@ -1570,9 +1573,12 @@ def _below(prefix: str) -> _Name | _Below:
 def _over(match: Callable[[object], bool], values: frozenset | None) -> bool | None:
     """Whether `match` holds for all of `values` (`True`), none, or some.
 
-    `None` when `values` is `None` (any value).
+    `None` when `values` is `None` (any value), but for `Not` of an empty
+    collection, which holds for none.
     """
     if values is None:
+        if isinstance(match, _NotMatch) and match.inner is None:
+            return False
         return None
     answers = {bool(match(value)) for value in values}
     return answers.pop() if len(answers) == 1 else None
@@ -1840,8 +1846,10 @@ def _descend(
         return True  # inside a data directory, every file is kept with it
     if name.startswith("."):
         return False
-    if not parts and not name.startswith("sub-"):
-        return name == "phenotype" or name in settings.folders
+    if not parts and not name.startswith("sub-") and not (
+        name == "phenotype" or name in settings.folders
+    ):
+        return False
     rel = "/".join((*parts, name))
     by_label = (
         _is_entity_directory(name, "sub") if not parts
@@ -1880,7 +1888,14 @@ def _above_any(metadata: list[ParsedPath], directory: str) -> bool:
 
 
 class _Plan:
-    """One selection among relative path strings.
+    """One selection among relative path strings, with association.
+
+    The engine of the former selection rules (data files, the metadata that
+    applies to them, rule 3 for metadata judged on its own name, rule 4 for
+    dataset-level files), which `select` no longer uses: it is kept,
+    private, for the association of #86 (`associated=`), which builds on
+    `_relates`, `_Scopes` and `_sidecar_chains`. The rule numbers below are
+    those of that engine.
 
     Built from the listing, it sorts the files into data, metadata and the
     rest, and applies the filters on names and on `participants.tsv`.
@@ -2839,6 +2854,11 @@ def _relative(path: object, root: object) -> str:
     `://`) is taken as relative to it already.
     """
     if isinstance(path, str) and root is None:
+        if path and not (
+            path.startswith(("./", "/")) or path.endswith("/")
+            or "//" in path or "/./" in path or path == "."
+        ):
+            return path         # already in its `/` form
         return PurePosixPath(path).as_posix()
     if root is not None:
         if isinstance(root, str):

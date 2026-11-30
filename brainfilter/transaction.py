@@ -33,8 +33,8 @@ it goes through (one derived from the block's path, one built from a string,
 sync or async), and every read of the tree sees them: a file's keys and
 values, `as_dict()`, the directory listing (new files included), `sidecars`
 and `sidecar`, `companions` and `fieldmaps`, `subjects()` and `sessions()`,
-and `ds.filter()` with `BidsFilter.walk` and `awalk`, which list the new
-files with the folders that hold them and read the sidecars and
+and `ds.filter()` (sync and async), which lists the new files with the
+folders that hold them and read the sidecars and
 `participants.tsv` as the block holds them. A write that raises leaves the
 file's content as it was. Leaving the block with an exception discards
 everything: nothing is written. Leaving it cleanly writes each changed file
