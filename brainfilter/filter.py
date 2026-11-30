@@ -148,20 +148,26 @@ from bagof.paths import AsyncPath, Path, PurePath
 
 from brainfilter._family import in_family
 from brainfilter._names import (
+    DATASET_FILES,
     DATATYPES,
     DIRECTORY_EXTENSIONS,
     ENTITY_LONG_NAMES,
+    IMAGE_EXTENSIONS,
     INDEX_ENTITIES,
     KINDS,
     OPTIONAL_FOLDERS,
+    PAIRED_IMAGES,
     SORTED_ENTITIES,
     TOP_LEVEL_FILES,
     ParsedPath,
     acq_required,
-    applies_to,
+    applies_by_name,
     data_directory,
     index_value,
     is_acq_tagged,
+    is_companion_file,
+    is_companion_recording,
+    is_metadata,
     parse_name,
     parse_path,
     path_kind,
@@ -317,17 +323,6 @@ class _LabelMatch:
                 item = item[len(key) + 1:]
             self.exact.add(index_value(item) if index else item)
 
-    @property
-    def lenient(self) -> bool:
-        """Whether a file without the entity passes, judged on its own name.
-
-        For rule 3 of `_Plan`: a filter that admits a file without the entity
-        (`Never` among its values), or one made of values only. A filter
-        that asks for the entity to be there (`Any`, `Required`, with or
-        without other values) does not.
-        """
-        return self.absent or not self.present
-
     def __call__(self, label: object) -> bool:
         if label is None:
             return self.absent
@@ -346,19 +341,13 @@ class _LabelMatch:
 class _NotMatch:
     """The opposite of a label or value test (`Not(...)`).
 
-    `missing` is what the test is handed for an entity or a field that is
-    not there; such a file passes unless the inner test keeps it. An inner
-    filter that keeps everything (an empty set) makes one that keeps
-    nothing.
+    A file without the entity or the field passes unless the inner test
+    keeps such a file. An inner filter that keeps everything (`None`, for
+    an empty set) makes one that keeps nothing.
     """
 
-    def __init__(
-        self, inner: Callable[[object], bool] | None, missing: object,
-    ) -> None:
+    def __init__(self, inner: Callable[[object], bool] | None) -> None:
         self.inner = inner
-        # Rule 3 of `_Plan`: a file without the entity passes, judged on its
-        # own name, exactly when `Not(...)` keeps a file without it.
-        self.lenient = inner is not None and not inner(missing)
 
     def __call__(self, value: object) -> bool:
         return self.inner is not None and not self.inner(value)
@@ -388,7 +377,7 @@ def _matcher(
     if value is None:
         return None
     if isinstance(value, Not):
-        return _NotMatch(_matcher(value.value, key, index), None)
+        return _NotMatch(_matcher(value.value, key, index))
     values = list(value) if _is_many(value) else [value]
     if not values:
         return None
@@ -488,11 +477,6 @@ class _ValueMatch:
     def __init__(self, value: object) -> None:
         items = list(value) if isinstance(value, (set, frozenset)) else [value]
         self.tests = [_value_test(item) for item in items]
-        # Whether a file without the field passes, for rule 3 of `_Plan`:
-        # one with `Never` among its values, or one made of values only.
-        self.lenient = any(
-            _is_marker(item, _ABSENT_MARKERS) for item in items
-        ) or not any(_is_marker(item, _PRESENT_MARKERS) for item in items)
 
     def __call__(self, value: object) -> bool:
         return any(test(value) for test in self.tests)
@@ -507,7 +491,7 @@ def _value_matcher(value: object) -> _ValueMatch | _NotMatch | None:
     if value is None:
         return None
     if isinstance(value, Not):
-        return _NotMatch(_value_matcher(value.value), _ABSENT)
+        return _NotMatch(_value_matcher(value.value))
     if isinstance(value, (set, frozenset)) and not value:
         return None
     return _ValueMatch(value)
@@ -920,7 +904,7 @@ class BidsFilter:
         if bidsignore is not None:
             options["bidsignore"] = bool(bidsignore)
         return _Settings(
-            bool(options.get("associated", False)),
+            options.get("associated", frozenset()),  # type: ignore[arg-type]
             options.get("folders", frozenset()),  # type: ignore[arg-type]
             bool(options.get("bidsignore", True)),
         )
@@ -1004,57 +988,6 @@ class BidsFilter:
         if self.sidecar:
             answer = None
         return answer
-
-    def _by_name(
-        self, name: ParsedPath, subjects: set[str] | None,
-    ) -> bool | None:
-        """Whether this filter keeps a data item, from its name alone.
-
-        `None` when only its sidecar can tell. (For `_Plan`.)
-        """
-        if not (self._passes(name) and _has_subject(name, subjects)):
-            return False
-        return None if self.sidecar else True
-
-    def _alone(self, m: ParsedPath, subjects: set[str] | None) -> bool:
-        """Whether this filter keeps a metadata file judged on its name.
-
-        See `_Plan._kept_alone`.
-        """
-        return (
-            all(test.lenient for test in self.sidecar.values())
-            and self._passes(m, partial=True)
-            and _has_subject(m, subjects, partial=True)
-        )
-
-    def _passes(self, name: ParsedPath, partial: bool = False) -> bool:
-        """Whether a parsed path passes every filter on its name (for `_Plan`).
-
-        The name's entities are read with the subject and session of its
-        folders when it lacks them (`_with_directory_entities`). With
-        `partial` (for a metadata file that applies to no data file), an
-        entity filter on an entity it does not have passes if it is lenient.
-        `exclude` is applied by `_Plan` itself.
-        """
-        ent = _with_directory_entities(name)
-        for key, match in self.entities.items():
-            label = ent.get(key)
-            if label is None and partial:
-                if match.lenient:
-                    continue
-                return False
-            if not match(label):
-                return False
-        for part, match in self.parts.items():
-            value = (
-                path_kind(name.path.split("/")) if part == "kind"
-                else getattr(name, part)
-            )
-            if not match(value or None):
-                return False
-        if self.include and not self.include(name.item):
-            return False
-        return True
 
     # -- names ---------------------------------------------------------------
     def matches(self, name: object) -> bool | None:
@@ -1263,7 +1196,10 @@ class BidsFilter:
         if self._reads_participants:
             assert base is not None
             subjects = self._subject_sets(self._participants(base, None))
-        selection = _Selection(self, items, settings.folders, ignore, subjects)
+        selection = _Selection(
+            self, items, settings.folders, ignore, subjects,
+            settings.associated,
+        )
         sources = {}
         for rel in selection.reads:
             given = items[rel]
@@ -1448,22 +1384,6 @@ def _evaluate(
     return result
 
 
-def _has_subject(
-    name: ParsedPath, subjects: set[str] | None, partial: bool = False,
-) -> bool:
-    """Whether a file's subject is one of `subjects` (`None`: all of them).
-
-    The subject is the name's, else its folder's. With `partial` (a
-    metadata file judged on its own name), a file without one passes.
-    """
-    if subjects is None:
-        return True
-    label = _with_directory_entities(name).get("sub")
-    if label is None:
-        return partial
-    return label in subjects
-
-
 def _read_once(value: object) -> object:
     """Read a filter value that can be read once (a generator) into a list."""
     if isinstance(value, Not):
@@ -1475,23 +1395,48 @@ def _read_once(value: object) -> object:
 
 
 class _Settings(NamedTuple):
-    """The options of one selection (see `BidsFilter._settings`)."""
+    """The options of one selection (see `BidsFilter._settings`).
 
-    associated: bool
+    `associated` is the kinds of file association adds (empty: none).
+    """
+
+    associated: frozenset[str]
     folders: frozenset[str]
     bidsignore: bool
 
 
-def _associated_option(value: object) -> bool:
-    """Check a value of `associated=`: only `False` until #86."""
+# The kinds of file `associated=True` adds: every kind but `other`, which no
+# relation brings.
+_ASSOCIATED_KINDS = tuple(kind for kind in KINDS if kind != "other")
+
+
+def _associated_option(value: object) -> frozenset[str]:
+    """Check a value of `associated=`: the kinds of file to add.
+
+    `False` adds none, `True` every kind but `"other"`; a kind or a
+    collection of kinds adds those (an empty one none).
+    """
     if value is False:
-        return False
-    raise NotImplementedError(
-        f"BidsFilter got associated={value!r}: adding the files associated "
-        "with the matched ones comes with issue #86 (balbasty/brainfilter"
-        "#86); until then, a filter selects exactly the files it matches, "
-        "so leave associated= out or give associated=False"
-    )
+        return frozenset()
+    if value is True:
+        return frozenset(_ASSOCIATED_KINDS)
+    if isinstance(value, str):
+        value = [value]
+    elif isinstance(value, Not) or not _is_many(value):
+        raise TypeError(
+            f"BidsFilter got associated={value!r}: associated= takes True, "
+            "False, or the kinds of file to add (a kind or a collection of "
+            f"them, among {', '.join(map(repr, _ASSOCIATED_KINDS))})"
+        )
+    kinds = frozenset(value)  # type: ignore[arg-type]
+    for kind in kinds:
+        if kind not in _ASSOCIATED_KINDS:
+            raise ValueError(
+                f"BidsFilter got {kind!r} in associated=: the kinds of file "
+                f"it adds are {', '.join(map(repr, _ASSOCIATED_KINDS))} (no "
+                "file of kind 'other' is associated with another)"
+            )
+    return kinds
 
 
 def _folders_option(value: object) -> frozenset[str]:
@@ -1543,12 +1488,13 @@ class _Name:
     The entities, suffix, extension and datatype of the recording the path
     lies in (`item`, see `ParsedPath`), with the subject and session of
     the `sub-<label>/` and `ses-<label>/` folders when its name lacks them,
-    and its kind (worked out when a filter asks for it).
+    the directory of its item (`folder`, `""` at the root), and its kind
+    (worked out when it is asked for).
     """
 
     __slots__ = (
-        "path", "parts", "parsed", "item", "entities", "suffix", "extension",
-        "datatype", "_kind",
+        "path", "parts", "parsed", "item", "folder", "entities", "suffix",
+        "extension", "datatype", "_kind",
     )
 
     def __init__(
@@ -1559,6 +1505,7 @@ class _Name:
         self.parts = parts
         self.parsed = parsed
         self.item = parsed.item
+        self.folder = _folder(parsed)
         self.entities = entities
         self.suffix = parsed.suffix
         self.extension = parsed.extension
@@ -1724,15 +1671,17 @@ def _supplies_values(parts: tuple[str, ...]) -> bool:
 
 
 class _Selection:
-    """One selection among relative path strings, without association.
+    """One selection among relative path strings.
 
     Built from the listing, it judges every name it considers (see
     `_considered`) and keeps those the filter matches. `reads` is then the
     sidecars to read for the names a sidecar filter decides, and `finish`
-    takes their contents and returns the kept paths, sorted. `subjects`
-    holds, per filter of the expression, the subjects its participants
-    filters keep (`None` for a filter without them); it is needed when the
-    filter has some.
+    takes their contents and returns the kept paths, sorted, with the
+    files associated with them, of the kinds in `associated` (see
+    `_Association`), among those it considers. `subjects` holds, per filter
+    of the expression, the subjects its participants filters keep (`None`
+    for a filter without them); it is needed when the filter has some.
+    After `finish`, `unsure` is the association's (see `_Association`).
     """
 
     def __init__(
@@ -1742,6 +1691,7 @@ class _Selection:
         folders: frozenset[str],
         ignore: _BidsIgnore | None = None,
         subjects: list[set[str] | None] | None = None,
+        associated: frozenset[str] = frozenset(),
     ) -> None:
         self.leaves = f._leaves
         self.node = f._node
@@ -1753,6 +1703,12 @@ class _Selection:
         for path in listed:
             self.scopes.note(path)
         self.kept: list[str] = []
+        self.folders = folders
+        self.ignore = ignore
+        self.associated = associated
+        self.unsure: set[str] = set()
+        # The names considered, for the association.
+        self.names: dict[str, _Name] = {}
         # The names that only their sidecars decide, with each filter's
         # answer, `None` where its sidecar filters must tell.
         self.open: dict[str, tuple[_Name, list[bool | None]]] = {}
@@ -1760,6 +1716,8 @@ class _Selection:
             if not _considered(path, folders, ignore):
                 continue
             name = _name(path)
+            if associated:
+                self.names[path] = name
             answers = [
                 leaf._judge(name, s) for leaf, s in zip(self.leaves, subjects)
             ]
@@ -1805,16 +1763,21 @@ class _Selection:
             ]
             if _evaluate(self.node, answers):
                 kept.append(path)
+        if self.associated:
+            association = _Association(self.names, self.scopes, self.associated)
+            result = association.run(kept)
+            self.unsure = association.unsure
+            return sorted(result)
         return sorted(kept)
 
 
 # -- walks: the engine of `BidsPath.filter` ---------------------------------------
 
 def _walk(
-    f: BidsFilter, root: object, *, folders: object = None,
-    bidsignore: object = None,
+    f: BidsFilter, root: object, *, associated: object = None,
+    folders: object = None, bidsignore: object = None,
 ) -> list[BidsPath]:
-    """List a dataset and return the files a filter matches, sorted.
+    """List a dataset and return the files a filter selects, sorted.
 
     `root` is a `BidsPath`, a path object, or a local path or URL string;
     an `AsyncBidsPath` or a pure path is listed through the `BidsPath` of
@@ -1826,13 +1789,16 @@ def _walk(
     So a name that contradicts its folder (`sub-01/anat/sub-02_T1w.nii.gz`),
     which is not valid BIDS, may be missed.
 
+    With `associated`, a subject or session folder left out is listed after
+    all when the association depends on it (see `_relisted`).
+
     Inside a transaction (`with ds:`), the walk sees the dataset as the
     block does: the files it holds that are not written yet are listed,
     with the folders that hold them, and the sidecars and
     `participants.tsv` are read with the block's edits. Walked from another
     thread, or from a task started outside the block, it sees the store.
     """
-    settings = f._settings(None, folders, bidsignore)
+    settings = f._settings(associated, folders, bidsignore)
     root = in_family(root, BidsPath)
     found: dict[str, BidsPath] = {}
     state = _Walk()
@@ -1858,16 +1824,46 @@ def _walk(
             found[path.relative_to(root).as_posix()] = path
     if f._reads_participants and not state.started:
         f._participants(root, False)
-    selection = _Selection(f, found, settings.folders, state.ignore, state.subjects)
-    contents = {rel: _read_json(found[rel]) for rel in selection.reads}
-    return [found[rel] for rel in selection.finish(contents)]
+    contents: dict[str, dict] = {}
+    while True:
+        selection = _Selection(
+            f, found, settings.folders, state.ignore, state.subjects,
+            settings.associated,
+        )
+        for rel in selection.reads - contents.keys():
+            contents[rel] = _read_json(found[rel])
+        kept = selection.finish(contents)
+        folders_left = _relisted(selection, state)
+        if not folders_left:
+            return [found[rel] for rel in kept]
+        unsure = _Unsure(selection)
+        for folder in folders_left:
+            for dirpath, dirnames, filenames in _walk_tree(
+                root, state.pending, root / folder,
+            ):
+                parts = PurePosixPath(dirpath.relative_to(root).as_posix()).parts
+                dirnames[:] = [
+                    d for d in dirnames
+                    if _descend(f, settings, parts, d, state, prune=False)
+                ]
+                for filename in filenames:
+                    path = dirpath / filename
+                    found[path.relative_to(root).as_posix()] = path
+                if unsure.settle(
+                    "/".join((*parts, name)) for name in filenames
+                ):
+                    break
+            if not unsure.left:
+                # Settled: the folders not listed through may be asked again.
+                state.relisted.difference_update(folders_left)
+                break
 
 
 async def _awalk(
-    f: BidsFilter, root: object, *, folders: object = None,
-    bidsignore: object = None,
+    f: BidsFilter, root: object, *, associated: object = None,
+    folders: object = None, bidsignore: object = None,
 ) -> list[AsyncBidsPath]:
-    """List a dataset asynchronously and return the files a filter matches.
+    """List a dataset asynchronously and return the files a filter selects.
 
     The coroutine counterpart of `_walk`: `root` is an `AsyncBidsPath`, a
     path object, or a local path or URL string, and the files are
@@ -1879,7 +1875,7 @@ async def _awalk(
     reads are read at once too. Inside an `async with` block the walk sees
     the files it holds, as `_walk` does.
     """
-    settings = f._settings(None, folders, bidsignore)
+    settings = f._settings(associated, folders, bidsignore)
     root = in_family(root, AsyncBidsPath)
     found: dict[str, AsyncBidsPath] = {}
     state = _Walk()
@@ -1889,29 +1885,111 @@ async def _awalk(
         parts = PurePosixPath(directory.relative_to(root).as_posix()).parts
         return _alist(directory, state.pending.get(parts))
 
-    level = [root]
-    while level:
-        listings = await _gather(listing, level)
-        if not state.started:
-            state.started = True
-            await _aread_root(f, settings, root, listings[0], state)
-        below: list[AsyncBidsPath] = []
-        for directory, children in zip(level, listings):
-            parts = PurePosixPath(directory.relative_to(root).as_posix()).parts
-            for child, is_dir, is_link in children:
-                if not is_dir:
-                    found[child.relative_to(root).as_posix()] = child
-                elif not is_link and _descend(
-                    f, settings, parts, child.name, state
-                ):
-                    below.append(child)
-        level = below
-    selection = _Selection(f, found, settings.folders, state.ignore, state.subjects)
-    reads = sorted(selection.reads)
-    contents = dict(zip(
-        reads, await _gather(_aread_json, [found[r] for r in reads])
-    ))
-    return [found[rel] for rel in selection.finish(contents)]
+    async def walk(level: list[AsyncBidsPath], prune: bool) -> None:
+        while level:
+            listings = await _gather(listing, level)
+            if not state.started:
+                state.started = True
+                await _aread_root(f, settings, root, listings[0], state)
+            below: list[AsyncBidsPath] = []
+            files: list[str] = []
+            for directory, children in zip(level, listings):
+                parts = PurePosixPath(
+                    directory.relative_to(root).as_posix()
+                ).parts
+                for child, is_dir, is_link in children:
+                    if not is_dir:
+                        rel = child.relative_to(root).as_posix()
+                        found[rel] = child
+                        files.append(rel)
+                    elif not is_link and _descend(
+                        f, settings, parts, child.name, state, prune=prune,
+                    ):
+                        below.append(child)
+            if unsure is not None and unsure.settle(files):
+                return
+            level = below
+
+    unsure: _Unsure | None = None
+    await walk([root], True)
+    contents: dict[str, dict] = {}
+    while True:
+        selection = _Selection(
+            f, found, settings.folders, state.ignore, state.subjects,
+            settings.associated,
+        )
+        reads = sorted(selection.reads - contents.keys())
+        contents.update(zip(
+            reads, await _gather(_aread_json, [found[r] for r in reads])
+        ))
+        kept = selection.finish(contents)
+        folders_left = _relisted(selection, state)
+        if not folders_left:
+            return [found[rel] for rel in kept]
+        unsure = _Unsure(selection)
+        await walk([root / folder for folder in folders_left], False)
+        if not unsure.left:
+            # Settled: the folders not listed through may be asked again.
+            state.relisted.difference_update(folders_left)
+
+
+def _relisted(selection: _Selection, state: _Walk) -> list[str]:
+    """Return the folders a walk left out that it must list after all.
+
+    The subject and session folders it pruned (see `_descend`) below the
+    directory of a file that the association added for want of a recording
+    with its `acq` label (`selection.unsure`): a recording of such a folder
+    may have that label, and then the file does not come along. They are
+    returned in the order they were pruned, and recorded in
+    `state.relisted`, so that a folder listed through is not asked again.
+
+    This ends: each round of a walk lists every folder returned, or stops
+    when each unsure file has a recording with its label. Then that file
+    needs its label for good, since a listing only grows.
+    """
+    if not selection.unsure:
+        return []
+    above = {path.rpartition("/")[0] for path in selection.unsure}
+    folders = [
+        folder for folder in state.pruned
+        if folder not in state.relisted and any(
+            not directory or folder.startswith(directory + "/")
+            for directory in above
+        )
+    ]
+    state.relisted.update(folders)
+    return folders
+
+
+class _Unsure:
+    """The files of `selection.unsure` that no recording listed settles yet.
+
+    `settle(paths)` takes the files of one more directory a walk lists
+    (below every directory listed before), and returns whether none is
+    left: a recording with the `acq` label of an unsure file, which that
+    file applies to but for the label, settles it (see `acq_required`).
+    """
+
+    def __init__(self, selection: _Selection) -> None:
+        self.scopes = selection.scopes
+        self.folders = selection.folders
+        self.ignore = selection.ignore
+        self.left = [selection.names[path].parsed for path in selection.unsure]
+
+    def settle(self, paths: Iterable[str]) -> bool:
+        paths = list(paths)
+        for path in paths:
+            self.scopes.note(path)
+        for path in paths:
+            if not self.left:
+                break
+            if not _considered(path, self.folders, self.ignore):
+                continue
+            if path_kind(path.split("/")) != "data":
+                continue
+            d = parse_path(path)
+            self.left = [m for m in self.left if not _settles(m, d, self.scopes)]
+        return not self.left
 
 
 async def _aread_root(
@@ -1941,6 +2019,7 @@ def _descend(
     parts: tuple[str, ...],
     name: str,
     state: _Walk,
+    prune: bool = True,
 ) -> bool:
     """Whether a walk lists directory `name` of the directory `parts`.
 
@@ -1950,13 +2029,13 @@ def _descend(
     (see `_ignored`), and a folder `.bidsignore` names (but in
     `phenotype/`, whose files are dataset-level files). So is a subject
     folder, or a session folder in one, below which the filter cannot match
-    (`could_match`): BIDS names every file under `sub-<label>/` with that
-    label, so a name that contradicts its folder is not valid BIDS, and may
-    be missed. Without association, nothing else depends on the files of a
-    folder left out, since a file's sidecars are in its own folder or
-    above, so a pruned folder never needs listing again; the association of
-    #86 may (see `_Plan.unsure`). The folders left out are recorded in
-    `state.pruned`.
+    (`could_match`), unless `prune` is false: BIDS names every file under
+    `sub-<label>/` with that label, so a name that contradicts its folder
+    is not valid BIDS, and may be missed. Those folders are recorded in
+    `state.pruned`. Nothing the selection adds by association is in them,
+    since a file brings files of its own folders and above; but whether an
+    `acq`-tagged file comes along may depend on their recordings (see
+    `_relisted`).
     """
     if parts and data_directory((*parts, name)) is not None:
         return True  # inside a data directory, every file is kept with it
@@ -1970,17 +2049,13 @@ def _descend(
         else len(parts) == 1 and _is_entity_directory(parts[0], "sub")
         and _is_entity_directory(name, "ses")
     )
-    if by_label and not f._could_match(rel, state.subjects):
+    if prune and by_label and not f._could_match(rel, state.subjects):
         state.pruned.append(rel)
         return False
     ignore = state.ignore
-    if (
-        ignore is not None and (parts[:1] or (name,))[0] != "phenotype"
-        and ignore.ignores(rel, True)
-    ):
-        state.pruned.append(rel)
-        return False
-    return True
+    return ignore is None or (parts[:1] or (name,))[0] == "phenotype" or (
+        not ignore.ignores(rel, True)
+    )
 
 
 class _Walk:
@@ -1991,347 +2066,289 @@ class _Walk:
         self.ignore: _BidsIgnore | None = None
         # per filter of the expression, the subjects `participants.tsv` keeps
         self.subjects: list[set[str] | None] | None = None
-        self.pruned: list[str] = []      # the folders left out: label, ignore
+        self.pruned: list[str] = []      # the folders left out by label
+        self.relisted: set[str] = set()  # ... and listed after all
         # The files the blocks open in this context hold below the root,
         # by directory (see `transaction.pending_tree`): listed with the
         # store's own files.
         self.pending: dict[tuple[str, ...], dict[str, bool]] = {}
 
 
-def _above_any(metadata: list[ParsedPath], directory: str) -> bool:
-    """Whether a metadata file is in an ancestor of `directory`."""
-    parents = PurePosixPath(directory).parents
-    return any(m.directory in parents for m in metadata)
+# -- association: `associated=` ------------------------------------------------------
+
+def _groups() -> dict[str, frozenset[str]]:
+    """Return, for a recording's suffix, the suffixes of the images of its group.
+
+    The images acquired with a recording and named after it (see
+    `PAIRED_IMAGES`): `bold` (and `cbv`, `phase`, `dwi`) brings its `sbref`,
+    `asl` its `m0scan`, `svs` and `mrsi` their `mrsref`; and a
+    phase-difference fieldmap its magnitude images.
+    """
+    groups: dict[str, set[str]] = {"phasediff": {"magnitude1", "magnitude2"}}
+    for image, suffixes in PAIRED_IMAGES.items():
+        for suffix in suffixes:
+            groups.setdefault(suffix, set()).add(image)
+    return {suffix: frozenset(images) for suffix, images in groups.items()}
 
 
-class _Plan:
-    """One selection among relative path strings, with association.
+_GROUPS = _groups()
 
-    The engine of the former selection rules (data files, the metadata that
-    applies to them, rule 3 for metadata judged on its own name, rule 4 for
-    dataset-level files), which `select` no longer uses: it is kept,
-    private, for the association of #86 (`associated=`), which builds on
-    `_relates`, `_Scopes` and `_sidecar_chains`. The rule numbers below are
-    those of that engine.
 
-    Built from the listing, it sorts the files into data, metadata and the
-    rest, and applies the filters on names and on `participants.tsv`.
-    `reads` is then the sidecars to read for the sidecar filters, and
-    `finish` takes their contents and returns the kept paths, sorted.
+def _in(directory: str, name: str) -> str:
+    """Return the relative path of file `name` of `directory` (`""`: the root)."""
+    return f"{directory}/{name}" if directory else name
 
-    A file `.bidsignore` names is still sorted: an ignored data file is
-    never selected, but metadata still applies to it; ignored metadata (or
-    an ignored companion) still applies to the data files it describes,
-    and comes along with them, but is never kept on its own.
 
-    A combination of filters (`_Combined`) is one selection too. Each of
-    its filters (`leaves`) judges a data item, and the expression (`node`)
-    of their answers decides whether it is kept; the metadata of the kept
-    data items then follows once, as for one filter. Rule 3 combines each
-    filter's verdict on the metadata file the same way. `subjects` holds,
-    per filter, the subjects its participants filters keep (`None` for a
-    filter without them).
+def _subject_folders(parts: tuple[str, ...]) -> tuple[str | None, str | None]:
+    """Return the subject and session folders a file is in, or `None`.
 
-    `exclude` belongs to the filter it is given to: it removes a file from
-    what that filter keeps. A file is kept when the expression keeps it
-    with each filter's answer turned to `False` where that filter's
-    `exclude` names the file: a data file on its data item's answers, a
-    metadata file or a companion on those of a kept data item it comes
-    along with, a file judged by rule 3 on the rule 3 verdicts, and a
-    dataset-level file on `True` for every filter (a `~` keeps it). A
-    filter under `~` has no `exclude`.
+    The `sub-<label>/` folder at the top of its dataset (below each
+    `derivatives/<pipeline>/`), and the `ses-<label>/` folder directly in
+    it, as relative paths: those that hold its `sessions.tsv` and
+    `scans.tsv`.
+    """
+    depth = _root_depth(parts)
+    folders = parts[depth:-1]
+    if not folders or not _is_entity_directory(folders[0], "sub"):
+        return None, None
+    subject = "/".join(parts[:depth + 1])
+    if len(folders) > 1 and _is_entity_directory(folders[1], "ses"):
+        return subject, "/".join(parts[:depth + 2])
+    return subject, None
+
+
+def _sessions_table(subject: str) -> str:
+    """Return the `sessions.tsv` of a subject folder."""
+    return f"{subject}/{subject.rpartition('/')[2]}_sessions.tsv"
+
+
+def _scans_table(subject: str, session: str | None) -> str:
+    """Return the `scans.tsv` of a session folder, or of a subject without."""
+    label = subject.rpartition("/")[2]
+    if session is None:
+        return f"{subject}/{label}_scans.tsv"
+    return f"{session}/{label}_{session.rpartition('/')[2]}_scans.tsv"
+
+
+class _Association:
+    """The files associated with the matched ones (`associated=`).
+
+    `names` holds the files of the listing that a selection considers (see
+    `_considered`), by relative path, and `scopes` its dataset roots;
+    `kinds` are the kinds of file to add. `run(matched)` returns the
+    matched paths with the files they bring, and the files those bring, until
+    nothing more is added:
+
+    - a file of any kind but `sidecar` brings its JSON sidecars: the JSON
+      sidecars and JSON companions (`coordsystem.json`) that apply to it,
+      at every level up to its dataset root (`path.sidecars`);
+    - a `data` file brings its companions, as `path.companions` finds them
+      (a `scans.tsv` or `sessions.tsv` that applies to it among them), the
+      images of its group (see `_GROUPS`), the `scans.tsv` of its session
+      and the `sessions.tsv` of its subject (see `_subject_folders`), and
+      the `participants.tsv` of its datasets;
+    - a `companion`, or a `table` but a `participants.tsv`, brings the
+      `sessions.tsv` of its subject, not a `scans.tsv`;
+    - a file of any kind brings the `dataset` files of its datasets.
+
+    The datasets of a file are its dataset root and each root above it, up
+    to the listing root. A file is added when its kind is one of `kinds`; a
+    file that is not added brings nothing. Nothing is read: the names
+    decide.
+
+    `unsure` is then the `acq`-tagged files (a `photo`, `headshape` or
+    `markers`) that came along with a recording without its `acq` label
+    because no recording they may apply to has that label (see
+    `acq_required`). A recording in a folder a walk did not list may have
+    it, and then they would not come along.
     """
 
     def __init__(
-        self,
-        f: BidsFilter,
-        paths: Iterable[str],
-        ignore: _BidsIgnore | None = None,
-        subjects: list[set[str] | None] | None = None,
+        self, names: Mapping[str, _Name], scopes: _Scopes, kinds: frozenset[str],
     ) -> None:
-        self.filter = f
-        self.leaves = f._leaves
-        self.node = f._node
-        self.subjects = (
-            [None] * len(self.leaves) if subjects is None else list(subjects)
-        )
-        self.excludes = any(leaf.exclude for leaf in self.leaves)
-        self._exclusions: dict[str, list[bool] | None] = {}
-        self.data: dict[str, ParsedPath] = {}     # data item -> how it parses
-        self.members: dict[str, list[str]] = {}   # data item -> its files
-        self.ignored: dict[str, list[str]] = {}   # ... and its ignored files
-        self.meta: list[ParsedPath] = []
-        self.ignored_meta: set[str] = set()
-        self.kept: set[str] = set()
-        self.ignore = ignore
-        self.scopes = _Scopes()
-        self.required: dict[str, bool] = {}       # see `_required`
-        self.tagged: set[str] = set()             # see `unsure`
-        self.listed = list(paths)
-        for path in self.listed:
-            self._sort(path)
-        # The answers of each filter on every data item the expression may
-        # keep, `None` where only its sidecar can tell.
-        self.answers: dict[str, list[bool | None]] = {}
-        for item, d in self.data.items():
-            if not self.members.get(item):
-                continue
-            answers = [
-                leaf._by_name(d, subjects)
-                for leaf, subjects in zip(self.leaves, self.subjects)
-            ]
-            if _evaluate(self.node, answers) is not False:
-                self.answers[item] = answers
-        self.passed = set(self.answers)
-        # The sidecars are read for a data item whose fate they decide, and,
-        # with an `exclude`, wherever a filter's answer is open: which
-        # filters keep an item decides which of its files are excluded.
-        unread = [
-            item for item, answers in self.answers.items()
-            if None in answers and (
-                self.excludes or _evaluate(self.node, answers) is None
-            )
-        ]
-        self.chains: dict[str, tuple[str, ...]] = {}
-        if unread:
-            self.chains = _sidecar_chains(
-                [self.data[item] for item in unread],
-                [*self.meta, *self.data.values()], self.scopes,
-            )
-        self.reads = {rel for chain in self.chains.values() for rel in chain}
+        self.names = names
+        self.scopes = scopes
+        self.kinds = kinds
+        self.unsure: set[str] = set()
+        self._by_dir: dict[str, list[_Name]] = {}
+        self._required: dict[str, bool] = {}
+        self._recordings: dict[str, list[ParsedPath]] | None = None
+        self._datasets: dict[str, list[_Name]] | None = None
 
-    def _sort(self, path: str) -> None:
-        self.scopes.note(path)
-        kind, name = _classify(path, self.filter.folders)
-        ignored = self.ignore is not None and self.ignore.ignores(path)
-        if kind == "keep" and (not ignored or _dataset_level(path)):
-            # `.bidsignore` never removes a dataset-level file (rule 4).
-            self.kept.add(path)
-        elif kind == "meta":
-            self.meta.append(name)  # type: ignore[arg-type]
-            if ignored:
-                self.ignored_meta.add(path)
-        elif kind == "data":
-            self.data.setdefault(name.item, name)  # type: ignore[union-attr]
-            files = self.ignored if ignored else self.members
-            files.setdefault(name.item, []).append(path)  # type: ignore
+    def run(self, matched: Iterable[str]) -> set[str]:
+        """Return the matched paths and the files associated with them."""
+        result = set(matched)
+        # The files that may still be added, by the directory of their item.
+        pending = 0
+        for path, name in self.names.items():
+            if path not in result:
+                self._by_dir.setdefault(name.folder, []).append(name)
+                pending += 1
+        queue = sorted(result, reverse=True)
+        done: set[str] = set()
+        while queue and pending:
+            x = self.names[queue.pop()]
+            if x.item in done:
+                continue        # another file of the same directory recording
+            done.add(x.item)
+            for m, unsure in self._related(x, result):
+                if m.path in result or m.kind not in self.kinds:
+                    continue
+                result.add(m.path)
+                queue.append(m.path)
+                pending -= 1
+                if unsure:
+                    self.unsure.add(m.path)
+        return result
 
-    def _kept_alone(self, m: ParsedPath, exclude: bool = True) -> bool:
-        """Whether a metadata file that applies to no data file is kept.
+    def _related(
+        self, x: _Name, result: set[str],
+    ) -> Iterator[tuple[_Name, bool]]:
+        """Yield the files `x` brings, with whether `acq_required` decided it.
 
-        With `exclude`, as the selection keeps it; without, before the
-        `exclude` patterns remove it.
+        Some may be in `result` already.
         """
-        if m.path in self.ignored_meta:
-            return False
-        if self.scopes.scope(m.directory)[1] is None:
-            # Outside every dataset root, a metadata file reaches only its
-            # own folder's data files, so it is never kept on its own.
-            return False
-        answers = [
-            leaf._alone(m, subjects)
-            for leaf, subjects in zip(self.leaves, self.subjects)
-        ]
-        if exclude:
-            return self._keeps(answers, m.path)
-        return _evaluate(self.node, answers) is True
-
-    def _excluded(self, path: str) -> list[bool] | None:
-        """Which filters' `exclude` names `path`; `None` when none does."""
-        if not self.excludes:
-            return None
-        if path not in self._exclusions:
-            hits = [bool(leaf.exclude and leaf.exclude(path))
-                    for leaf in self.leaves]
-            self._exclusions[path] = hits if any(hits) else None
-        return self._exclusions[path]
-
-    def _keeps(self, answers: list[bool | None], path: str) -> bool:
-        """Whether the expression keeps `path`, given the filters' answers.
-
-        Each filter whose `exclude` names the file answers `False`.
-        """
-        hits = self._excluded(path)
-        if hits is not None:
-            answers = [a and not h for a, h in zip(answers, hits)]
-        return _evaluate(self.node, answers) is True
-
-    def _kept_anyway(self, path: str) -> bool:
-        """Whether a file kept whatever the filters (rule 4) is kept.
-
-        Every filter keeps it but those whose `exclude` names it, and a
-        `~` keeps it too.
-        """
-        hits = self._excluded(path)
-        if hits is None:
-            return True
-        return _evaluate(self.node, [not h for h in hits], negation=True)
-
-    def _required(self, x: ParsedPath, all_data: dict) -> bool:
-        """Whether `x` applies only to recordings with its `acq` label.
-
-        See `acq_required`: `x` is a `photo`, `headshape` or `markers` file
-        (or its JSON), and `all_data` the index of every data item, of
-        which the recordings it may apply to are those it reaches.
-        """
-        if x.path not in self.required:
-            self.required[x.path] = acq_required(
-                x, all_data.get(x.directory, ()), self.scopes.applies_to
-            )
-        return self.required[x.path]
-
-    def _relates(
-        self, x: ParsedPath, d: ParsedPath, all_data: dict | None = None
-    ) -> bool:
-        """Whether file `x` comes along with data item `d`, when `d` is kept.
-
-        A recording (see `ParsedPath.has_companions`) brings the metadata
-        and the companions that apply to it (`applies_to`); any other data
-        item (`events.tsv`, `photo.jpg`) its JSON sidecars alone. An
-        `acq`-tagged `photo`, `headshape` or `markers` file needs its `acq`
-        matched only when `_required` says so, given `all_data`; without
-        `all_data`, its `acq` is not compared, which tells as well whether
-        it comes along with any recording at all.
-        """
-        if x.item == d.item:
-            return False
+        d = x.parsed
+        kind = x.kind
         scopes = self.scopes
-        if not d.has_companions:
-            return (
-                x.extension == ".json" and x.suffix is not None
-                and scopes.applies_to(x, d, companions=False)
-            )
-        if is_acq_tagged(x) and (
-            all_data is None or not self._required(x, all_data)
+        dirs, _ = scopes.scope(x.folder)
+        by_dir = self._by_dir
+        if kind != "sidecar":
+            for directory in dirs:
+                for m in by_dir.get(directory, ()):
+                    mp = m.parsed
+                    if (
+                        mp.extension == ".json" and mp.suffix is not None
+                        and m.path not in result and mp.item != d.item
+                        and scopes.applies_to(mp, d, companions=False)
+                        and m.kind in _VALUE_KINDS
+                    ):
+                        yield m, False
+        roots = scopes.roots_of(x.folder)
+        if kind == "data" and d.has_companions:
+            yield from self._companions(d, dirs, result)
+            if x.path == d.item:
+                yield from self._group(d, result)
+        if kind in ("data", "companion") or (
+            kind == "table" and x.parts[-1] != _PARTICIPANTS
         ):
-            return scopes.applies_to(x, d, acq=False)
-        return scopes.applies_to(x, d)
+            subject, session = _subject_folders(x.parts)
+            if subject is not None:
+                if kind == "data":
+                    yield from self._named(_scans_table(subject, session))
+                yield from self._named(_sessions_table(subject))
+        if kind == "data":
+            for root in roots:
+                yield from self._named(_in(root, _PARTICIPANTS))
+        if "dataset" in self.kinds:
+            datasets = self._dataset_files()
+            for root in roots:
+                for m in datasets.get(root, ()):
+                    yield m, False
 
-    def unsure(self, pruned: list[str]) -> list[ParsedPath]:
-        """Return the files whose fate depends on pruned folders.
+    def _named(self, path: str) -> Iterator[tuple[_Name, bool]]:
+        """Yield the file of the listing at `path`, if any."""
+        m = self.names.get(path)
+        if m is not None:
+            yield m, False
 
-        Those above a folder in `pruned` that are either metadata that
-        applies to no data file listed and would be kept for that (rule
-        3), or an `acq`-tagged companion (see `_required`) that would come
-        along with a recording without its `acq` label, since no recording
-        listed has it: if a data file inside the folder is one it applies
-        to (has that label), it is not kept after all (it is not brought
-        along).
+    def _companions(
+        self, d: ParsedPath, dirs: tuple[str, ...], result: set[str],
+    ) -> Iterator[tuple[_Name, bool]]:
+        """Yield the companions of recording `d`, as `path.companions` finds them.
+
+        The files of the directories inheritance reaches that apply to it
+        (`applies_to`, companions included) and are metadata that is not one
+        of its JSON sidecars, companion recordings or companion files. An
+        `acq`-tagged one that applies to it but for its `acq` label does when
+        `acq_required` says the label is not needed.
         """
-        if not pruned:
-            return []
         scopes = self.scopes
-        all_data = scopes.index(self.data.values())
-        candidates = [
-            m for m in self.meta
-            if not scopes.applies(m, all_data, self._relates)
-            and self._kept_alone(m, exclude=False)
-        ]
-        passed = scopes.index(self.data[item] for item in self.passed)
-        # A companion kept whatever its sidecar is kept whatever is pruned;
-        # one a sidecar filter may still drop is brought along or not.
-        decided = {
-            item for item, answers in self.answers.items()
-            if _evaluate(self.node, answers) is True
-        }
-        companions = [d for d in self.data.values() if d.is_companion]
-        for x in (*self.meta, *companions):
+        for directory in dirs:
+            for m in self._by_dir.get(directory, ()):
+                mp = m.parsed
+                suffix, extension = mp.suffix, mp.extension
+                if suffix is None or m.path in result or mp.item == d.item:
+                    continue
+                if is_metadata(suffix, extension):
+                    if extension == ".json" and suffix == d.suffix:
+                        continue        # a sidecar
+                elif not (
+                    is_companion_recording(suffix, extension)
+                    or is_companion_file(suffix, extension, mp.entities)
+                ):
+                    continue
+                if scopes.applies_to(mp, d):
+                    yield m, False
+                elif (
+                    is_acq_tagged(mp) and scopes.applies_to(mp, d, acq=False)
+                    and not self._acq_required(mp)
+                ):
+                    yield m, True
+
+    def _group(
+        self, d: ParsedPath, result: set[str],
+    ) -> Iterator[tuple[_Name, bool]]:
+        """Yield the images of the group of recording `d` (see `_GROUPS`).
+
+        The images of its directory with the same entities (index entities
+        compared by number) and a suffix of its group, as
+        `path.companion("sbref")` finds them.
+        """
+        images = _GROUPS.get(d.suffix)  # type: ignore[arg-type]
+        if not images:
+            return
+        own = d.entities
+        for m in self._by_dir.get(_folder(d), ()):
+            mp = m.parsed
             if (
-                x.item in decided or not is_acq_tagged(x)
-                or self._required(x, all_data)
+                mp.suffix in images and mp.extension in IMAGE_EXTENSIONS
+                and m.path == mp.item and m.path not in result
+                and mp.entities.keys() == own.keys()
+                and all(same_label(k, v, own[k]) for k, v in mp.entities.items())
             ):
-                continue
-            if any(
-                d.has_companions and not _same_acq(x, d)
-                and scopes.applies_to(x, d, acq=False)
-                for d in passed.get(x.directory, ())
-            ):
-                candidates.append(x)
-                self.tagged.add(x.path)
-        return [m for m in candidates
-                if any(_above_any([m], p) for p in pruned)]
+                yield m, False
 
-    def settle(
-        self, unsure: list[ParsedPath], paths: Iterable[str]
-    ) -> list[ParsedPath]:
-        """Return the files of `unsure` that no data file of `paths` settles.
+    def _acq_required(self, m: ParsedPath) -> bool:
+        """Whether `acq`-tagged `m` applies only to recordings with its `acq`.
 
-        `paths` are the files of one more directory (or level) of the walk,
-        listed after every directory above them. A data file settles a
-        metadata file it applies to, and an `acq`-tagged companion that it
-        is a recording with the same `acq` of.
+        See `acq_required`; the recordings it may apply to are the data
+        files of the listing below its directory, in its dataset.
         """
-        paths = list(paths)
-        for path in paths:
-            self.scopes.note(path)
-        for path in paths:
-            if not unsure:
-                break
-            kind, d = _classify(path, self.filter.folders)
-            if kind == "data":
-                unsure = [
-                    m for m in unsure
-                    if not self._settles(m, d)  # type: ignore[arg-type]
-                ]
-        return unsure
-
-    def _settles(self, m: ParsedPath, d: ParsedPath) -> bool:
-        """Whether data file `d` settles the fate of `m` (see `settle`)."""
-        if m.path in self.tagged:
-            return (
-                d.has_companions and _same_acq(m, d)
-                and self.scopes.applies_to(m, d, acq=False)
+        if m.path not in self._required:
+            if self._recordings is None:
+                self._recordings = self.scopes.index(
+                    name.parsed for name in self.names.values()
+                    if name.path == name.item and name.parsed.has_companions
+                    and name.kind == "data"
+                )
+            self._required[m.path] = acq_required(
+                m, self._recordings.get(_folder(m), ()), self.scopes.applies_to,
             )
-        return self._relates(m, d)
+        return self._required[m.path]
 
-    def finish(self, contents: Mapping[str, object]) -> list[str]:
-        """Return the kept paths, sorted, given the sidecars in `reads`."""
-        kept = {path for path in self.kept if self._kept_anyway(path)}
-        # The kept data items, with the answers of each filter on them.
-        passed: dict[str, list[bool | None]] = {}
-        for item, answers in self.answers.items():
-            if item in self.chains:
-                chain = [contents[r] for r in self.chains[item]]
-                answers = [
-                    _sidecar_passes(leaf, chain) if answer is None else answer
-                    for leaf, answer in zip(self.leaves, answers)
-                ]
-            if _evaluate(self.node, answers):
-                passed[item] = answers
-        for item, answers in passed.items():
-            kept.update(
-                p for p in self.members[item] if self._keeps(answers, p)
-            )
-        scopes = self.scopes
-        kept_data = scopes.index(self.data[item] for item in passed)
-        all_data = scopes.index(self.data.values())
-        self.required.clear()
+    def _dataset_files(self) -> dict[str, list[_Name]]:
+        """Return the files of kind `dataset`, by directory."""
+        if self._datasets is None:
+            self._datasets = {}
+            for name in self.names.values():
+                last = name.parts[-1]
+                if (
+                    (last in DATASET_FILES or last.startswith("README"))
+                    and name.kind == "dataset"
+                ):
+                    self._datasets.setdefault(name.folder, []).append(name)
+        return self._datasets
 
-        def brought(x: ParsedPath, path: str) -> bool:
-            """Whether file `path` of `x` comes along with a kept data item."""
-            return any(
-                self._relates(x, d, all_data)
-                and self._keeps(passed[d.item], path)
-                for d in kept_data.get(x.directory, ())
-            )
 
-        # A companion (`events.tsv`, `physio.tsv.gz`, `photo.jpg`) follows
-        # the recordings it describes, as their metadata does, even when it
-        # does not pass the filters or `.bidsignore` names it.
-        for item, d in self.data.items():
-            if not d.is_companion or (item in passed and not self.excludes):
-                continue
-            files = self.members.get(item, [])
-            if item not in passed:
-                files = [*files, *self.ignored.get(item, ())]
-            kept.update(p for p in files if p not in kept and brought(d, p))
-        for m in self.meta:
-            if brought(m, m.path) or (
-                not scopes.applies(m, all_data, self._relates)
-                and self._kept_alone(m)
-            ):
-                kept.add(m.path)
-        return sorted(kept)
+def _settles(m: ParsedPath, d: ParsedPath, scopes: _Scopes) -> bool:
+    """Whether recording `d` makes `acq`-tagged `m` need its `acq` (see `unsure`).
+
+    `d` has the `acq` label of `m`, which applies to it but for that label.
+    """
+    return d.has_companions and _same_acq(m, d) and scopes.applies_to(
+        m, d, acq=False
+    )
 
 
 def _same_acq(x: ParsedPath, d: ParsedPath) -> bool:
@@ -2341,48 +2358,16 @@ def _same_acq(x: ParsedPath, d: ParsedPath) -> bool:
 
 
 def _dataset_level(path: str) -> bool:
-    """Whether a file `_classify` keeps is a dataset-level file (rule 4)."""
-    parts = PurePosixPath(path).parts
-    return len(parts) == 1 or parts[0] == "phenotype"
+    """Whether a file is a dataset-level file, which `.bidsignore` never names.
 
-
-def _classify(
-    path: str, folders: frozenset[str]
-) -> tuple[str, ParsedPath | None]:
-    """Sort a relative path into what the selection makes of it.
-
-    `("data", parsed)` or `("meta", parsed)`; `("keep", None)` for a file
-    kept whatever the filters, `("skip", None)` for one never kept. Whether
-    `.bidsignore` names the file is not asked here.
+    A file at the root, or in `phenotype/`.
     """
-    parts = PurePosixPath(path).parts
-    if not parts:
-        return "skip", None
-    if path in TOP_LEVEL_FILES:
-        return "keep", None
-    # Names inside a data directory (`.zattrs`) belong to the data
-    boundary = data_directory(parts)
-    named = parts if boundary is None else parts[:boundary + 1]
-    if any(p.startswith(".") for p in named) or _is_bids_directory(parts):
-        return "skip", None
-    top = parts[0]
-    if len(parts) > 1 and top in OPTIONAL_FOLDERS:
-        return ("keep" if top in folders else "skip"), None
-    name = parse_path(path)
-    if top.startswith("sub-") and len(parts) > 1:
-        # A companion (`events.tsv`, `photo.jpg`, a MEG crosstalk file) is
-        # a data file too; its JSON sidecar (`events.json`) is metadata.
-        meta = name.is_metadata and not name.is_companion
-        return ("meta" if meta else "data"), name
-    if top == "phenotype":
-        return "keep", None
-    if len(parts) == 1:
-        if name.is_metadata and name.suffix:
-            # top-level sidecar: T1w.json, task-rest_bold.json
-            return "meta", name
-        return "keep", None
-    # other top-level folders (e.g. "models/") are skipped by `_Plan`
-    return "skip", None
+    return "/" not in path or path.startswith("phenotype/")
+
+
+def _folder(name: ParsedPath) -> str:
+    """Return the directory of a name's item, `/`-separated (`""` at the root)."""
+    return name.item.rpartition("/")[0]
 
 
 class _Scopes:
@@ -2394,34 +2379,31 @@ class _Scopes:
     `derivatives/<pipeline>/` folder. Without one, only the data file's own
     directory counts. This is the search `path.sidecars` makes, on the
     listing instead of the store. With `rooted`, the listing root is a
-    dataset root too, as for `BidsFilter.select`.
+    dataset root too, as for `BidsFilter.select`. Directories are
+    `/`-separated strings relative to the listing root, `""` for the root
+    itself.
     """
 
     def __init__(self, rooted: bool = False) -> None:
-        self.roots: set[PurePosixPath] = (
-            {PurePosixPath(".")} if rooted else set()
-        )
-        self._cache: dict[PurePosixPath, tuple] = {}
+        self.roots: set[str] = {""} if rooted else set()
+        self._cache: dict[str, tuple[tuple[str, ...], str | None]] = {}
 
     def note(self, path: str) -> None:
         """Record a listed file, if it is in or is the file of a dataset root."""
-        if path.rpartition("/")[2] == _DESCRIPTION:
-            self.roots.add(PurePosixPath(path).parent)
+        directory, _, last = path.rpartition("/")
+        if last == _DESCRIPTION and directory not in self.roots:
+            self.roots.add(directory)
             self._cache.clear()
         if path.startswith("derivatives/"):
-            parts = tuple(path.split("/"))
-            depth = _root_depth(parts)
-            if depth:
-                root = PurePosixPath(*parts[:depth])
-                if root not in self.roots:
-                    self.roots.update(
-                        PurePosixPath(*parts[:i]) for i in range(2, depth + 1, 2)
-                    )
-                    self._cache.clear()
+            parts = path.split("/")
+            depth = _root_depth(tuple(parts))
+            if depth and "/".join(parts[:depth]) not in self.roots:
+                self.roots.update(
+                    "/".join(parts[:i]) for i in range(2, depth + 1, 2)
+                )
+                self._cache.clear()
 
-    def scope(
-        self, directory: PurePosixPath
-    ) -> tuple[tuple[PurePosixPath, ...], PurePosixPath | None]:
+    def scope(self, directory: str) -> tuple[tuple[str, ...], str | None]:
         """Return the directories inheritance reaches from `directory`.
 
         Nearest first, with the dataset root they end at (`None` without
@@ -2430,11 +2412,15 @@ class _Scopes:
         if directory not in self._cache:
             reached = []
             found = None
-            for parent in (directory, *directory.parents):
+            parent = directory
+            while True:
                 reached.append(parent)
                 if parent in self.roots:
                     found = parent
                     break
+                if not parent:
+                    break
+                parent = parent.rpartition("/")[0]
             self._cache[directory] = (
                 (tuple(reached), found) if found is not None
                 else ((directory,), None)
@@ -2446,33 +2432,40 @@ class _Scopes:
         acq: bool = True,
     ) -> bool:
         """Whether `meta` applies to `data` within the data file's dataset."""
-        dirs, root = self.scope(data.directory)
-        if meta.directory not in dirs:
+        dirs, root = self.scope(_folder(data))
+        if _folder(meta) not in dirs:
             return False
-        if root is not None and root.parts:
+        if root:
             # Judged relative to the dataset root, as `path.sidecars` does.
             meta, data = _rerooted(meta, root), _rerooted(data, root)
-        return applies_to(meta, data, companions=companions, acq=acq)
+        return applies_by_name(meta, data, companions, acq)
 
-    def index(self, data: Iterable[ParsedPath]) -> dict:
+    def roots_of(self, directory: str) -> list[str]:
+        """Return the dataset roots `directory` is in, nearest first.
+
+        Its dataset root (see `scope`), and each root above that one.
+        """
+        roots = []
+        root = self.scope(directory)[1]
+        while root is not None:
+            roots.append(root)
+            if not root:
+                break
+            root = self.scope(root.rpartition("/")[0])[1]
+        return roots
+
+    def index(self, data: Iterable[ParsedPath]) -> dict[str, list[ParsedPath]]:
         """Index data items by every directory inheritance reaches them from."""
-        by_dir: dict[PurePosixPath, list[ParsedPath]] = {}
+        by_dir: dict[str, list[ParsedPath]] = {}
         for d in data:
-            for parent in self.scope(d.directory)[0]:
+            for parent in self.scope(_folder(d))[0]:
                 by_dir.setdefault(parent, []).append(d)
         return by_dir
 
-    def applies(
-        self, meta: ParsedPath, by_dir: dict,
-        relation: Callable[[ParsedPath, ParsedPath], bool],
-    ) -> bool:
-        """Whether `relation(meta, d)` holds for a data item `d` of an `index`."""
-        return any(relation(meta, d) for d in by_dir.get(meta.directory, ()))
 
-
-def _rerooted(name: ParsedPath, root: PurePosixPath) -> ParsedPath:
+def _rerooted(name: ParsedPath, root: str) -> ParsedPath:
     """Parse a path again, relative to a dataset root below the listing's."""
-    return parse_path(PurePosixPath(name.path).relative_to(root).as_posix())
+    return parse_path(name.path[len(root) + 1:])
 
 
 def _sidecar_chains(
@@ -2487,16 +2480,16 @@ def _sidecar_chains(
     entities. `meta` may hold data items too: a `coordsystem.json` is the
     sidecar of the one below it.
     """
-    by_dir: dict[PurePosixPath, list[ParsedPath]] = {}
+    by_dir: dict[str, list[ParsedPath]] = {}
     for m in meta:
         if m.extension == ".json" and m.suffix is not None:
-            by_dir.setdefault(m.directory, []).append(m)
+            by_dir.setdefault(_folder(m), []).append(m)
     for sidecars in by_dir.values():
-        sidecars.sort(key=lambda m: (-len(m.entities), PurePosixPath(m.path).name))
+        sidecars.sort(key=lambda m: (-len(m.entities), m.path.rpartition("/")[2]))
     chains = {}
     for d in data:
         chain = []
-        for directory in scopes.scope(d.directory)[0]:
+        for directory in scopes.scope(_folder(d))[0]:
             chain.extend(
                 m.path for m in by_dir.get(directory, ())
                 if m.item != d.item
@@ -2596,28 +2589,15 @@ async def _gather(
     return list(await asyncio.gather(*map(one, items)))
 
 
-def _with_directory_entities(name: ParsedPath) -> dict:
-    """Return a name's entities, with `sub`/`ses` from its folders if absent.
-
-    The folders are the top-level `sub-<label>/` and the `ses-<label>/`
-    directly in it, the ones a walk prunes by label. Where the name has the
-    entity, the name wins.
-    """
-    entities = dict(name.entities)
-    parts = PurePosixPath(name.path).parts[:-1]
-    if parts and _is_entity_directory(parts[0], "sub"):
-        entities.setdefault("sub", parse_name(parts[0]).entities["sub"])
-        if len(parts) > 1 and _is_entity_directory(parts[1], "ses"):
-            entities.setdefault("ses", parse_name(parts[1]).entities["ses"])
-    return entities
-
-
 def _is_entity_directory(name: str, key: str) -> bool:
-    """Whether `name` is a `<key>-<label>` directory (`sub-01`, `ses-1`)."""
-    parsed = parse_name(name)
+    """Whether `name` is a `<key>-<label>` directory (`sub-01`, `ses-1`).
+
+    A name that `parse_name` reads as that one entity alone: no `_`, no
+    `.`, and a label after `<key>-`.
+    """
     return (
-        parsed.suffix is None and not parsed.extension
-        and list(parsed.entities) == [key]
+        name.startswith(key) and name[len(key):len(key) + 1] == "-"
+        and len(name) > len(key) + 1 and "_" not in name and "." not in name
     )
 
 

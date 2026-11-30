@@ -610,17 +610,37 @@ def test_a_walk_excludes_a_directory_recording_as_select_does(tmp_path):
 
 # -- options ------------------------------------------------------------------------
 
-def test_associated_comes_with_issue_86():
-    for value in (True, {"sidecar"}, "data"):
-        with pytest.raises(NotImplementedError, match="#86"):
-            BidsFilter(associated=value)
-        with pytest.raises(NotImplementedError, match="#86"):
-            BidsFilter().select(LISTING, associated=value)
+def test_associated_takes_kinds():
     f = BidsFilter(sub="01", associated=False)
     assert repr(f) == "BidsFilter(sub='01', associated=False)"
     assert f.select(LISTING) == f.select(LISTING, associated=None) == (
         BidsFilter(sub="01").select(LISTING, associated=False)
+    ) == BidsFilter(sub="01").select(LISTING, associated=set())
+    every = BidsFilter(sub="01").select(LISTING, associated=True)
+    assert every == BidsFilter(sub="01").select(
+        LISTING, associated=["data", "companion", "sidecar", "table", "dataset"]
     )
+    assert BidsFilter(sub="01", associated="dataset").select(LISTING) == (
+        BidsFilter(sub="01").select(LISTING, associated={"dataset"})
+    )
+    # the call overrides the filter's default
+    assert BidsFilter(sub="01", associated=True).select(
+        LISTING, associated=False
+    ) == f.select(LISTING)
+    for value in ("other", {"data", "other"}, {"sidecars"}, {1}):
+        with pytest.raises(ValueError, match="kind"):
+            BidsFilter(associated=value)
+        with pytest.raises(ValueError, match="kind"):
+            BidsFilter().select(LISTING, associated=value)
+    for value in (1, Not("data"), Missing):
+        with pytest.raises(TypeError, match="associated="):
+            BidsFilter(associated=value)
+    # a combination agrees on it, as on the other options
+    assert (BidsFilter(sub="01", associated=True) | BidsFilter(ses="1"))._options[
+        "associated"
+    ] == frozenset(KINDS) - {"other"}
+    with pytest.raises(ValueError, match="associated="):
+        BidsFilter(associated=True) & BidsFilter(associated={"table"})
 
 
 def test_select_overrides_the_options():

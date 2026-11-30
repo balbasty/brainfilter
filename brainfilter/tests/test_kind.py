@@ -1,11 +1,8 @@
 """The lexical kind, recording and inheritance of `PureBidsPath` (#84)."""
-import random
 
 import pytest
 
 from brainfilter import PureBidsPath
-from brainfilter.filter import _classify
-from brainfilter.tests.test_associated import _random_dataset
 
 S = "sub-01/ses-1"
 P = "sub-01_ses-1"
@@ -180,42 +177,6 @@ def test_companion_applies_to():
     assert PureBidsPath("task-x_events.tsv").applies_to(bold)
     assert PureBidsPath("sub-01/func/sub-01_task-x_events.tsv").applies_to(bold)
     assert not PureBidsPath("task-y_events.tsv").applies_to(bold)
-
-
-# How the filter's internal classification (`_classify`) maps onto `kind`.
-# The filter sorts paths for selection, not by what they are, so several
-# kinds share a class; the differences are listed here, for P2.
-AGREES = {
-    ("data", "data"),
-    ("meta", "sidecar"),
-    ("keep", "dataset"),
-    ("keep", "table"),          # participants.tsv
-    ("skip", "other"),
-}
-DIFFERS = {
-    # The filter selects a companion like a data file.
-    ("data", "companion"),
-    # The filter selects `*_scans.tsv` and `*_sessions.tsv` like data
-    # files (companion suffixes).
-    ("data", "table"),
-    # `.bval`, `.bvec`, and top-level `events.tsv`, `electrodes.tsv` are
-    # metadata to the filter.
-    ("meta", "companion"),
-    # A top-level companion recording (`task-rest_physio.tsv.gz`) is kept
-    # whatever the filters.
-    ("keep", "companion"),
-    # A `dataset_description.json` below the root is a metadata file to
-    # the filter.
-    ("meta", "dataset"),
-}
-
-
-@pytest.mark.parametrize("seed", range(40))
-def test_kind_agrees_with_the_filter(seed):
-    for path in _random_dataset(random.Random(seed)):
-        cls = _classify(path, frozenset())[0]
-        pair = (cls, PureBidsPath(path).kind)
-        assert pair in AGREES | DIFFERS, (path, pair)
 
 
 ANCHORED = [

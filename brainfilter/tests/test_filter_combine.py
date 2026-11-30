@@ -172,8 +172,6 @@ def test_not_keeps_the_other_data_files(store):
         )
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                   reason="association: #86")
 def test_the_metadata_follows_the_kept_data_once(store):
     # the rest sidecar describes images kept through either side
     kept = _kept(F(sub="01", task="rest") | F(sub="03", task="rest"), store,

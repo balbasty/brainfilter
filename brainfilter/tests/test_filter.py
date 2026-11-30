@@ -502,8 +502,6 @@ def test_applies_to_index_and_companion_entities(meta, data, expected):
     assert applies_to(meta, data) is expected
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                   reason="association: #86")
 def test_closure_compares_index_entities_by_number():
     listing = [
         "dataset_description.json",
@@ -708,7 +706,8 @@ REST = (f"{MEG1}task-rest_meg.fif", f"{MEG1}task-rest_meg.json",
     ({"ses": "2", "suffix": "meg"}, _named(f"{MEG2}acq-crosstalk_meg.fif")),
     ({"ses": "2", "acq": "crosstalk"}, _named(f"{MEG2}acq-crosstalk_meg.fif")),
     ({"ses": "2", "acq": typing.Any}, _named(f"{MEG2}acq-crosstalk_meg.fif")),
-    ({"ses": "2", "task": "rest"}, _named()),
+    # nothing matches, so nothing comes along: not even the dataset's files
+    ({"ses": "2", "task": "rest"}, set()),
     # blood recordings come along with their PET image, and are data too
     ({"suffix": "pet"}, _named(
         f"{PET}FDG_pet.nii.gz", f"{PET}FDG_recording-manual_blood.tsv",
@@ -720,10 +719,8 @@ REST = (f"{MEG1}task-rest_meg.fif", f"{MEG1}task-rest_meg.json",
         f"{PET}other_recording-auto_blood.tsv",
     )),
     ({"trc": "other"}, _named(f"{PET}other_recording-auto_blood.tsv")),
-    ({"sub": "02"}, _named()),
+    ({"sub": "02"}, set()),
 ])
-@pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                   reason="association: #86")
 def test_select_companion_files(kwargs, expected):
     assert set(BidsFilter(**kwargs, associated=True).select(SET_UP)) == expected
 
@@ -771,20 +768,22 @@ def test_walk_companion_files(tmp_path):
         assert kept == f.select(SET_UP)
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                   reason="association: #86")
-def test_ignored_companion_files_come_along_alone(tmp_path):
+def test_ignored_companion_files_do_not_come_along(tmp_path):
+    # association adds the files a listing considers: not an ignored one
     _make(tmp_path, SET_UP)
     (tmp_path / ".bidsignore").write_text("*_acq-crosstalk_meg.fif\n")
     root = BidsPath(str(tmp_path))
+    paths = [root / p for p in [*SET_UP, ".bidsignore"]]
     for f in (BidsFilter(task="rest", ses={"1", "2"}, associated=True),
               BidsFilter(ses={"1", "2"}, associated=True)):
         kept = [p.relative_to(root).as_posix() for p in walk(f, root)]
-        assert f"{MEG1}acq-crosstalk_meg.fif" in kept     # with its recording
-        assert f"{MEG2}acq-crosstalk_meg.fif" not in kept  # never selected
+        assert f"{MEG1}acq-calibration_meg.dat" in kept    # with its recording
+        assert f"{MEG1}acq-crosstalk_meg.fif" not in kept
+        assert f"{MEG2}acq-crosstalk_meg.fif" not in kept
+        assert kept == [
+            p.relative_to(root).as_posix() for p in f.select(paths, root)
+        ]
     assert f"{MEG2}headshape.pos" in kept           # selected
-    paths = [root / p for p in [*SET_UP, ".bidsignore"]]
-    assert kept == [p.relative_to(root).as_posix() for p in f.select(paths, root)]
 
 
 def test_companion_files_parse_as_such():
