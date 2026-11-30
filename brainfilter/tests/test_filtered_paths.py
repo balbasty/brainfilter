@@ -504,3 +504,132 @@ def test_the_check_catches_a_filtered_path_listed_by_bagof(memory_store):
     ds = BidsPath(URL).with_filter(sub="01")
     with pytest.raises(pytest.fail.Exception, match="listed the filtered"):
         list(Path.glob(ds, "*"))
+
+
+# -- the cache of a selection ----------------------------------------------------
+
+CACHED = [
+    BidsFilter(suffix="bold", associated=True),
+    BidsFilter(sub="01", associated={"sidecar"}),
+    BidsFilter(RepetitionTime=2),
+    BidsFilter(sub="02", RepetitionTime=3, associated=True),
+    BidsFilter(participants={"group": "a"}, associated={"table", "dataset"}),
+]
+
+
+@pytest.mark.parametrize("f", CACHED)
+def test_the_files_of_a_cached_rglob_are_select(family, local_copy, f):
+    assert family(URL).with_filter(f)._filt.cached
+    selected = f.select(list(DATASET), root=local_copy)
+    ds = family(URL).with_filter(f)
+    assert files(run(ds.rglob("*"))) == selected
+    assert files(run(ds.rglob("*"))) == selected       # from the cache
+    # from a folder: the files of the selection below it
+    sub = family(f"{URL}/sub-01").with_filter(f)
+    assert files(run(sub.rglob("*"))) == [
+        r for r in selected if r.startswith("sub-01/")
+    ]
+    names = [p.name for p in run(ds.iterdir())]
+    assert names == sorted(names)
+    for path, dirnames, filenames in run(ds.walk()):
+        assert dirnames == sorted(dirnames) and filenames == sorted(filenames)
+
+
+def _write_file(path, content):
+    """Write a JSON file through brainfilter, sync or async."""
+    return run(path.write(content))
+
+
+def test_a_write_updates_the_cache(family):
+    ds = family(URL, mode="w").with_filter(suffix="bold", associated={"sidecar"})
+    new = "sub-01/func/sub-01_task-rest_bold.json"
+    assert new not in rel(run(ds.rglob("*")))
+    _write_file(ds / new, {"X": 1})
+    assert new in rel(run(ds.rglob("*")))
+    assert new in rel(run((ds / "sub-01/func").iterdir()))
+    run((ds / new).unlink())
+    assert new not in rel(run(ds.rglob("*")))
+
+
+def test_a_write_decides_a_sidecar_filter(family):
+    ds = family(URL, mode="w").with_filter(RepetitionTime=3)
+    bold = "sub-02/ses-2/func/sub-02_ses-2_task-rest_bold.nii.gz"
+    assert bold in rel(run(ds.rglob("*")))
+    _write_file(ds / bold.replace(".nii.gz", ".json"), {"RepetitionTime": 4})
+    assert bold not in rel(run(ds.rglob("*")))
+
+
+def test_an_external_change_is_not_seen_until_a_new_filter(family):
+    from fsspec.implementations.memory import MemoryFileSystem
+
+    ds = family(URL).with_filter(suffix="T1w", associated=True)
+    before = rel(run(ds.rglob("*")))
+    # written past brainfilter, on the store itself
+    MemoryFileSystem().pipe("/filtered/sub-03/anat/sub-03_T1w.json", b"{}")
+    assert rel(run(ds.rglob("*"))) == before
+    again = ds.with_filter(associated=True)        # a new cache
+    assert "sub-03/anat/sub-03_T1w.json" in rel(run(again.rglob("*")))
+
+
+def test_a_write_from_another_thread_is_seen(memory_store):
+    import threading
+
+    ds = BidsPath(URL, mode="w").with_filter(suffix="T1w", associated=True)
+    new = "sub-03/anat/sub-03_T1w.json"
+    assert new not in rel(ds.rglob("*"))
+    thread = threading.Thread(target=lambda: (ds / new).write({"A": 1}))
+    thread.start()
+    thread.join()
+    assert new in rel(ds.rglob("*"))
+
+
+def test_a_folder_changed_has_the_dataset_walked_again(family):
+    from fsspec.implementations.memory import MemoryFileSystem
+
+    ds = family(URL, mode="w").with_filter(sub="04", associated=True)
+    assert run(ds.rglob("*")) == []
+    # written past brainfilter: not seen
+    MemoryFileSystem().pipe("/filtered/sub-04/anat/sub-04_T1w.nii.gz", b"x")
+    assert run(ds.rglob("*")) == []
+    # a folder made through any path: the dataset is listed again
+    run((ds.with_filter(None) / "sub-04/func").mkdir())
+    listed = rel(run(ds.rglob("*")))
+    assert {"sub-04/anat/sub-04_T1w.nii.gz", "sub-04/func"} <= set(listed)
+    assert "dataset_description.json" in listed       # with its files
+
+
+def test_a_block_is_shown_on_top_of_the_cache(family):
+    ds = family(URL, mode="w").with_filter(suffix="T1w", associated={"sidecar"})
+    new = "sub-03/anat/sub-03_T1w.json"
+    before = rel(run(ds.rglob("*")))
+    assert new not in before
+
+    class Discard(Exception):
+        pass
+
+    async def ablock():
+        async with ds:
+            await (ds / new).write({"A": 1})
+            seen = rel([p async for p in ds.rglob("*")])
+            raise Discard(seen)
+
+    with pytest.raises(Discard) as raised:
+        if family is BidsPath:
+            with ds:
+                (ds / new).write({"A": 1})
+                raise Discard(rel(ds.rglob("*")))
+        else:
+            run(ablock())
+    assert new in raised.value.args[0]
+    # discarded: the cache never held it
+    assert rel(run(ds.rglob("*"))) == before
+
+
+def test_a_cache_is_shared_by_derived_paths_not_by_a_new_filter(memory_store):
+    ds = BidsPath(URL).with_filter(suffix="T1w", associated=True)
+    list((ds / "sub-01").iterdir())
+    assert ds._filt.cache is not None
+    assert (ds / "sub-02").parent._filt.cache is ds._filt.cache
+    assert ds.with_filter(associated=True)._filt.cache is None
+    copied = pickle.loads(pickle.dumps(ds))
+    assert copied._filt.cache is None and copied._filt.root is None

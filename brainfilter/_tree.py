@@ -730,7 +730,8 @@ class TreeMixin:
     directory each time they are called; nothing is cached. Inside a
     transaction, the files it holds are listed too, before they are written,
     and `dataset[name] = content` creates or replaces a JSON or TSV file.
-    `iterdir()`, `glob()` and `walk()` list the store itself, without them.
+    `iterdir()`, `glob()` and `walk()` list the store itself, without them,
+    unless the path has a filter (see `BidsPath.with_filter`).
     """
 
     __slots__ = ()
@@ -1498,7 +1499,8 @@ class AsyncTreeMixin:
     `values()`, `items()`, `get()`, and `async for name in ds`. Each call
     lists the directory again; nothing is cached. Inside a transaction
     (`async with ds:`) the files it holds are listed too; `iterdir()`,
-    `glob()` and `walk()` list the store itself, without them.
+    `glob()` and `walk()` list the store itself, without them, unless the
+    path has a filter.
     """
 
     __slots__ = ()

@@ -401,3 +401,68 @@ def test_a_bounded_glob_lists_no_folder_whole(filtered):
         ("ls", f"{ROOT}/sub-02"), ("ls", f"{ROOT}/sub-02/anat"),
     ]
     assert len(kept) == 4
+
+
+@pytest.fixture(params=["sync", "async", "async-native"])
+def kept_root(request, store, monkeypatch):
+    """A filtered root kept between calls; `run(result)` collects what it gives."""
+    if request.param == "async-native":
+        registry = sys.modules["fsspec.registry"]._registry
+        monkeypatch.setitem(registry, PROTOCOL, AsyncCountingMemory)
+    cls = BidsPath if request.param == "sync" else AsyncBidsPath
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+
+    def run(result):
+        if hasattr(result, "__aiter__") or hasattr(result, "__await__"):
+            async def collect():
+                if hasattr(result, "__aiter__"):
+                    return [item async for item in result]
+                return await result
+            return loop.run_until_complete(collect())
+        if hasattr(result, "__next__"):
+            return list(result)
+        return result
+
+    yield cls, run
+    loop.close()
+
+
+def test_a_second_cached_listing_costs_nothing(store, kept_root):
+    cls, run = kept_root
+    root = cls(URL).with_filter(BidsFilter(sub="01", associated=True))
+    first = run(root.rglob("*"))
+    assert ("ls", ROOT) in store and ("find", f"{ROOT}/sub-01") in store
+    store.clear()
+    assert run(root.rglob("*")) == first
+    run((root / "sub-01").iterdir())
+    run(root.walk())
+    run(root.subjects())
+    run((root / "sub-01" / "anat").glob("*.nii.gz"))
+    assert store == []
+
+
+def test_a_write_to_a_cached_selection_costs_no_listing(store, kept_root):
+    cls, run = kept_root
+    root = cls(URL, mode="w").with_filter(
+        BidsFilter(sub="01", suffix="T1w", associated={"sidecar"})
+    )
+    run(root.rglob("*"))
+    new = "sub-01/anat/sub-01_acq-x_T1w.json"
+    run((root / new).write({"EchoTime": 1}))
+    store.clear()
+    kept = run(root.rglob("*"))
+    assert new in [p.relative_to(BidsPath(URL)).as_posix() for p in kept]
+    assert store == []
+
+
+def test_a_folder_made_has_the_selection_listed_again(store, kept_root):
+    cls, run = kept_root
+    root = cls(URL, mode="w").with_filter(BidsFilter(sub="01", associated=True))
+    run(root.rglob("*"))
+    run((root / "sub-01" / "dwi").mkdir())
+    store.clear()
+    kept = run(root.rglob("*"))
+    assert ("ls", ROOT) in store
+    assert "sub-01/dwi" in [p.relative_to(BidsPath(URL)).as_posix() for p in kept]

@@ -161,22 +161,36 @@ def _guard(owner: type, name: str, real: Callable) -> Callable:
         mode = argument(args, kwargs, "mode")
         return isinstance(mode, str) and bool(_WRITING & set(mode))
 
+    # It is told with what was changed, and how (see `transaction.changed`):
+    # the member, the path and the destination when it returned, the path
+    # and the destination alone when it raised.
+    def done(self: Any, args: tuple, kwargs: dict, ok: bool) -> None:  # noqa: ANN401
+        if writes(args, kwargs):
+            destination = None if target is None else (
+                argument(args, kwargs, target)
+            )
+            changed(self, name if ok else None, destination)
+
     if inspect.iscoroutinefunction(real):
         async def member(self: Any, *args, **kwargs) -> Any:  # noqa: ANN401
             check(self, args, kwargs)
             try:
-                return await getattr(super(owner, self), name)(*args, **kwargs)
-            finally:
-                if writes(args, kwargs):
-                    changed()
+                result = await getattr(super(owner, self), name)(*args, **kwargs)
+            except BaseException:
+                done(self, args, kwargs, False)
+                raise
+            done(self, args, kwargs, True)
+            return result
     else:
         def member(self: Any, *args, **kwargs) -> Any:  # noqa: ANN401
             check(self, args, kwargs)
             try:
-                return getattr(super(owner, self), name)(*args, **kwargs)
-            finally:
-                if writes(args, kwargs):
-                    changed()
+                result = getattr(super(owner, self), name)(*args, **kwargs)
+            except BaseException:
+                done(self, args, kwargs, False)
+                raise
+            done(self, args, kwargs, True)
+            return result
 
     return functools.wraps(real)(member)
 

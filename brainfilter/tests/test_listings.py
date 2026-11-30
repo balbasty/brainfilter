@@ -68,22 +68,30 @@ def _rel(paths, root):
 
 # -- filter --------------------------------------------------------------------
 
+def _files(paths):
+    return sorted((p for p in paths if p.is_file()), key=str)
+
+
 def test_a_filter_lists_a_read_only_path(ds):
     assert ds.mode == "r"      # listing works on a read-only path
-    got = walk(BidsFilter(sub="2", suffix="bold"), ds)
+    got = _files(ds.with_filter(sub="2", suffix="bold").rglob("*"))
     assert _rel(got, ds) == [
         "sub-2/ses-1/func/sub-2_ses-1_task-rest_bold.nii.gz"
     ]
     assert all(isinstance(p, BidsPath) for p in got)
+    f = BidsFilter(sub="2", suffix="bold")
+    assert _files(ds.with_filter(f).rglob("*")) == walk(f, ds) == got
 
 
 def test_filter_derivatives(ds):
-    got = walk(BidsFilter(sub=10, desc="preproc"), ds["derivatives"]["fmriprep"])
+    fmriprep = ds["derivatives"]["fmriprep"]
+    got = _files(fmriprep.with_filter(sub=10, desc="preproc").rglob("*"))
     assert len(_rel(got, ds)) == 1
-    assert not any(r.startswith("derivatives/")
-                   for r in _rel(walk(BidsFilter(), ds), ds))
+    assert not any(r.startswith("derivatives/") for r in _rel(
+        _files(ds.with_filter().rglob("*")), ds
+    ))
     assert any(r.startswith("derivatives/") for r in _rel(
-        walk(BidsFilter(), ds, folders=["derivatives"]), ds
+        _files(ds.with_filter(folders=["derivatives"]).rglob("*")), ds
     ))
 
 
@@ -114,8 +122,10 @@ def test_text_labels_sort_as_text(tmp_path):
 @pytest.mark.anyio
 async def test_async(ads):
     assert ads.mode == "r"
-    got = await awalk(BidsFilter(sub="2", suffix="bold"), ads)
+    got = [p async for p in ads.with_filter(sub="2", suffix="bold").rglob("*")
+           if await p.is_file()]
     assert all(isinstance(p, AsyncBidsPath) for p in got)
+    assert got == await awalk(BidsFilter(sub="2", suffix="bold"), ads)
     assert _rel(got, ads) == [
         "sub-2/ses-1/func/sub-2_ses-1_task-rest_bold.nii.gz"
     ]

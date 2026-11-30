@@ -23,7 +23,13 @@ from brainfilter._names import OPTIONAL_FOLDERS
 if TYPE_CHECKING:
     from typing_extensions import Self
 
-    from brainfilter.filter import BidsFilter, _GlobPattern, _Settings, _Walk
+    from brainfilter.filter import (
+        BidsFilter,
+        _Cache,
+        _GlobPattern,
+        _Settings,
+        _Walk,
+    )
 
 __all__ = ["AsyncFilteredMixin", "FilterStateMixin", "FilteredMixin"]
 
@@ -65,7 +71,11 @@ class _Filtered:
         self.anchor = anchor
         self.root = root
         self.facts: Any = None
-        self.cache: Any = None
+        self.cache: _Cache | None = None
+        # The facts are to be read again (a change was noted meanwhile).
+        self.refresh = False
+        # Where the root is, to tell the changes below it (`changed`).
+        self.place: tuple | None = None
         # How many changes were noted (see `transaction.changed`).
         self.version = 0
         # `lock` guards the fields; a build of the cache holds `build_lock`
@@ -162,71 +172,94 @@ class _Filtered:
         that is one (asked one at a time), else the anchor. `.bidsignore`
         and `participants.tsv` are read from it, as the listing tells.
         Return the anchor's listing, by its parts below the root, for the
-        listing that asked (empty once prepared).
+        listing that asked (empty once prepared). The facts are read again
+        when brainfilter writes one of those files.
         """
-        if self.facts is not None:
+        if self.facts is not None and not self.refresh:
             return {}
         with self.build_lock:
-            if self.facts is not None:
-                return {}
-            from brainfilter._associated import _is_pipeline
-            from brainfilter._tree import TreeMixin
-            from brainfilter.filter import _list, _read_facts, _read_root
+            return self._prepare()
 
-            try:
-                listing = _list(self.anchor)
-            except OSError:
-                listing = None
-            root = self.root
-            if root is None:
-                root = self._root_from(listing)
-            if root is None:
-                root = self.anchor
-                for parent in self.anchor.parents:
-                    if _is_pipeline(parent) or TreeMixin._has_description(
-                        parent
-                    ):
-                        root = parent
-                        break
-            facts, settings = self._facts_at(root)
+    def _prepare(self) -> dict:
+        """Run `prepare`, holding the build lock."""
+        if self.facts is not None and not self.refresh:
+            return {}
+        from brainfilter._associated import _is_pipeline
+        from brainfilter._tree import TreeMixin
+        from brainfilter.filter import _list, _read_facts, _read_root
+        from brainfilter.transaction import listen
+
+        listen(self)        # a write made meanwhile is noted
+        version = self.version
+        try:
+            listing = _list(self.anchor)
+        except OSError:
+            listing = None
+        root = self.root
+        if root is None:
+            root = self._root_from(listing)
+        if root is None:
+            root = self.anchor
+            for parent in self.anchor.parents:
+                if _is_pipeline(parent) or TreeMixin._has_description(parent):
+                    root = parent
+                    break
+        facts, settings = self._facts_at(root)
+        try:
             if listing is not None and _below(self.anchor, root) == ():
                 _read_root(self.filter, settings, root, listing, facts)
             else:
                 _read_facts(self.filter, settings, root, facts)
-            return self._learnt(root, settings, facts, listing)
+        except FileNotFoundError:
+            if not self.filter._reads_participants:
+                raise
+            facts.unread = True     # unless a block holds one (see `state`)
+        return self._learnt(root, settings, facts, listing, version)
 
     async def aprepare(self) -> dict:
         """Find the dataset root and read its facts, once (see `prepare`)."""
-        if self.facts is not None:
+        if self.facts is not None and not self.refresh:
             return {}
         async with self.alock():
-            if self.facts is not None:
-                return {}
-            from brainfilter._associated import _is_pipeline
-            from brainfilter._tree import AsyncTreeMixin
-            from brainfilter.filter import _alist, _aread_facts, _aread_root
+            return await self._aprepare()
 
-            try:
-                listing = await _alist(self.anchor)
-            except OSError:
-                listing = None
-            root = self.root
-            if root is None:
-                root = self._root_from(listing)
-            if root is None:
-                root = self.anchor
-                for parent in self.anchor.parents:
-                    if _is_pipeline(parent) or (
-                        await AsyncTreeMixin._has_description(parent)
-                    ):
-                        root = parent
-                        break
-            facts, settings = self._facts_at(root)
+    async def _aprepare(self) -> dict:
+        """Run `aprepare`, holding the build lock of this event loop."""
+        if self.facts is not None and not self.refresh:
+            return {}
+        from brainfilter._associated import _is_pipeline
+        from brainfilter._tree import AsyncTreeMixin
+        from brainfilter.filter import _alist, _aread_facts, _aread_root
+        from brainfilter.transaction import listen
+
+        listen(self)        # a write made meanwhile is noted
+        version = self.version
+        try:
+            listing = await _alist(self.anchor)
+        except OSError:
+            listing = None
+        root = self.root
+        if root is None:
+            root = self._root_from(listing)
+        if root is None:
+            root = self.anchor
+            for parent in self.anchor.parents:
+                if _is_pipeline(parent) or (
+                    await AsyncTreeMixin._has_description(parent)
+                ):
+                    root = parent
+                    break
+        facts, settings = self._facts_at(root)
+        try:
             if listing is not None and _below(self.anchor, root) == ():
                 await _aread_root(self.filter, settings, root, listing, facts)
             else:
                 await _aread_facts(self.filter, settings, root, facts)
-            return self._learnt(root, settings, facts, listing)
+        except FileNotFoundError:
+            if not self.filter._reads_participants:
+                raise
+            facts.unread = True     # unless a block holds one (see `state`)
+        return self._learnt(root, settings, facts, listing, version)
 
     def _root_from(self, listing: list | None) -> Any:  # noqa: ANN401
         """Return the anchor if it is a dataset root, by its listing; else `None`."""
@@ -258,11 +291,21 @@ class _Filtered:
 
     def _learnt(
         self, root: object, settings: _Settings, facts: _Walk,
-        listing: list | None,
+        listing: list | None, version: int,
     ) -> dict:
-        """Keep what `prepare` found; return the anchor's listing, by parts."""
+        """Keep what `prepare` found; return the anchor's listing, by parts.
+
+        The writes brainfilter makes are noted from the start of
+        `prepare` (see `changed`): facts read while one was made are read
+        again next time.
+        """
+        from brainfilter.transaction import listen, place
+
         with self.lock:
             self.root, self.settings, self.facts = root, settings, facts
+            self.place = place(root)
+            self.refresh = self.version != version
+        listen(self, root)
         at = _below(self.anchor, root)
         return {} if listing is None or at is None else {at: listing}
 
@@ -283,10 +326,8 @@ class _Filtered:
         the root (see `transaction.pending_tree`). A `participants.tsv`
         such a block holds is read as it holds it.
         """
-        from brainfilter.filter import _PARTICIPANTS
-
         state = self._state()
-        if _held(state, _PARTICIPANTS) and self.filter._reads_participants:
+        if self._reads_held(state):
             state.subjects = self.filter._subject_sets(
                 self.filter._participants(self.root, True)
             )
@@ -297,21 +338,201 @@ class _Filtered:
         from brainfilter.filter import _PARTICIPANTS
 
         state = self._state()
-        if _held(state, _PARTICIPANTS) and self.filter._reads_participants:
+        if self._reads_held(state):
             rows = await (self.root / _PARTICIPANTS).as_list()
             state.subjects = self.filter._subject_sets(rows)
         return state
 
+    def _reads_held(self, state: _Walk) -> bool:
+        """Whether `participants.tsv` is to be read as a block holds it.
+
+        Raise `FileNotFoundError` if the participants filters have none to
+        read, in the store or in a block.
+        """
+        from brainfilter.filter import _PARTICIPANTS, _no_participants
+
+        if not self.filter._reads_participants:
+            return False
+        if _held(state, _PARTICIPANTS):
+            return True
+        if self.facts.unread:
+            raise _no_participants(self.root)
+        return False
+
     def _state(self) -> _Walk:
-        from brainfilter.filter import _Walk
         from brainfilter.transaction import pending_tree
+
+        state = self.facts_state()
+        state.pending = pending_tree(self.root)
+        return state
+
+    def facts_state(self) -> _Walk:
+        """Return a fresh `_Walk` holding the facts, for the store alone."""
+        from brainfilter.filter import _Walk
 
         state = _Walk()
         state.started = True
         state.ignore = self.facts.ignore
         state.subjects = self.facts.subjects
-        state.pending = pending_tree(self.root)
         return state
+
+    # -- the cache of a selection --------------------------------------------
+    def view(self, state: _Walk, known: dict | None = None) -> _Cache:
+        """Return the selection a cached listing shows (sync).
+
+        The cache, made once (see `filter._selected`), made again from its
+        listing when files were written since, and listed again when the
+        store changed in a way only a walk tells (see `changed`). The files
+        of the blocks open here (`state.pending`) are added on top, in a
+        copy (see `filter._overlay`).
+        """
+        from brainfilter.filter import _overlay, _selected, _settle
+
+        cache = self._fresh()
+        if cache is None:
+            with self.build_lock:
+                cache = self._fresh()
+                if cache is None:
+                    known = {**(known or {}), **self._prepare()}
+                    with self.lock:
+                        version, cache = self.version, self.cache
+                        again = None if cache is None or cache.stale else (
+                            cache.copy()
+                        )
+                    cache = (
+                        _selected(self, known) if again is None
+                        else _settle(self, again)
+                    )
+                    self._install(cache, version)
+        if state.pending or state.subjects is not self.facts.subjects:
+            return _overlay(self, cache, state)
+        return cache
+
+    async def aview(self, state: _Walk, known: dict | None = None) -> _Cache:
+        """Return the selection a cached listing shows (see `view`)."""
+        from brainfilter.filter import _aoverlay, _aselected, _asettle
+
+        cache = self._fresh()
+        if cache is None:
+            async with self.alock():
+                cache = self._fresh()
+                if cache is None:
+                    known = {**(known or {}), **(await self._aprepare())}
+                    with self.lock:
+                        version, cache = self.version, self.cache
+                        again = None if cache is None or cache.stale else (
+                            cache.copy()
+                        )
+                    cache = await (
+                        _aselected(self, known) if again is None
+                        else _asettle(self, again)
+                    )
+                    self._install(cache, version)
+        if state.pending or state.subjects is not self.facts.subjects:
+            return await _aoverlay(self, cache, state)
+        return cache
+
+    def _fresh(self) -> _Cache | None:
+        """Return the cache if it holds the selection as it is, else `None`."""
+        with self.lock:
+            cache = self.cache
+            if cache is None or cache.stale or cache.dirty or self.refresh:
+                return None
+            return cache
+
+    def _install(self, cache: _Cache, version: int) -> None:
+        """Keep a cache made since `version`, if no change was noted meanwhile."""
+        with self.lock:
+            if self.version == version:
+                self.cache = cache
+
+    # -- what brainfilter changes ---------------------------------------------
+    def changed(
+        self, path: object = None, member: str | None = None,
+        target: object = None, places: tuple = (None, None),
+    ) -> None:
+        """Note a change brainfilter made to a store (see `transaction.changed`).
+
+        `member` is the path member that made it, `path` the path it was
+        called on, and `target` its destination (`None` when it has none),
+        and `places` where both are (see `transaction.place`). `member` is
+        `None` for a change not known to be done. A file written or removed
+        below the root updates the cache's listing, and its selection is
+        made again from it, in memory, next time. A change to `.bidsignore`
+        or `participants.tsv` at the root has the facts read again, and any
+        other change below the root (a folder made, moved or removed, a
+        copy, a link) has the next listing walk the dataset again. Nothing
+        is read here, and only the fields are changed, under `lock`, so it
+        may be called from any thread.
+        """
+        top = self.place
+        if top is None:
+            with self.lock:
+                self.version += 1       # being prepared: read it again
+            return
+        at, into = (
+            None if where is None or where[:len(top)] != top
+            else where[len(top):]
+            for where in places
+        )
+        if member in _TARGET_ONLY:
+            at = None           # the path is read, not changed
+        if at is None and into is None:
+            if path is None and target is None:
+                self._stale(True)
+            elif member not in _TARGET_ONLY and places[0] is not None and (
+                top[:len(places[0])] == places[0]
+            ):
+                # a folder above the root, moved or removed
+                self._stale(True)
+            return
+        if member in _NO_CHANGE:
+            return
+        if member in _FILE_MEMBERS and at and into is None:
+            self._file(at, member != "unlink")
+            return
+        self._stale(False)
+
+    def _stale(self, refresh: bool) -> None:
+        with self.lock:
+            self.version += 1
+            self.refresh = self.refresh or refresh
+            if self.cache is not None:
+                self.cache.stale = True
+
+    def _file(self, parts: tuple[str, ...], present: bool) -> None:
+        """Note the file at `parts` below the root written (or removed)."""
+        from brainfilter.filter import _BIDSIGNORE, _PARTICIPANTS
+
+        if parts in ((_BIDSIGNORE,), (_PARTICIPANTS,)):
+            return self._stale(True)
+        rel = "/".join(parts)
+        with self.lock:
+            self.version += 1
+            cache = self.cache
+            if cache is None or cache.stale:
+                return
+            if parts in cache.dirs:
+                # a folder: touched, or its mode changed
+                return
+            if present:
+                if rel not in cache.found:
+                    cache.found[rel] = self.root.joinpath(*parts)
+            else:
+                cache.found.pop(rel, None)
+            cache.contents.pop(rel, None)
+            cache.dirty = True
+
+
+# The members after which a file is there (or, `unlink`, is not), and those
+# that change no listing (see `_Filtered.changed`).
+_FILE_MEMBERS = frozenset({
+    "write_text", "write_bytes", "open", "touch", "staged", "upload_from",
+    "hardlink_to", "unlink", "write_file",
+})
+_NO_CHANGE = frozenset({"chmod", "lchmod"})
+# The members that change their destination alone.
+_TARGET_ONLY = frozenset({"copy", "copy_into", "download_to", "link_to"})
 
 
 def _held(state: _Walk, name: str) -> bool:
@@ -333,10 +554,19 @@ def _below(path: object, top: object) -> tuple[str, ...] | None:
     return () if text in ("", ".") else tuple(text.split("/"))
 
 
-def _attached(path: Any, filt: _Filtered) -> Any:  # noqa: ANN401
-    """Give a path fresh from a listing the filter, keeping its `pathinfo`."""
+def _handed(path: Any, filt: _Filtered, mode: str) -> Any:  # noqa: ANN401
+    """Give a path a listing found the filter, keeping its `pathinfo`.
+
+    A path fresh from a listing, or kept by the cache, is given the filter
+    itself (the cache's are shared); a caller of another mode is given a
+    copy in its mode.
+    """
     path._filt = filt
-    return path
+    return path if path.mode == mode else path.with_mode(mode)
+
+
+def _not_found(path: object) -> FileNotFoundError:
+    return FileNotFoundError(2, "No such file or directory", str(path))
 
 
 def _case_sensitive(path: Any, given: bool | None) -> bool:  # noqa: ANN401
@@ -519,15 +749,19 @@ class FilteredMixin(FilterStateMixin):
 
         filt: _Filtered = self._filt  # type: ignore[assignment]
         known = filt.prepare()
-        _not_yet(filt)
         bare = self._bare()
         where, at = filt.locator(bare)(())
         state = filt.state()
         if where == "in" and not filt.visible(at, state):
+            if filt.virtual:
+                raise _not_found(self)
             return []
+        view = filt.view(state, known) if filt.cached else None
         return [
-            (_attached(child, filt), is_dir)
-            for child, is_dir, _ in _children(filt, bare, where, at, state, known)
+            (_handed(child, filt, self.mode), is_dir)
+            for child, is_dir, _ in _children(
+                filt, bare, where, at, state, known, view
+            )
         ]
 
     def iterdir(self) -> Iterator[Self]:
@@ -580,16 +814,36 @@ class FilteredMixin(FilterStateMixin):
         )
 
     def _globbed(self, pattern: _GlobPattern) -> Iterator[Self]:
+        for rel, path, _ in self._entries(pattern):
+            yield self if not rel else path
+
+    def _entries(
+        self, pattern: _GlobPattern
+    ) -> Iterator[tuple[tuple[str, ...], Self, bool]]:
+        """Yield `(rel, path, is_dir)` for the paths below that match `pattern`."""
         from brainfilter.filter import _stream
 
         filt: _Filtered = self._filt  # type: ignore[assignment]
         known = filt.prepare()
-        _not_yet(filt)
         for rel, path, is_dir in _stream(
             filt, self._bare(), known=known, descend=pattern.descend
         ):
             if pattern.match(rel, is_dir):
-                yield self if not rel else _attached(path, filt)
+                yield rel, _handed(path, filt, self.mode), is_dir
+
+    def _listed_files(self) -> list[Self]:
+        """Return the files of `rglob("*")`, sorted, as their listing gave them.
+
+        Each holds what the listing said of it (its `pathinfo`).
+        """
+        from brainfilter.filter import _GlobPattern
+
+        found = [
+            ("/".join(rel), path)
+            for rel, path, is_dir in self._entries(_GlobPattern("**/*", True))
+            if not is_dir
+        ]
+        return [path for _, path in sorted(found, key=lambda item: item[0])]
 
     def walk(
         self,
@@ -618,20 +872,22 @@ class FilteredMixin(FilterStateMixin):
 
         filt: _Filtered = self._filt  # type: ignore[assignment]
         known = filt.prepare()
-        _not_yet(filt)
         bare = self._bare()
         locate = filt.locator(bare)
         state = filt.state()
         where, at = locate(())
         if where == "in" and not filt.visible(at, state):
             return
+        view = filt.view(state, known) if filt.cached else None
         rows = []
         stack = [((), bare)]
         while stack:
             rel, directory = stack.pop()
             where, at = locate(rel)
             try:
-                children = _children(filt, directory, where, at, state, known)
+                children = _children(
+                    filt, directory, where, at, state, known, view
+                )
             except OSError as error:
                 if on_error is not None:
                     on_error(error)
@@ -657,16 +913,18 @@ class AsyncFilteredMixin(FilterStateMixin):
 
         filt: _Filtered = self._filt  # type: ignore[assignment]
         known = await filt.aprepare()
-        _not_yet(filt)
         bare = self._bare()
         where, at = filt.locator(bare)(())
         state = await filt.astate()
         if where == "in" and not filt.visible(at, state):
+            if filt.virtual:
+                raise _not_found(self)
             return []
+        view = await filt.aview(state, known) if filt.cached else None
         return [
-            (_attached(child, filt), is_dir)
+            (_handed(child, filt, self.mode), is_dir)
             for child, is_dir, _ in await _achildren(
-                filt, bare, where, at, state, known
+                filt, bare, where, at, state, known, view
             )
         ]
 
@@ -715,16 +973,35 @@ class AsyncFilteredMixin(FilterStateMixin):
         )
 
     async def _aglobbed(self, pattern: _GlobPattern) -> AsyncIterator[Self]:
+        async for rel, path, _ in self._aentries(pattern):
+            yield self if not rel else path
+
+    async def _aentries(
+        self, pattern: _GlobPattern
+    ) -> AsyncIterator[tuple[tuple[str, ...], Self, bool]]:
+        """Yield `(rel, path, is_dir)` for the paths below that match `pattern`."""
         from brainfilter.filter import _astream
 
         filt: _Filtered = self._filt  # type: ignore[assignment]
         known = await filt.aprepare()
-        _not_yet(filt)
         async for rel, path, is_dir in _astream(
             filt, self._bare(), known=known, descend=pattern.descend
         ):
             if pattern.match(rel, is_dir):
-                yield self if not rel else _attached(path, filt)
+                yield rel, _handed(path, filt, self.mode), is_dir
+
+    async def _alisted_files(self) -> list[Self]:
+        """Return the files of `rglob("*")`, sorted (see `BidsPath._listed_files`)."""
+        from brainfilter.filter import _GlobPattern
+
+        found = [
+            ("/".join(rel), path)
+            async for rel, path, is_dir in self._aentries(
+                _GlobPattern("**/*", True)
+            )
+            if not is_dir
+        ]
+        return [path for _, path in sorted(found, key=lambda item: item[0])]
 
     def walk(
         self,
@@ -748,13 +1025,13 @@ class AsyncFilteredMixin(FilterStateMixin):
 
         filt: _Filtered = self._filt  # type: ignore[assignment]
         known = await filt.aprepare()
-        _not_yet(filt)
         bare = self._bare()
         locate = filt.locator(bare)
         state = await filt.astate()
         where, at = locate(())
         if where == "in" and not filt.visible(at, state):
             return
+        view = await filt.aview(state, known) if filt.cached else None
         rows = []
         stack = [((), bare)]
         while stack:
@@ -762,7 +1039,7 @@ class AsyncFilteredMixin(FilterStateMixin):
             where, at = locate(rel)
             try:
                 children = await _achildren(
-                    filt, directory, where, at, state, known
+                    filt, directory, where, at, state, known, view
                 )
             except OSError as error:
                 if on_error is not None:
@@ -776,14 +1053,6 @@ class AsyncFilteredMixin(FilterStateMixin):
             stack.extend(_below_row(rel, row[1], children))
         for row in reversed(rows):
             yield row
-
-
-def _not_yet(filt: _Filtered) -> None:
-    if filt.cached:
-        raise NotImplementedError(
-            "a filtered listing with associated=, virtual=True or a sidecar "
-            "filter is not available yet"
-        )
 
 
 def _pattern(
@@ -805,7 +1074,7 @@ def _row(
     children: list[tuple], filt: _Filtered,
 ) -> tuple[Any, list[str], list[str]]:
     """Return a row of a filtered walk: `(path, dirnames, filenames)`."""
-    path = top if not rel else _attached(directory, filt)
+    path = top if not rel else _handed(directory, filt, top.mode)
     dirnames = [child.name for child, is_dir, _ in children if is_dir]
     filenames = [child.name for child, is_dir, _ in children if not is_dir]
     return path, dirnames, filenames
