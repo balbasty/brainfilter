@@ -429,14 +429,19 @@ class BidsPathMixin:
 
     @property
     def datatype(self) -> str | None:
-        """The datatype directory the path is in (`anat`, `func`), or `None`.
+        """The datatype of the path (`anat`, `func`), or `None`.
 
-        A file inside a data file that is a directory (a CTF MEG
-        `sub-01_meg.ds/`, an OME-Zarr `sub-01_BF.ome.zarr/`) is in the
-        datatype directory of that data file.
+        The name of the datatype folder BIDS defines, directly in a
+        `sub-<label>/` or `sub-<label>/ses-<label>/` folder of the dataset
+        root (or of a `derivatives/<pipeline>/` folder), that the path is
+        below, at any depth: a file inside a data file that is a directory
+        (a CTF MEG `sub-01_meg.ds/`, an OME-Zarr `sub-01_BF.ome.zarr/`) has
+        it too. A folder of a datatype name elsewhere
+        (`sub-01/anat/func/`) is not a datatype folder. The dataset root is
+        found as for `kind`.
         """
-        view = _view(self.wrapped)
-        return None if view is None else datatype_of(view.parts)
+        parts = self._bids_parts()
+        return None if parts is None else datatype_of(parts)
 
     @property
     def kind(self) -> str:

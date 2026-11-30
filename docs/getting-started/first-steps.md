@@ -195,10 +195,26 @@ A filter is a pattern on names, as a glob is, and it ranges over every kind
 of file: the two images came back with the two sidecars beside them, whose
 names have the same subject, datatype and suffix. The dataset-level
 `T1w.json` has no subject, so it does not match; `ds.filter(suffix="T1w")`
-would list it. Adding the files that describe a selection by the
-[inheritance principle](../concepts/inheritance.md), whatever their names,
-comes with the `associated` option
-([#86](https://github.com/balbasty/brainfilter/issues/86)).
+would list it. The `associated` option adds the files that describe a
+selection, whatever their names: the sidecars of each image, found by the
+[inheritance principle](../concepts/inheritance.md), the tables of its
+session, subject and dataset, and the dataset's description and `README`
+(see [Associated files](../concepts/associated-files.md)).
+
+```pycon
+>>> described = ds.filter(sub=1, datatype="anat", suffix="T1w", associated=True)
+>>> print(*[p.relative_to(ds).as_posix() for p in described], sep="\n")
+README
+T1w.json
+dataset_description.json
+participants.tsv
+sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.json
+sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.nii.gz
+sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-02_T1w.json
+sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-02_T1w.nii.gz
+sub-01/ses-1/sub-01_ses-1_scans.tsv
+sub-01/sub-01_sessions.tsv
+```
 
 The result is a list of ordinary `BidsPath` objects, still read-only, that can
 be read, copied or opened like any other path. Nothing was downloaded to

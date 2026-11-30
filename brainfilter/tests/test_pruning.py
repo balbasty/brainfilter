@@ -229,8 +229,6 @@ TAGGED = {
 }
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                   reason="association: #86")
 @pytest.mark.parametrize("acq", ["a", "b"])
 def test_a_pruned_folder_is_listed_when_an_acq_tag_depends_on_it(
     store, listed_dirs, acq
@@ -249,3 +247,65 @@ def test_a_pruned_folder_is_listed_when_an_acq_tag_depends_on_it(
     assert ("sub-01/sub-01_acq-a_headshape.pos" in kept) is (acq == "b")
     # either way, the walk has to look into session 1 to tell
     assert "/tagged/sub-01/ses-1/meg" in listed_dirs
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("acq", ["a", "b"])
+async def test_an_async_walk_lists_a_pruned_folder_an_acq_tag_depends_on(
+    store, listed_dirs, acq
+):
+    root = BidsPath("memory://tagged", mode="w")
+    files = {k.replace("acq-a_meg", f"acq-{acq}_meg"): v
+             for k, v in TAGGED.items()}
+    for rel, content in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(content)
+    f = BidsFilter(ses="2", associated=True)
+    listed_dirs.clear()
+    kept = [p.as_posix() for p in await awalk(f, "memory://tagged")]
+    assert kept == [
+        p.as_posix() for p in f.select([root / r for r in files], root=root)
+    ]
+    assert ("memory://tagged/sub-01/sub-01_acq-a_headshape.pos" in kept) is (
+        acq == "b"
+    )
+    assert "/tagged/sub-01/ses-1/meg" in listed_dirs
+
+
+def test_a_walk_with_association_lists_no_more_without_an_acq_tag(
+    store, listed_dirs,
+):
+    # nothing that comes along depends on a pruned folder: the walk lists
+    # what it lists without association
+    root = BidsPath(ROOT)
+    for f in PRUNING:
+        listed_dirs.clear()
+        walk(f, root)
+        alone = sorted(listed_dirs)
+        listed_dirs.clear()
+        kept = _rel(walk(f, root, associated=True), root)
+        assert sorted(listed_dirs) == alone, f
+        assert kept == _expected(f & BidsFilter(associated=True)), f
+
+
+def test_a_settled_acq_tag_stops_the_listing(store, listed_dirs):
+    # the first recording with the label settles it: no other folder is
+    # listed for it
+    root = BidsPath("memory://settled", mode="w")
+    files = {
+        "dataset_description.json": "{}",
+        "sub-01/sub-01_acq-a_headshape.pos": "x",
+        **{f"sub-01/ses-{i}/meg/sub-01_ses-{i}_task-x_acq-a_meg.fif": "x"
+           for i in range(1, 5)},
+        "sub-01/ses-9/meg/sub-01_ses-9_task-x_meg.fif": "x",
+    }
+    for rel, content in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(content)
+    f = BidsFilter(ses="9", associated=True)
+    listed_dirs.clear()
+    kept = _rel(walk(f, "memory://settled"), root)
+    assert "sub-01/sub-01_acq-a_headshape.pos" not in kept
+    assert kept == _rel(f.select([root / r for r in files], root=root), root)
+    relisted = [d for d in listed_dirs if "/ses-" in d and "ses-9" not in d]
+    assert relisted == ["/settled/sub-01/ses-1", "/settled/sub-01/ses-1/meg"]

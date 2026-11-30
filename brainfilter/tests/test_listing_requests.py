@@ -212,21 +212,37 @@ def test_a_datatype_and_subjects(listed):
     ])
 
 
-def test_a_directory_recording_is_judged_on_its_name(listed):
-    # a suffix may rule out a directory recording: the walk goes a level at
-    # a time, and lists a kept recording in one request
-    _, calls = listed(BidsFilter(sub="08", suffix="meg"))
-    assert ("find", f"{ROOT}/sub-08/ses-2/meg/sub-08_ses-2_task-rest_meg.ds") in calls
-    assert not [d for op, d in calls if op == "find" and not d.endswith(".ds")]
-    _, calls = listed(BidsFilter(sub="08", suffix="bold"))
-    assert not _under(calls, "sub-08/ses-2/meg/sub-08_ses-2_task-rest_meg.ds")
-
-
-def test_a_kind_that_every_recording_has_lists_a_subject_whole(listed):
-    _, calls = listed(BidsFilter(sub="08", kind="data"))
+@pytest.mark.parametrize("f", [
+    BidsFilter(sub="08", suffix="meg"), BidsFilter(sub="08", suffix="bold"),
+    BidsFilter(sub="08", extension=".json"), BidsFilter(sub="08", task="rest"),
+    BidsFilter(sub="08", kind="data"), BidsFilter(sub="08", kind="sidecar"),
+    BidsFilter(sub="08", include="*.tsv"), BidsFilter(sub="08", exclude="*.ds"),
+    BidsFilter(sub="08") & ~BidsFilter(suffix="T1w"),
+])
+def test_a_condition_on_file_names_lists_a_subject_whole(listed, f):
+    # no listing is saved by a condition on the names of files (a directory
+    # recording, which one could rule out, comes with the recursive listing)
+    _, calls = listed(f)
     assert sorted(calls) == [("find", f"{ROOT}/sub-08"), ("ls", ROOT)]
-    _, calls = listed(BidsFilter(sub="08", kind="sidecar"))
-    assert ("find", f"{ROOT}/sub-08") not in calls
+
+
+def test_a_suffix_costs_one_request_per_subject(listed):
+    _, calls = listed(BidsFilter(suffix="T1w"))
+    assert sorted(calls) == sorted([
+        ("ls", ROOT), *(("find", f"{ROOT}/sub-{s:02d}") for s in range(1, N + 1)),
+    ])
+
+
+def test_a_session_lists_the_subjects_a_level_at_a_time(listed):
+    # the session folders that fail are pruned; a datatype folder directly
+    # in a subject folder may hold names with any session, and is listed
+    _, calls = listed(BidsFilter(ses="2", suffix="bold"))
+    assert sorted(calls) == sorted([
+        ("ls", ROOT), *(("ls", f"{ROOT}/sub-{s:02d}") for s in range(1, N + 1)),
+        *(("find", f"{ROOT}/sub-{s:02d}/{d}") for s in range(1, 7)
+          for d in ("anat", "func")),
+        ("find", f"{ROOT}/sub-07/ses-2"), ("find", f"{ROOT}/sub-08/ses-2"),
+    ])
 
 
 def test_sidecar_values_do_not_stop_a_recursive_listing(listed):

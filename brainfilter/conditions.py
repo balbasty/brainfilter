@@ -54,6 +54,21 @@ class NotARegex(NotACondition):
         raise self.Error("Not a regex:", *args)
 
 
+def _stable_repr(value: object) -> str:
+    """`repr(value)`, with the members of sets sorted.
+
+    A set's own repr follows its iteration order, which can differ between
+    two equal sets (after a pickle or a copy, say), so a filter's repr would
+    not be stable.
+    """
+    if isinstance(value, (set, frozenset)):
+        if not value:
+            return "set()" if isinstance(value, set) else "frozenset()"
+        inner = "{" + ", ".join(sorted(_stable_repr(v) for v in value)) + "}"
+        return inner if isinstance(value, set) else f"frozenset({inner})"
+    return repr(value)
+
+
 class Not:
     """The opposite of a filter value: `BidsFilter(sub=Not("02"))`.
 
@@ -79,7 +94,7 @@ class Not:
         return Not, (self.value,)
 
     def __repr__(self) -> str:
-        return f"Not({self.value!r})"
+        return f"Not({_stable_repr(self.value)})"
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, Not) and other.value == self.value

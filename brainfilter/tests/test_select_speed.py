@@ -240,3 +240,17 @@ def test_benchmark_select_on_190k_paths():
         assert ours <= budget, (name, timings)
     # the subjects that are left out cost little
     assert timings["10 subjects"][0] <= timings["no filter"][0] / 3, timings
+
+
+def test_no_folder_is_set_aside_with_association():
+    # whether the headshape comes along depends on the recording of a
+    # session the filter rules out: that one must be seen
+    listing = [
+        "dataset_description.json", "sub-01/sub-01_acq-a_headshape.pos",
+        "sub-01/ses-1/meg/sub-01_ses-1_task-x_acq-a_meg.fif",
+        "sub-01/ses-2/meg/sub-01_ses-2_task-x_meg.fif",
+    ]
+    assert BidsFilter(ses="2").select(listing, associated=True) == [
+        "dataset_description.json",
+        "sub-01/ses-2/meg/sub-01_ses-2_task-x_meg.fif",
+    ]

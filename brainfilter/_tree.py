@@ -749,27 +749,28 @@ class TreeMixin:
 
     # -- listings ------------------------------------------------------------
     def filter(self, *args: BidsFilter, **kwargs: object) -> list[Self]:
-        """Return the files of this dataset that a filter keeps, sorted.
+        """Return the files of this dataset that a filter selects, sorted.
 
         `ds.filter(sub=1, suffix="bold")` builds the
         `brainfilter.BidsFilter` from its keywords; `ds.filter(f)` uses a
-        filter already made. The files are exactly those the filter
-        matches: what `BidsFilter.select` keeps of the dataset's listing,
-        with the filter's options. The folders below which the filter
+        filter already made, and `ds.filter(f, associated=True)` overrides
+        its options (`associated`, `folders`, `bidsignore`) for this call.
+        The files are what `BidsFilter.select` returns of the dataset's
+        listing: those the filter matches, and, with `associated`, the
+        files associated with them. The folders below which the filter
         cannot match (`BidsFilter.could_match`, at every level: subject,
-        session, datatype, directory recording) are not listed, nor the
-        folders `select` would not consider (hidden folders, optional
-        folders not in `folders`, those `.bidsignore` names). A datatype
-        folder is judged on its datatype, so a file in a folder nested in
-        another datatype folder, which is not valid BIDS, may be missed. On
-        a remote store, a folder below which nothing more can be ruled out
-        is listed in one recursive listing (one request on an object
-        store). Inside a transaction (`with ds:`), it sees the dataset as
-        the block does.
+        session, datatype, directory recording) are not listed, unless the
+        association depends on them, nor the folders `select` would not
+        consider (hidden folders, optional folders not in `folders`, those
+        `.bidsignore` names). On a remote store, a folder below which
+        nothing more can be ruled out is listed in one recursive listing
+        (one request on an object store). Inside a transaction (`with
+        ds:`), it sees the dataset as the block does.
         """
         from brainfilter.filter import _walk
 
-        return _walk(_make_filter(args, kwargs), self)
+        f, options = _make_filter(args, kwargs)
+        return _walk(f, self, **options)
 
     def subjects(self) -> list[str]:
         """Return the subject labels of this dataset, sorted.
@@ -1544,7 +1545,8 @@ class AsyncTreeMixin:
         """
         from brainfilter.filter import _awalk
 
-        return await _awalk(_make_filter(args, kwargs), self)
+        f, options = _make_filter(args, kwargs)
+        return await _awalk(f, self, **options)
 
     async def subjects(self) -> list[str]:
         """Return the subject labels of this dataset, sorted.
@@ -2098,16 +2100,30 @@ class AsyncTSVContentMixin(_AsyncContentMixin):
 
 # -- listings --------------------------------------------------------------------
 
-def _make_filter(args: tuple, kwargs: dict) -> BidsFilter:
-    """Return the `BidsFilter` given by position, or built from keywords."""
+# The options of a filter that `filter(f, ...)` overrides for one call.
+_FILTER_OPTIONS = frozenset({"associated", "folders", "bidsignore"})
+
+
+def _make_filter(args: tuple, kwargs: dict) -> tuple[BidsFilter, dict]:
+    """Return the `BidsFilter` of a `filter()` call, and the options it overrides.
+
+    The filter is given by position, with keywords that override its
+    options (`associated`, `folders`, `bidsignore`), or built from
+    keywords.
+    """
     from brainfilter.filter import BidsFilter
 
     if not args:
-        return BidsFilter(**kwargs)
-    if len(args) == 1 and not kwargs and isinstance(args[0], BidsFilter):
-        return args[0]
+        return BidsFilter(**kwargs), {}
+    if (
+        len(args) == 1 and isinstance(args[0], BidsFilter)
+        and kwargs.keys() <= _FILTER_OPTIONS
+    ):
+        return args[0], kwargs
     raise TypeError(
-        "filter() takes either one BidsFilter or BidsFilter keywords, not both"
+        "filter() takes either one BidsFilter, with the options it "
+        "overrides (associated=, folders=, bidsignore=), or BidsFilter "
+        "keywords, not both"
         if kwargs and args
         else "filter() takes one BidsFilter, or BidsFilter keywords"
     )

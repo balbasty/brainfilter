@@ -7,6 +7,7 @@ import pytest
 import typing_extensions
 
 import brainfilter.filter as filter_module
+from brainfilter._names import parse_path
 from brainfilter.bidspath import AsyncBidsPath, BidsPath, PureBidsPath
 from brainfilter.conditions import Glob, Not
 from brainfilter.filter import BidsFilter
@@ -159,8 +160,6 @@ def test_sidecar_filters_match_every_kind_of_file(ds):
     assert "participants.tsv" in _all(walk(BidsFilter(EchoTime=Never), ds), ds)
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                   reason="association: #86")
 def test_sidecar_filters_keep_the_metadata_of_the_kept_data(ds):
     kept = _all(walk(BidsFilter(RepetitionTime=1.5), ds, associated=True), ds)
     assert kept == [
@@ -277,8 +276,6 @@ def test_participants_match_the_files_of_the_subjects(ds):
     assert T1W["04"] not in kept        # sub-04 has no row
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                   reason="association: #86")
 def test_participants_keep_the_metadata_of_the_kept_data(ds):
     kept = _all(walk(BidsFilter(participants={"group": "control"}), ds,
                      associated=True), ds)
@@ -340,15 +337,20 @@ def test_select_with_participants_needs_a_root(ds):
 @pytest.mark.parametrize("suffix", ["beh.json", "events.tsv"])
 def test_participants_with_orphan_metadata(suffix):
     # a metadata file that applies to no data file is judged on its subject,
-    # and so is a companion with no recording, as any data file
+    # and so is a companion with no recording, as any file
     listing = ["dataset_description.json", "participants.tsv",
                f"sub-01/beh/sub-01_task-x_{suffix}",
                f"sub-02/beh/sub-02_task-x_{suffix}"]
-    plan = filter_module._Plan(BidsFilter(participants={"age": Any}), listing,
-                               subjects={"01"})
-    assert plan.finish({}) == [
-        "dataset_description.json", "participants.tsv",
-        f"sub-01/beh/sub-01_task-x_{suffix}",
+    f = BidsFilter(participants={"age": Any})
+    selection = filter_module._Selection(f, listing, frozenset(),
+                                         subjects=[{"01"}])
+    assert selection.finish({}) == [f"sub-01/beh/sub-01_task-x_{suffix}"]
+    # with the dataset's files, by association
+    selection = filter_module._Selection(f, listing, frozenset(),
+                                         subjects=[{"01"}],
+                                         associated=frozenset({"dataset"}))
+    assert selection.finish({}) == [
+        "dataset_description.json", f"sub-01/beh/sub-01_task-x_{suffix}",
     ]
 
 
@@ -522,18 +524,22 @@ def test_presence_on_a_name_without_the_entity(listing, value, kept):
     )
 
 
-@pytest.mark.parametrize("value, kept", [
-    (2, True), ({2, None}, True), (None, True), (Never, True), ({Never, 2}, True),
-    (Any, False), (Required, False), ({Any, 2}, False), ({Any, Never}, True),
+@pytest.mark.parametrize("value, content, kept", [
+    (2, {"RepetitionTime": 2}, ORPHAN), (2, {}, []),
+    ({2, None}, {"RepetitionTime": None}, ORPHAN),
+    (Never, {}, ORPHAN_LISTING), (Never, {"RepetitionTime": 2}, ORPHAN_LISTING[:1]),
+    (Any, {"RepetitionTime": 2}, ORPHAN), (Any, {}, []),
+    ({Any, Never}, {}, ORPHAN_LISTING),
 ])
-def test_sidecar_filters_on_metadata_judged_on_its_own_name(value, kept):
-    plan = filter_module._Plan(BidsFilter(RepetitionTime=value), ORPHAN_LISTING)
-    assert plan.reads == set()
-    assert plan.finish({}) == ["dataset_description.json"] + (
-        ORPHAN if kept else []
-    )
-    plan = filter_module._Plan(BidsFilter(RepetitionTime=value), ORPHAN)
-    assert plan.finish({}) == []
+def test_sidecar_filters_on_an_orphan_sidecar_read_its_own_values(
+    value, content, kept,
+):
+    # a sidecar that describes no file is its own nearest sidecar; the
+    # dataset's description is no sidecar, and has no value
+    selection = filter_module._Selection(BidsFilter(RepetitionTime=value),
+                                         ORPHAN_LISTING, frozenset())
+    assert selection.reads == set(ORPHAN)
+    assert selection.finish({ORPHAN[0]: content}) == kept
 
 
 @pytest.mark.parametrize("content, error, message", [
@@ -687,13 +693,13 @@ def test_the_sidecars_a_filter_reads_are_path_sidecars(tmp_path, shape):
     _write(root, SHAPES[shape])
     listing = sorted(p.relative_to(root).as_posix()
                      for p in root.rglob("*") if p.is_file())
-    ignore = filter_module._BidsIgnore.parse(
-        (root / ".bidsignore").read_text() if ".bidsignore" in listing else ""
-    )
-    plan = filter_module._Plan(BidsFilter(), listing, ignore)
-    chains = filter_module._sidecar_chains(
-        plan.data.values(), plan.meta, plan.scopes
-    )
+    # whatever `.bidsignore` names: the scopes are those of the listing
+    scopes = filter_module._Scopes()
+    for rel in listing:
+        scopes.note(rel)
+    parsed = [parse_path(rel) for rel in listing]
+    data = [p for p in parsed if PureBidsPath(p.path).kind == "data"]
+    chains = filter_module._sidecar_chains(data, parsed, scopes)
     assert chains
     for item, chain in chains.items():
         expected = tuple(s.relative_to(root).as_posix()

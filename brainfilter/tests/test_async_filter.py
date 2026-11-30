@@ -138,8 +138,10 @@ async def test_awalk_native_async_prunes_and_lists_levels_at_once(
     root = AsyncBidsPath(memory_listing)
     assert type(root.wrapped).__name__ == "AsyncFSPath"
     prefix = "/brainfilter-walk"
-    # A condition on the extension may rule out a directory recording at
-    # any depth: the walk lists one level at a time.
+    # Without recursive listings, the walk lists one level at a time.
+    import brainfilter.filter as filter_module
+
+    monkeypatch.setattr(filter_module, "_lists_whole", lambda *args: False)
     f = BidsFilter(extension=Not(".foo"))
     kept = await awalk(f, root)
     assert [p.relative_to(root).as_posix() for p in kept] == f.select(LISTING)
