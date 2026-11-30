@@ -1,9 +1,9 @@
-"""`ds.filter(...)`, `ds.subjects()` and `ds.sessions()`, sync and async."""
+"""Filtered listings, `ds.subjects()` and `ds.sessions()`, sync and async."""
 import pytest
 
 from brainfilter.bidspath import AsyncBidsPath, BidsPath, PureBidsPath
 from brainfilter.filter import BidsFilter
-from brainfilter.tests.conftest import walk
+from brainfilter.tests.conftest import awalk, walk
 
 FILES = {
     "dataset_description.json": "{}",
@@ -68,40 +68,31 @@ def _rel(paths, root):
 
 # -- filter --------------------------------------------------------------------
 
-def test_filter_keywords_and_instance(ds):
+def test_a_filter_lists_a_read_only_path(ds):
     assert ds.mode == "r"      # listing works on a read-only path
-    got = ds.filter(sub="2", suffix="bold")
+    got = walk(BidsFilter(sub="2", suffix="bold"), ds)
     assert _rel(got, ds) == [
         "sub-2/ses-1/func/sub-2_ses-1_task-rest_bold.nii.gz"
     ]
     assert all(isinstance(p, BidsPath) for p in got)
-    f = BidsFilter(sub="2", suffix="bold")
-    assert ds.filter(f) == walk(f, ds) == got
 
 
 def test_filter_derivatives(ds):
-    got = ds["derivatives"]["fmriprep"].filter(sub=10, desc="preproc")
+    got = walk(BidsFilter(sub=10, desc="preproc"), ds["derivatives"]["fmriprep"])
     assert len(_rel(got, ds)) == 1
     assert not any(r.startswith("derivatives/")
-                   for r in _rel(ds.filter(), ds))
-    assert any(r.startswith("derivatives/")
-               for r in _rel(ds.filter(folders=["derivatives"]), ds))
-
-
-@pytest.mark.parametrize("args,kwargs", [
-    ((BidsFilter(),), {"sub": 1}),
-    ((BidsFilter(), BidsFilter()), {}),
-    (("sub-01",), {}),
-])
-def test_filter_bad_arguments(ds, args, kwargs):
-    with pytest.raises(TypeError):
-        ds.filter(*args, **kwargs)
+                   for r in _rel(walk(BidsFilter(), ds), ds))
+    assert any(r.startswith("derivatives/") for r in _rel(
+        walk(BidsFilter(), ds, folders=["derivatives"]), ds
+    ))
 
 
 def test_not_on_pure_paths():
     p = PureBidsPath("ds")
-    for name in ("filter", "subjects", "sessions"):
+    for name in ("filter", "virtual", "with_filter", "subjects", "sessions"):
         assert not hasattr(p, name)
+    with pytest.raises(TypeError, match="pure path"):
+        PureBidsPath("ds", filter=BidsFilter())
 
 
 # -- subjects / sessions -------------------------------------------------------
@@ -123,14 +114,11 @@ def test_text_labels_sort_as_text(tmp_path):
 @pytest.mark.anyio
 async def test_async(ads):
     assert ads.mode == "r"
-    got = await ads.filter(sub="2", suffix="bold")
+    got = await awalk(BidsFilter(sub="2", suffix="bold"), ads)
     assert all(isinstance(p, AsyncBidsPath) for p in got)
     assert _rel(got, ads) == [
         "sub-2/ses-1/func/sub-2_ses-1_task-rest_bold.nii.gz"
     ]
-    assert await ads.filter(BidsFilter(sub="2", suffix="bold")) == got
-    with pytest.raises(TypeError):
-        await ads.filter(BidsFilter(), sub=1)
     assert await ads.subjects() == ["2", "10"]
     assert await ads.sessions() == ["1", "2", "10"]
     assert await (ads / "sub-2").sessions() == ["1", "2"]

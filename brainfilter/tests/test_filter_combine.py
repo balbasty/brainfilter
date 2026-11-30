@@ -87,7 +87,7 @@ def test_any_of_acquisitions_and_a_run_or_a_session(store):
         "sub-02/ses-1/anat/sub-02_ses-1_acq-a_run-1_T1w.nii.gz",
         "sub-02/ses-2/anat/sub-02_ses-2_acq-b_T1w.nii.gz",
     ]
-    assert _rel(store.filter(f), store) == kept
+    assert _rel(walk(f, store), store) == kept
     assert f.select(list(FILES)) == sorted(p for p in FILES if f.matches(p))
     assert [p for p in f.select(list(FILES)) if p.endswith(".nii.gz")] == (
         _images(kept)
@@ -126,7 +126,7 @@ async def test_awalk_keeps_what_walk_keeps(store, request):
     assert type(root.wrapped).__name__ == "AsyncFSPath"
     for f, kept in zip(COMBINATIONS, expected):
         assert _rel(await awalk(f, root), root) == kept
-        assert _rel(await root.filter(f), root) == kept
+        assert _rel(await awalk(f, root), root) == kept
 
 
 # -- what the operators mean ---------------------------------------------------

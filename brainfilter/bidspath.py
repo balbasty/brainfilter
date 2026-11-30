@@ -56,6 +56,11 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from bagof.paths import AsyncPath, Path, PurePath
 
+from brainfilter._filtered import (
+    AsyncFilteredMixin,
+    FilteredMixin,
+    FilterStateMixin,
+)
 from brainfilter._mode import ReadOnlyError, check_mode, guard_members
 from brainfilter._names import (
     DATATYPES,
@@ -94,6 +99,8 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable
 
     from typing_extensions import Self
+
+    from brainfilter.filter import BidsFilter
 
 __all__ = [
     "DATATYPES",
@@ -274,6 +281,7 @@ class BidsPathMixin:
     # and `_mode` by the root of each family.
     if TYPE_CHECKING:
         _mode: str
+        _filt: Any
         name: str
         parent: Self
         parents: tuple[Self, ...]
@@ -284,7 +292,13 @@ class BidsPathMixin:
 
     # -- construction and mode -----------------------------------------------
     def __init__(
-        self, path: object, *, mode: str | None = None, **kwargs
+        self,
+        path: object,
+        *,
+        mode: str | None = None,
+        filter: BidsFilter | None = None,
+        virtual: bool | None = None,
+        **kwargs,
     ) -> None:
         """Wrap a path object, or build one from a path string or URL.
 
@@ -295,6 +309,14 @@ class BidsPathMixin:
         mode
             `"r"` (read-only) or `"w"` (writable). By default, the mode of
             `path` if it is a BIDS path, else `"r"`.
+        filter
+            A `BidsFilter` the path carries (`BidsPath`, `AsyncBidsPath`):
+            `BidsPath(url, filter=f)` is `BidsPath(url).with_filter(f)`. A
+            BIDS path given as `path` keeps its own filter, and `filter`
+            is combined with it.
+        virtual
+            Whether the files the filter does not list do not exist (see
+            `with_filter`).
         **kwargs
             `driver=` and `storage_options=`, as `bagof.paths.Path` takes
             them.
@@ -304,6 +326,23 @@ class BidsPathMixin:
             mode = getattr(path, "mode", None)
             mode = "r" if mode not in ("r", "w") else mode
         self._mode = check_mode(mode)
+        if not isinstance(self, FilterStateMixin):
+            if filter is not None or virtual is not None:
+                raise TypeError(
+                    f"{type(self).__name__} takes no filter: a pure path "
+                    "lists nothing; give it to a BidsPath or an AsyncBidsPath"
+                )
+            return
+        filt = getattr(path, "_filt", None)
+        if filt is not None:
+            family = type(self)._root
+            if not isinstance(filt.anchor, family):
+                filt = filt.for_family(family)
+        self._filt = filt
+        if filter is not None or virtual is not None:
+            self._filt = self.with_filter(  # type: ignore[attr-defined]
+                *(() if filter is None else (filter,)), virtual=virtual
+            )._filt
 
     @property
     def mode(self) -> str:
@@ -932,7 +971,7 @@ def _seal(root: type) -> None:
 
 # -- concrete paths ------------------------------------------------------------
 @guard_members
-class BidsPath(TreeMixin, BidsPathMixin, Path):
+class BidsPath(FilteredMixin, TreeMixin, BidsPathMixin, Path):
     """A BIDS file or directory, on any storage `bagof.paths.Path` supports.
 
     The class is picked from the name; see the module documentation.
@@ -968,8 +1007,9 @@ class BidsPath(TreeMixin, BidsPathMixin, Path):
 
     _located: ClassVar[bool] = True
 
-    # `_sidecar_memo`: the sidecars a table found last time (see `_tree`).
-    __slots__ = ("_mode", "_sidecar_memo")
+    # `_sidecar_memo`: the sidecars a table found last time (see `_tree`);
+    # `_filt`: the filter the path carries (see `_filtered`).
+    __slots__ = ("_filt", "_mode", "_sidecar_memo")
 
 
 class BidsFile(BidsPath):
@@ -1354,7 +1394,7 @@ _seal(PureBidsPath)
 
 # -- async paths ---------------------------------------------------------------
 @guard_members
-class AsyncBidsPath(AsyncTreeMixin, BidsPathMixin, AsyncPath):
+class AsyncBidsPath(AsyncFilteredMixin, AsyncTreeMixin, BidsPathMixin, AsyncPath):
     """A BIDS file or directory whose I/O members are coroutines.
 
     The same BIDS surface, class dispatch and mode as `BidsPath`, over a
@@ -1374,8 +1414,9 @@ class AsyncBidsPath(AsyncTreeMixin, BidsPathMixin, AsyncPath):
 
     _located: ClassVar[bool] = True
 
-    # `_sidecar_memo`: the sidecars a table found last time (see `_tree`).
-    __slots__ = ("_mode", "_sidecar_memo")
+    # `_sidecar_memo`: the sidecars a table found last time (see `_tree`);
+    # `_filt`: the filter the path carries (see `_filtered`).
+    __slots__ = ("_filt", "_mode", "_sidecar_memo")
 
 
 class AsyncBidsFile(AsyncBidsPath):

@@ -13,6 +13,7 @@ import pytest
 
 from brainfilter import AsyncBidsPath, BidsFilter, BidsPath, Missing, PureBidsPath
 from brainfilter._names import KINDS, parse_path
+from brainfilter.tests.conftest import awalk, walk
 from brainfilter.tests.test_pattern import (
     _random_filter,
     _random_folders,
@@ -211,7 +212,7 @@ def test_a_directory_recording_has_its_acq_label_for_an_acq_tag(
     kept = f.select(listing)
     assert (shape in kept) is comes
     assert (shape in _rel((root / fif).companions, root)) is comes
-    assert _rel(root.filter(f), root) == kept
+    assert _rel(walk(f, root), root) == kept
 
 
 def test_a_derivatives_pipeline_folder_is_a_root_without_a_description(tmp_path):
@@ -387,29 +388,24 @@ def _rel(paths, root):
     return [p.relative_to(root).as_posix() for p in paths]
 
 
-def test_filter_takes_the_options_per_call(local_ds):
+def test_a_walk_takes_the_options_per_call(local_ds):
     f = BidsFilter(suffix="asl")
     expected = f.select(LISTING, associated=True)
-    assert _rel(local_ds.filter(f, associated=True), local_ds) == expected
-    assert _rel(local_ds.filter(suffix="asl", associated=True), local_ds) == expected
-    assert _rel(local_ds.filter(BidsFilter(suffix="asl", associated=True),
-                                associated=False), local_ds) == f.select(LISTING)
+    assert _rel(walk(f, local_ds, associated=True), local_ds) == expected
+    assert _rel(walk(BidsFilter(suffix="asl", associated=True), local_ds,
+                     associated=False), local_ds) == f.select(LISTING)
     assert "code/run.py" in _rel(
-        local_ds.filter(BidsFilter(), folders="code"), local_ds
+        walk(BidsFilter(), local_ds, folders="code"), local_ds
     )
-    with pytest.raises(TypeError, match="associated="):
-        local_ds.filter(f, sub="01")
 
 
 @pytest.mark.anyio
-async def test_async_filter_takes_the_options_per_call(local_ds):
+async def test_async_walk_takes_the_options_per_call(local_ds):
     ads = AsyncBidsPath(str(local_ds))
     f = BidsFilter(suffix="phasediff")
-    assert _rel(await ads.filter(f, associated={"data"}), ads) == f.select(
+    assert _rel(await awalk(f, ads, associated={"data"}), ads) == f.select(
         LISTING, associated={"data"}
     )
-    with pytest.raises(TypeError):
-        await ads.filter(f, sub="01")
 
 
 # -- benchmark ------------------------------------------------------------------------

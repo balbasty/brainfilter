@@ -133,26 +133,18 @@ def listed_dirs(monkeypatch):
 
 
 def walk(f, root, **options):
-    """List a dataset with `BidsPath.filter`: the files `f` matches.
+    """List a dataset with a filter: the files `f` selects, sorted.
 
-    `options` (`associated=`, `folders=`, `bidsignore=`) are given to the
-    filter, as `select` takes them.
+    `options` (`associated=`, `folders=`, `bidsignore=`) override the
+    filter's, as `select` takes them.
     """
-    from brainfilter import BidsFilter
-    from brainfilter._family import in_family
-    from brainfilter.bidspath import BidsPath
+    from brainfilter.filter import _walk
 
-    if options:
-        f = f & BidsFilter(**options)
-    return in_family(root, BidsPath).filter(f)
+    return _walk(f, root, **options)
 
 
 async def awalk(f, root, **options):
-    """List a dataset with `AsyncBidsPath.filter`: the files `f` matches."""
-    from brainfilter import BidsFilter
-    from brainfilter._family import in_family
-    from brainfilter.bidspath import AsyncBidsPath
+    """List a dataset with a filter asynchronously: the files `f` selects."""
+    from brainfilter.filter import _awalk
 
-    if options:
-        f = f & BidsFilter(**options)
-    return await in_family(root, AsyncBidsPath).filter(f)
+    return await _awalk(f, root, **options)
