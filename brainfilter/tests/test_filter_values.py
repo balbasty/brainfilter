@@ -299,7 +299,9 @@ def test_select_with_participants_needs_a_root(ds):
         f.select(listing)
     # path strings under a root that can be read
     under = [f"{ds}/{rel}" for rel in listing]
-    assert f.select(under, root=str(ds)) == [str(p) for p in f.walk(ds)]
+    assert f.select(under, root=str(ds)) == [
+        f"{ds}/{p.relative_to(ds).as_posix()}" for p in f.walk(ds)
+    ]
 
 
 @pytest.mark.parametrize("suffix", ["beh.json", "events.tsv"])

@@ -7,7 +7,7 @@ that do not exist yet.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
-from pathlib import PurePath, PurePosixPath
+from pathlib import PurePosixPath
 from typing import NamedTuple
 
 # Datatype directories (`sub-<label>[/ses-<label>]/<datatype>/`): the
@@ -701,9 +701,12 @@ def parse_path(path: object) -> ParsedPath:
     """
     if isinstance(path, ParsedPath):
         return path
-    if isinstance(path, PurePath):
-        path = path.as_posix()
-    p = PurePosixPath(str(path))
+    if not isinstance(path, str):
+        # A path object (`pathlib`, `PureBidsPath`, ...): its `/` form, so
+        # that a Windows path splits into its parts too.
+        as_posix = getattr(path, "as_posix", None)
+        path = as_posix() if callable(as_posix) else str(path)
+    p = PurePosixPath(path)
     parts = p.parts
     i = data_directory(parts)
     item = p if i is None else PurePosixPath(*parts[:i + 1])

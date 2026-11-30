@@ -11,6 +11,10 @@ on:
         description: Python version
         required: true
         default: "3.12"
+      os:
+        description: Runner image
+        required: false
+        default: ubuntu-24.04
   workflow_call:
     inputs:
       tag:
@@ -22,15 +26,21 @@ on:
         description: Python version
         required: true
         type: string
+      os:
+        description: Runner image
+        required: false
+        default: ubuntu-24.04
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   tests:
-    # Pinned (rather than ubuntu-latest) so that setup-python provides
-    # every Python version of the matrix, including the oldest one.
-    runs-on: ubuntu-24.04
+    # Pinned by default (rather than ubuntu-latest) so that setup-python
+    # provides every Python version of the matrix, including the oldest
+    # one; the matrix adds one Windows and one macOS job.
+    runs-on: ${{ inputs.os || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v5
         with:

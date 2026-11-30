@@ -358,7 +358,7 @@ def test_select_path_objects():
     assert all(isinstance(p, PureBidsPath) for p in kept)
     # already relative
     rel = [PureBidsPath(p) for p in LISTING]
-    assert [str(p) for p in BidsFilter(task="rest").select(rel)] == (
+    assert [p.as_posix() for p in BidsFilter(task="rest").select(rel)] == (
         BidsFilter(task="rest").select(LISTING)
     )
     # strings under a root
@@ -383,7 +383,9 @@ def test_walk_local(tmp_path):
         kept = f.walk(str(tmp_path))
         assert all(isinstance(p, BidsPath) for p in kept)
         root = BidsPath(str(tmp_path))
-        assert [str(p.relative_to(root)) for p in kept] == f.select(LISTING)
+        assert [p.relative_to(root).as_posix() for p in kept] == (
+            f.select(LISTING)
+        )
 
 
 def test_walk_memory():
@@ -393,7 +395,9 @@ def test_walk_memory():
     try:
         f = BidsFilter(datatype="anat")
         kept = f.walk(root)
-        assert [str(p.relative_to(root)) for p in kept] == f.select(LISTING)
+        assert [p.relative_to(root).as_posix() for p in kept] == (
+            f.select(LISTING)
+        )
         assert f.walk("memory:///brainfilter-walk") == kept
     finally:
         import fsspec
@@ -938,3 +942,24 @@ def test_int_subject_in_keep_subject():
     assert BidsFilter(sub=1).keep_subject("sub-001")
     assert not BidsFilter(sub="1").keep_subject("001")
     assert not BidsFilter(sub=1).keep_subject("1a")
+
+
+class _WindowsLikePath:
+    """A path object whose `str` uses backslashes, as on Windows."""
+
+    def __init__(self, posix):
+        self.posix = posix
+
+    def __str__(self):
+        return self.posix.replace("/", "\\")
+
+    def as_posix(self):
+        return self.posix
+
+
+def test_parse_path_reads_a_path_object_in_its_slash_form():
+    parsed = parse_path(_WindowsLikePath("sub-01/anat/sub-01_T1w.nii.gz"))
+    assert parsed.path == "sub-01/anat/sub-01_T1w.nii.gz"
+    assert parsed.datatype == "anat"
+    assert applies_to(_WindowsLikePath("sub-01/sub-01_T1w.json"),
+                      _WindowsLikePath("sub-01/anat/sub-01_T1w.nii.gz"))
