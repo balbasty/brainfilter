@@ -753,9 +753,18 @@ class TreeMixin:
 
         `ds.filter(sub=1, suffix="bold")` builds the
         `brainfilter.BidsFilter` from its keywords; `ds.filter(f)` uses a
-        filter already made. It lists the dataset as `BidsFilter.walk` does.
+        filter already made. The files are exactly those the filter
+        matches: what `BidsFilter.select` keeps of the dataset's listing,
+        with the filter's options. The subject and session folders below
+        which the filter cannot match (`BidsFilter.could_match`) are not
+        listed, nor the folders `select` would not consider (hidden
+        folders, optional folders not in `folders`, those `.bidsignore`
+        names). Inside a transaction (`with ds:`), it sees the dataset as
+        the block does.
         """
-        return _make_filter(args, kwargs).walk(self)
+        from brainfilter.filter import _walk
+
+        return _walk(_make_filter(args, kwargs), self)
 
     def subjects(self) -> list[str]:
         """Return the subject labels of this dataset, sorted.
@@ -1523,10 +1532,13 @@ class AsyncTreeMixin:
     async def filter(self, *args: BidsFilter, **kwargs: object) -> list[Self]:
         """Return the files of this dataset that a filter keeps, sorted.
 
-        The coroutine counterpart of `BidsPath.filter`, listing the dataset
-        as `BidsFilter.awalk` does.
+        The coroutine counterpart of `BidsPath.filter`: the dataset is
+        listed one level at a time, every folder of a level at once, and
+        the sidecars a sidecar filter reads are read at once too.
         """
-        return await _make_filter(args, kwargs).awalk(self)
+        from brainfilter.filter import _awalk
+
+        return await _awalk(_make_filter(args, kwargs), self)
 
     async def subjects(self) -> list[str]:
         """Return the subject labels of this dataset, sorted.

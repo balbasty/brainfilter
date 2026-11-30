@@ -5,6 +5,7 @@ import pytest
 
 from brainfilter.bidspath import AsyncBidsPath, BidsPath, PureBidsPath
 from brainfilter.filter import BidsFilter, _BidsIgnore
+from brainfilter.tests.conftest import awalk, walk
 
 # -- the patterns -------------------------------------------------------------
 
@@ -113,8 +114,8 @@ def test_odd_patterns_neither_raise_nor_warn(pattern, recwarn):
 def test_a_walk_survives_a_malformed_class(tmp_path):
     root = BidsPath(str(tmp_path))
     _write(root, {**FILES, ".bidsignore": "[z-a]*\n[[:bogus:]]\n"})
-    assert _rel(BidsFilter().walk(root), root) == _rel(
-        BidsFilter(bidsignore=False).walk(root), root
+    assert _rel(walk(BidsFilter(), root), root) == _rel(
+        walk(BidsFilter(bidsignore=False), root), root
     )
 
 
@@ -174,42 +175,39 @@ def _rel(paths, root):
     return [p.relative_to(root).as_posix() for p in paths]
 
 
-# The ignored sub-02_T1w.json still describes the image beside it, and
-# comes along with it; T2w.json describes the ignored T2w images only.
+# The ignored files are never selected (sub-02_T1w.json among them); T2w.json
+# is not ignored, and matched on its own name.
 KEPT = [
-    ".bidsignore", "README", "dataset_description.json", "participants.tsv",
-    "sub-01/anat/sub-01_T1w.json", "sub-01/anat/sub-01_T1w.nii.gz",
-    "sub-02/anat/sub-02_T1w.json", "sub-02/anat/sub-02_T1w.nii.gz",
+    ".bidsignore", "README", "T2w.json", "dataset_description.json",
+    "participants.tsv", "sub-01/anat/sub-01_T1w.json",
+    "sub-01/anat/sub-01_T1w.nii.gz", "sub-02/anat/sub-02_T1w.nii.gz",
 ]
 
 
 def test_walk_honours_bidsignore(ds):
-    assert _rel(BidsFilter().walk(ds), ds) == KEPT
-    assert _rel(BidsFilter(bidsignore=False).walk(ds), ds) == sorted([
+    assert _rel(walk(BidsFilter(), ds), ds) == KEPT
+    assert _rel(walk(BidsFilter(bidsignore=False), ds), ds) == sorted([
         ".bidsignore", "README", "T2w.json", "dataset_description.json",
         "participants.tsv", *[k for k in FILES if k.startswith("sub-")],
     ])
-    # T2w.json applies to the ignored images, which are not selected
-    assert _rel(BidsFilter(suffix="T2w").walk(ds), ds) == [
-        ".bidsignore", "README", "dataset_description.json",
-        "participants.tsv",
-    ]
+    # the T2w images are ignored; T2w.json is not
+    assert _rel(walk(BidsFilter(suffix="T2w"), ds), ds) == ["T2w.json"]
 
 
 def test_ignored_folders_are_not_listed(ds, listed_dirs):
     if ds.is_local():
         pytest.skip("counts the listings of the memory store")
-    BidsFilter().walk(ds)
+    walk(BidsFilter(), ds)
     assert "/ignored/sub-01/extra" not in listed_dirs
     listed_dirs.clear()
-    BidsFilter(bidsignore=False).walk(ds)
+    walk(BidsFilter(bidsignore=False), ds)
     assert "/ignored/sub-01/extra/deep" in listed_dirs
 
 
 def test_everything_ignored_but_the_dataset_level_files(tmp_path):
     root = BidsPath(str(tmp_path))
     _write(root, {**FILES, ".bidsignore": "*\n"})
-    kept = _rel(BidsFilter().walk(root), root)
+    kept = _rel(walk(BidsFilter(), root), root)
     assert kept == sorted(p for p in kept if "/" not in p)
     assert {".bidsignore", "README", "dataset_description.json",
             "participants.tsv"} <= set(kept)
@@ -223,12 +221,15 @@ def test_ignored_dataset_level_files_are_kept(tmp_path):
         **FILES, "phenotype/scores.tsv": "participant_id\nsub-01\n",
         ".bidsignore": "participants.tsv\nREADME\nphenotype/\n",
     })
-    for f in (BidsFilter(), BidsFilter(sub="02")):
-        kept = _rel(f.walk(root), root)
-        assert {"README", "participants.tsv",
-                "phenotype/scores.tsv"} <= set(kept)
-        listing = [p for p in root.rglob("*") if p.is_file()]
-        assert _rel(f.select(listing, root=root), root) == kept
+    listing = [p for p in root.rglob("*") if p.is_file()]
+    kept = _rel(walk(BidsFilter(), root), root)
+    assert {"README", "participants.tsv", "phenotype/scores.tsv"} <= set(kept)
+    assert _rel(BidsFilter().select(listing, root=root), root) == kept
+    # they are considered, and matched as any file: they have no subject
+    f = BidsFilter(sub="02")
+    kept = _rel(walk(f, root), root)
+    assert not {"README", "participants.tsv"} & set(kept)
+    assert _rel(f.select(listing, root=root), root) == kept
 
 
 def test_select_honours_a_bidsignore_it_can_read(ds):
@@ -257,12 +258,11 @@ def test_an_ignored_participants_table(tmp_path):
         **FILES, ".bidsignore": "participants.tsv\n",
         "participants.tsv": "participant_id\tgroup\nsub-01\ta\nsub-02\tb\n",
     })
-    assert "participants.tsv" in _rel(BidsFilter().walk(root), root)
+    assert "participants.tsv" in _rel(walk(BidsFilter(), root), root)
     f = BidsFilter(participants={"group": "b"})
     expected = ["sub-02/anat/sub-02_T1w.json", "sub-02/anat/sub-02_T1w.nii.gz"]
-    got = _rel(f.walk(root), root)
-    assert [p for p in got if p.startswith("sub-")] == expected
-    assert "participants.tsv" in got
+    got = _rel(walk(f, root), root)
+    assert got == expected
     listing = [p for p in root.rglob("*") if p.is_file()]
     assert _rel(f.select(listing, root=root), root) == got
 
@@ -278,8 +278,8 @@ async def test_awalk_honours_bidsignore(backend, tmp_path, request):
     else:
         _write(BidsPath(str(tmp_path)), {**FILES, ".bidsignore": IGNORE})
         root = AsyncBidsPath(str(tmp_path))
-    assert _rel(await BidsFilter().awalk(root), root) == KEPT
-    assert len(await BidsFilter(bidsignore=False).awalk(root)) > len(KEPT)
+    assert _rel(await awalk(BidsFilter(), root), root) == KEPT
+    assert len(await awalk(BidsFilter(bidsignore=False), root)) > len(KEPT)
 
 
 # -- ignored metadata still applies --------------------------------------------
@@ -309,7 +309,7 @@ def inherit(request, tmp_path):
 
 def _walks(f, root):
     """What walk keeps, after checking that select keeps the same."""
-    kept = _rel(f.walk(root), root)
+    kept = _rel(walk(f, root), root)
     listing = [p for p in root.rglob("*") if p.is_file()]
     assert _rel(f.select(listing, root=root), root) == kept
     return kept
@@ -319,22 +319,43 @@ def test_an_ignored_nearest_sidecar_still_applies(inherit):
     _write(inherit, {**INHERIT, ".bidsignore": "sub-01/func/*.json\n"})
     bold = "sub-01/func/sub-01_task-rest_bold.nii.gz"
     sidecar = "sub-01/func/sub-01_task-rest_bold.json"
-    # the value is the ignored sidecar's, and the sidecar comes along
+    # the value is the ignored sidecar's; the sidecar itself is not selected
     kept = _walks(BidsFilter(RepetitionTime=1), inherit)
-    assert bold in kept and sidecar in kept
-    assert "task-rest_bold.json" in kept
-    assert "sub-02/func/sub-02_task-rest_bold.nii.gz" not in kept
+    assert kept == [bold]
     assert bold not in _walks(BidsFilter(RepetitionTime=2), inherit)
-    assert sidecar in _walks(BidsFilter(sub="01"), inherit)
-    # alone, an ignored sidecar is not kept
-    assert sidecar not in _walks(BidsFilter(sub="01", suffix="T1w"), inherit)
+    assert "task-rest_bold.json" in _walks(BidsFilter(RepetitionTime=2), inherit)
+    assert sidecar not in _walks(BidsFilter(sub="01"), inherit)
 
 
-def test_ignored_tables_bvals_and_companions_still_come_along(inherit):
+@pytest.mark.xfail(strict=True, reason="association: #86")
+def test_an_ignored_sidecar_comes_along_with_its_data(inherit):
+    _write(inherit, {**INHERIT, ".bidsignore": "sub-01/func/*.json\n"})
+    kept = _rel(walk(BidsFilter(RepetitionTime=1), inherit, associated=True),
+                inherit)
+    assert "sub-01/func/sub-01_task-rest_bold.json" in kept
+    assert "task-rest_bold.json" in kept
+
+
+def test_ignored_tables_bvals_and_companions_are_not_selected(inherit):
     _write(inherit, {
         **INHERIT, ".bidsignore": "*.tsv\n*.tsv.gz\n*.bval\n*.bvec\n",
     })
     kept = _walks(BidsFilter(), inherit)
+    assert not any(p.endswith((".tsv.gz", ".bval", ".bvec")) for p in kept)
+    assert [p for p in kept if p.endswith(".tsv")] == ["participants.tsv"]
+    kept = _walks(BidsFilter(sub="02"), inherit)
+    assert kept == [
+        "sub-02/dwi/sub-02_dwi.nii.gz",
+        "sub-02/func/sub-02_task-rest_bold.nii.gz",
+    ]
+
+
+@pytest.mark.xfail(strict=True, reason="association: #86")
+def test_ignored_tables_bvals_and_companions_still_come_along(inherit):
+    _write(inherit, {
+        **INHERIT, ".bidsignore": "*.tsv\n*.tsv.gz\n*.bval\n*.bvec\n",
+    })
+    kept = _rel(walk(BidsFilter(), inherit, associated=True), inherit)
     for rel in (
         "sub-01/func/sub-01_task-rest_events.tsv",
         "sub-01/func/sub-01_task-rest_physio.tsv.gz",
@@ -342,19 +363,18 @@ def test_ignored_tables_bvals_and_companions_still_come_along(inherit):
     ):
         assert rel in kept
     assert "participants.tsv" in kept
-    kept = _walks(BidsFilter(sub="02"), inherit)
+    kept = _rel(walk(BidsFilter(sub="02"), inherit, associated=True), inherit)
     assert "sub-02/dwi/sub-02_dwi.bval" in kept
     assert not any(p.startswith("sub-01/") for p in kept)
 
 
-def test_an_ignored_data_file_is_not_selected_but_still_described(inherit):
+def test_an_ignored_data_file_is_not_selected(inherit):
     _write(inherit, {**INHERIT, ".bidsignore": "*_bold.nii.gz\n"})
     kept = _walks(BidsFilter(), inherit)
     assert not any(p.endswith("_bold.nii.gz") for p in kept)
-    # its metadata describes it, so is not judged on its own name: with no
-    # bold kept, it does not come along
-    assert "task-rest_bold.json" not in kept
-    assert "sub-01/func/sub-01_task-rest_bold.json" not in kept
+    # its sidecars are not ignored, and matched on their own names
+    assert "task-rest_bold.json" in kept
+    assert "sub-01/func/sub-01_task-rest_bold.json" in kept
 
 
 def test_an_ignored_sidecar_directory(inherit):
@@ -371,26 +391,23 @@ def test_an_ignored_sidecar_directory(inherit):
     # data the top-level sidecar applies to
     kept = _walks(BidsFilter(sub="01"), inherit)
     assert not any(p.startswith("sub-01/func/") for p in kept)
+    # a sidecar is matched on its own name, whatever is ignored below
     _write(inherit, {".bidsignore": "sub-01/func/\nsub-02/\n"})
-    assert "task-rest_bold.json" not in _walks(BidsFilter(), inherit)
+    assert "task-rest_bold.json" in _walks(BidsFilter(), inherit)
 
 
-def test_a_walk_lists_an_ignored_folder_only_when_metadata_above_needs_it(
-    memory_store, listed_dirs
-):
+def test_a_walk_never_lists_an_ignored_folder(memory_store, listed_dirs):
     root = BidsPath("memory://lists")
     _write(root, {**INHERIT, ".bidsignore": "sub-01/\n"})
-    BidsFilter(sub="02").walk(root)
+    walk(BidsFilter(sub="02"), root)
     assert not any(d.startswith("/lists/sub-01") for d in listed_dirs)
-    listed_dirs.clear()
-    # task-rest_bold.json applies to the bold of sub-02, which settles it;
-    # with both bolds in ignored folders, the walk looks for one
+    # nothing above an ignored folder depends on what it holds
     _write(root, {**INHERIT, ".bidsignore": "sub-01/\nsub-02/func/\n"})
     listed_dirs.clear()
-    assert "task-rest_bold.json" not in _rel(BidsFilter().walk(root), root)
-    assert "/lists/sub-01/func" in listed_dirs
+    assert "task-rest_bold.json" in _rel(walk(BidsFilter(), root), root)
+    assert "/lists/sub-01/func" not in listed_dirs
     assert "/lists/sub-02/func" not in listed_dirs
-    assert "task-rest_bold.json" not in _walks(BidsFilter(), root)
+    assert "task-rest_bold.json" in _walks(BidsFilter(), root)
 
 
 def test_an_ignored_participants_table_filters_awalk(tmp_path):
@@ -401,7 +418,8 @@ def test_an_ignored_participants_table_filters_awalk(tmp_path):
     })
     root = AsyncBidsPath(str(tmp_path))
     f = BidsFilter(participants={"group": "a"})
-    kept = _rel(asyncio.run(f.awalk(root)), root)
+    kept = _rel(asyncio.run(awalk(f, root)), root)
     assert "sub-01/func/sub-01_task-rest_bold.nii.gz" in kept
     assert not any(p.startswith("sub-02/") for p in kept)
-    assert "participants.tsv" in kept
+    # it has no subject, so no row to match
+    assert "participants.tsv" not in kept

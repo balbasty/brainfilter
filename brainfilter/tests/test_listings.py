@@ -3,6 +3,7 @@ import pytest
 
 from brainfilter.bidspath import AsyncBidsPath, BidsPath, PureBidsPath
 from brainfilter.filter import BidsFilter
+from brainfilter.tests.conftest import walk
 
 FILES = {
     "dataset_description.json": "{}",
@@ -75,7 +76,7 @@ def test_filter_keywords_and_instance(ds):
     ]
     assert all(isinstance(p, BidsPath) for p in got)
     f = BidsFilter(sub="2", suffix="bold")
-    assert ds.filter(f) == f.walk(ds) == got
+    assert ds.filter(f) == walk(f, ds) == got
 
 
 def test_filter_derivatives(ds):

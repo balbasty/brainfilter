@@ -305,7 +305,16 @@ def test_an_acq_tag_above_the_recordings(tmp_path, other_acq, applies):
     assert (shape in _rel((root / b).companions, root)) is (
         applies or other_acq == "X"
     )
-    kept = BidsFilter(sub="01", task="a", ses="1").select(
+
+
+@pytest.mark.xfail(strict=True, reason="association: #86")
+@pytest.mark.parametrize("other_acq, applies", [("X", False), ("Y", True)])
+def test_an_acq_tag_above_the_recordings_comes_along(other_acq, applies):
+    shape = "sub-01/ses-1/sub-01_ses-1_acq-X_headshape.pos"
+    a = "sub-01/ses-1/meg/sub-01_ses-1_task-a_meg.fif"
+    b = f"sub-01/ses-1/meg/sub-01_ses-1_task-b_acq-{other_acq}_meg.fif"
+    elsewhere = "sub-01/ses-2/meg/sub-01_ses-2_task-a_acq-X_meg.fif"
+    kept = BidsFilter(sub="01", task="a", ses="1", associated=True).select(
         sorted(["dataset_description.json", shape, a, b, elsewhere])
     )
     assert (shape in kept) is applies
@@ -717,6 +726,7 @@ def _is_data(rel):
     return data, data and parsed.has_companions
 
 
+@pytest.mark.xfail(strict=True, reason="association: #86")
 @pytest.mark.parametrize("seed", range(40))
 def test_companions_and_sidecars_are_what_the_filter_keeps(memory_store, seed):
     """For each data file, `companions` and `sidecars` together are exactly
@@ -725,7 +735,8 @@ def test_companions_and_sidecars_are_what_the_filter_keeps(memory_store, seed):
     listing = _random_dataset(random.Random(seed))
     _write(BidsPath("memory://fuzz"), dict.fromkeys(listing, b""))
     root = BidsPath("memory://fuzz")
-    nothing = BidsFilter(include=re.compile("^$"), bidsignore=False)
+    nothing = BidsFilter(include=re.compile("^$"), bidsignore=False,
+                         associated=True)
     always = set(nothing.select(listing))
     for rel in listing:
         path = root / rel
@@ -736,7 +747,7 @@ def test_companions_and_sidecars_are_what_the_filter_keeps(memory_store, seed):
         if not data:
             continue
         only = BidsFilter(include=re.compile(f"^{re.escape(rel)}$"),
-                          bidsignore=False)
+                          bidsignore=False, associated=True)
         selected = set(only.select(listing))
         assert rel in selected
         kept = selected - {rel}

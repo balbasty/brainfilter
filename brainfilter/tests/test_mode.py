@@ -8,6 +8,7 @@ from bagof.paths import AsyncPath, Path
 
 from brainfilter import AsyncBidsPath, BidsFilter, BidsPath, PureBidsPath, ReadOnlyError
 from brainfilter import bidspath as B
+from brainfilter.tests.conftest import awalk, walk
 from brainfilter.tests.test_filter import LISTING, _make
 from brainfilter.tests.test_tree import T1W, _populate
 
@@ -179,10 +180,10 @@ def test_filter_walk_keeps_the_mode(tmp_path, mode):
     for root in (BidsPath(str(tmp_path), mode=mode),
                  PureBidsPath(str(tmp_path), mode=mode),
                  AsyncBidsPath(str(tmp_path), mode=mode)):
-        kept = f.walk(root)
+        kept = walk(f, root)
         assert kept and {p.mode for p in kept} == {mode}
         assert all(isinstance(p, BidsPath) for p in kept)
-    assert {p.mode for p in f.walk(str(tmp_path))} == {"r"}
+    assert {p.mode for p in walk(f, str(tmp_path))} == {"r"}
 
 
 @pytest.mark.anyio
@@ -193,7 +194,7 @@ async def test_filter_awalk_keeps_the_mode(tmp_path, mode):
     for root in (AsyncBidsPath(str(tmp_path), mode=mode),
                  PureBidsPath(str(tmp_path), mode=mode),
                  BidsPath(str(tmp_path), mode=mode)):
-        kept = await f.awalk(root)
+        kept = await awalk(f, root)
         assert kept and {p.mode for p in kept} == {mode}
         assert all(isinstance(p, AsyncBidsPath) for p in kept)
 

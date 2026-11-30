@@ -20,6 +20,7 @@ from brainfilter.conditions import (
     Regexish,
 )
 from brainfilter.filter import BidsFilter
+from brainfilter.tests.conftest import walk
 
 
 def test_glob_call():
@@ -180,6 +181,6 @@ def test_a_filter_on_sidecar_values_pickles(tmp_path):
     for h in (f, g):
         copied = pickle.loads(pickle.dumps(h))
         assert repr(copied) == repr(h)
-        assert copied.walk(root) == h.walk(root)
-    assert len(f.walk(root)) == 5
-    assert len(g.walk(root)) == 3
+        assert walk(copied, root) == walk(h, root)
+    assert len(walk(f, root)) == 5
+    assert len(walk(g, root)) == 2
