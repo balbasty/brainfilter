@@ -1789,6 +1789,39 @@ def _considered(
     return ignore is None or _dataset_level(path) or not ignore.ignores(path)
 
 
+def _judged(
+    leaves: tuple[BidsFilter, ...], node: object, path: str,
+    subjects: list[set[str] | None],
+) -> tuple[_Name, list[bool | None], bool | None]:
+    """Judge a relative path: its name, each filter's answer, and the verdict.
+
+    `subjects` holds, per filter of the expression, the subjects its
+    participants filters keep (`None` for one without them, or before
+    `participants.tsv` is read).
+    """
+    name = _name(path)
+    answers = [leaf._judge(name, s) for leaf, s in zip(leaves, subjects)]
+    return name, answers, _evaluate(node, answers)
+
+
+def _verdict(
+    f: BidsFilter, settings: _Settings, rel: str, state: _Walk,
+) -> bool | None:
+    """Whether a listing keeps the file at `rel`, by its name alone.
+
+    `rel` is relative to the dataset root. `False` for a file the listing
+    does not consider (see `_considered`, with the `.bidsignore` of
+    `state`), else the filter's verdict (see `matches`), with the subjects
+    `participants.tsv` keeps (`state.subjects`): `None` when a sidecar
+    filter decides (or a participants filter, before the table is read).
+    It does not say whether association adds the file.
+    """
+    if not _considered(rel, settings.folders, state.ignore):
+        return False
+    subjects = state.subjects or [None] * len(f._leaves)
+    return _judged(f._leaves, f._node, rel, subjects)[2]
+
+
 # The kinds of JSON file that hold sidecar values.
 _VALUE_KINDS = frozenset({"sidecar", "companion"})
 
@@ -1933,16 +1966,13 @@ class _Selection:
         # folder ruled out may decide whether an `acq`-tagged file comes
         # along), so no folder is ruled out with it.
         ruled_out = _RuledOut(f, subjects, enabled=not associated)
+        leaves, node = self.leaves, self.node
         for path in listed:
             if ruled_out(path) or not _considered(path, folders, ignore):
                 continue
-            name = _name(path)
+            name, answers, verdict = _judged(leaves, node, path, subjects)
             if associated:
                 self.names.add(path)
-            answers = [
-                leaf._judge(name, s) for leaf, s in zip(self.leaves, subjects)
-            ]
-            verdict = _evaluate(self.node, answers)
             if verdict:
                 self.kept.append(path)
                 if associated:
@@ -2019,6 +2049,8 @@ def _walk(
     ruled out (`_lists_whole`) is listed in one recursive listing
     (`_listed_whole`): one request on an object store, where a level at a
     time costs one per folder. A local store is listed a level at a time.
+    Each directory is listed once, with `_list`, as `_awalk` lists it; one
+    that cannot be listed is skipped, as `walk()` skips it.
 
     With `associated`, a subject or session folder left out is listed after
     all when the association depends on it (see `_relisted`).
@@ -2035,34 +2067,34 @@ def _walk(
     state = _Walk()
     state.pending = pending_tree(root)
     recursive = not root.is_local()
-    for dirpath, dirnames, filenames in _walk_tree(root, state.pending):
-        parts = PurePosixPath(dirpath.relative_to(root).as_posix()).parts
-        if not parts and not state.started:
-            state.started = True
-            names = set(filenames)
-            if settings.bidsignore and _BIDSIGNORE in names:
-                state.ignore = _BidsIgnore.parse(
-                    (root / _BIDSIGNORE).read_text(encoding="utf-8")
-                )
-            if f._reads_participants:
-                state.subjects = f._subject_sets(
-                    f._participants(root, _PARTICIPANTS in names)
-                )
-        kept = []
-        for d in dirnames:
-            if not _descend(f, settings, parts, d, state):
-                continue
-            if not (recursive and _lists_whole(f, parts, d, state)):
-                kept.append(d)
-                continue
-            for path in _listed_whole(dirpath / d):
-                found[path.relative_to(root).as_posix()] = path
-        dirnames[:] = kept
-        for filename in filenames:
-            path = dirpath / filename
-            found[path.relative_to(root).as_posix()] = path
-    if f._reads_participants and not state.started:
-        f._participants(root, False)
+
+    def listing(parts: tuple[str, ...], directory: BidsPath) -> list[tuple]:
+        try:
+            return _list(directory, state.pending.get(parts))
+        except OSError:
+            return []
+
+    # The levels, top-down: the root, then each folder `_descend` keeps.
+    level: list[tuple[tuple[str, ...], BidsPath]] = [((), root)]
+    while level:
+        below = []
+        for parts, directory in level:
+            children = listing(parts, directory)
+            if not state.started:
+                state.started = True
+                _read_root(f, settings, root, children, state)
+            for child, is_dir, is_link in children:
+                if not is_dir:
+                    found["/".join((*parts, child.name))] = child
+                elif not is_link and _descend(
+                    f, settings, parts, child.name, state
+                ):
+                    if recursive and _lists_whole(f, parts, child.name, state):
+                        for path in _listed_whole(child):
+                            found[path.relative_to(root).as_posix()] = path
+                    else:
+                        below.append(((*parts, child.name), child))
+        level = below
     contents: dict[str, dict] = {}
     while True:
         selection = _Selection(
@@ -2077,20 +2109,22 @@ def _walk(
             return [found[rel] for rel in kept]
         unsure = _Unsure(selection)
         for folder in folders_left:
-            for dirpath, dirnames, filenames in _walk_tree(
-                root, state.pending, root / folder,
-            ):
-                parts = PurePosixPath(dirpath.relative_to(root).as_posix()).parts
-                dirnames[:] = [
-                    d for d in dirnames
-                    if _descend(f, settings, parts, d, state, prune=False)
-                ]
-                for filename in filenames:
-                    path = dirpath / filename
-                    found[path.relative_to(root).as_posix()] = path
-                if unsure.settle(
-                    "/".join((*parts, name)) for name in filenames
-                ):
+            # Top-down, a directory at a time, until the files are settled.
+            stack = [(tuple(folder.split("/")), root / folder)]
+            while stack:
+                parts, directory = stack.pop()
+                names = []
+                below = []
+                for child, is_dir, is_link in listing(parts, directory):
+                    if not is_dir:
+                        names.append(child.name)
+                        found["/".join((*parts, child.name))] = child
+                    elif not is_link and _descend(
+                        f, settings, parts, child.name, state, prune=False
+                    ):
+                        below.append(((*parts, child.name), child))
+                stack.extend(reversed(below))
+                if unsure.settle("/".join((*parts, name)) for name in names):
                     break
             if not unsure.left:
                 # Settled: the folders not listed through may be asked again.
@@ -2265,6 +2299,22 @@ class _Unsure:
                 else:
                     del self.left[directory]
         return not self.left
+
+
+def _read_root(
+    f: BidsFilter, settings: _Settings, root: BidsPath,
+    children: list[tuple], state: _Walk,
+) -> None:
+    """Read `.bidsignore` and `participants.tsv` from the root listing."""
+    names = {child.name for child, is_dir, _ in children if not is_dir}
+    if settings.bidsignore and _BIDSIGNORE in names:
+        state.ignore = _BidsIgnore.parse(
+            (root / _BIDSIGNORE).read_text(encoding="utf-8")
+        )
+    if f._reads_participants:
+        state.subjects = f._subject_sets(
+            f._participants(root, _PARTICIPANTS in names)
+        )
 
 
 async def _aread_root(
@@ -3434,56 +3484,37 @@ async def _alist(
     return children
 
 
-def _walk_tree(
-    root: BidsPath,
-    pending: Mapping[tuple[str, ...], Mapping[str, bool]],
-    top: BidsPath | None = None,
-) -> Iterator[tuple[BidsPath, list[str], list[str]]]:
-    """Walk `top` (by default `root`) top-down, as `top.walk()` does.
+def _list(
+    directory: BidsPath, pending: Mapping[str, bool] | None = None
+) -> list[tuple]:
+    """List a directory: `(child, is_dir, is_symlink)` for each child.
 
-    `pending` is what the blocks open here hold below `root`, by directory
-    relative to it (see `transaction.pending_tree`). The files and folders
-    the store does not have yet are listed with those it has, and a folder
-    that only a block holds is walked too, after the store's; folders left
-    out of `dirnames` are not walked, whichever they are. Without
-    `pending`, it is `top.walk()` itself.
+    The synchronous twin of `_alist`, the one listing a walk makes of a
+    directory in either family: both answers come from the listing (its
+    `pathinfo`), so the directory costs one request, and a symbolic link
+    to a directory is not descended into, as in `walk`. `pending` is what a
+    block open here holds in it, `{name: is_dir}` (see
+    `transaction.pending_tree`): those the store does not have yet are
+    listed too, and a directory the store does not have at all lists them
+    alone.
     """
-    top = root if top is None else top
-    if not pending:
-        yield from top.walk()
-        return
-    visited = set()
-    only_pending: list[tuple[str, ...]] = []
-    for dirpath, dirnames, filenames in top.walk():
-        parts = PurePosixPath(dirpath.relative_to(root).as_posix()).parts
-        visited.add(parts)
-        held = pending.get(parts)
-        if not held:
-            yield dirpath, dirnames, filenames
-            continue
-        stored = {*dirnames, *filenames}
-        new_dirs = sorted(n for n, d in held.items() if d and n not in stored)
-        shown = [*dirnames, *new_dirs]
-        files = [*filenames, *sorted(
-            n for n, d in held.items() if not d and n not in stored
-        )]
-        yield dirpath, shown, files
-        # `shown` is what the caller kept: the store walks its own folders.
-        dirnames[:] = [d for d in shown if d not in new_dirs]
-        only_pending.extend((*parts, d) for d in shown if d in new_dirs)
-    start = PurePosixPath(top.relative_to(root).as_posix()).parts
-    if start not in visited and start in pending:
-        # `top` itself is not on the store yet.
-        only_pending.insert(0, start)
-    while only_pending:
-        parts = only_pending.pop(0)
-        held = pending.get(parts, {})
-        dirpath = root
-        for name in parts:
-            dirpath = dirpath / name
-        dirnames = sorted(n for n, d in held.items() if d)
-        yield dirpath, dirnames, sorted(n for n, d in held.items() if not d)
-        only_pending[:0] = [(*parts, d) for d in dirnames]
+    children = []
+    try:
+        for child in directory.iterdir():
+            info = child.pathinfo
+            is_link = info.is_symlink()
+            children.append((child, info.is_dir(), is_link))
+    except OSError:
+        if not pending:
+            raise
+        children = []
+    if pending:
+        names = {child.name for child, _, _ in children}
+        children.extend(
+            (directory / name, is_dir, False)
+            for name, is_dir in sorted(pending.items()) if name not in names
+        )
+    return children
 
 
 def _relative(path: object, root: object) -> str:
