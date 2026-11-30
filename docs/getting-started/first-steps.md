@@ -180,30 +180,25 @@ digits are sorted by value.
 
 Suppose you want only the T1-weighted images of one subject. The dataset's
 `filter()` method takes a description of that selection, lists the dataset,
-and returns the files to keep.
+and returns the files whose names match it.
 
 ```pycon
 >>> kept = ds.filter(sub=1, datatype="anat", suffix="T1w")
 >>> print(*[p.relative_to(ds).as_posix() for p in kept], sep="\n")
-README
-T1w.json
-dataset_description.json
-participants.tsv
 sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.json
 sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.nii.gz
 sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-02_T1w.json
 sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-02_T1w.nii.gz
-sub-01/ses-1/sub-01_ses-1_scans.tsv
-sub-01/sub-01_sessions.tsv
 ```
 
-Two images were requested, yet ten files came back. The extra files are the
-ones that describe those two images: the sidecars next to them, the
-dataset-level `T1w.json`, the `scans.tsv` and `sessions.tsv` of the subject,
-and the files every BIDS dataset needs (`README`, `dataset_description.json`,
-`participants.tsv`). A selection that kept the images alone would leave the
-recordings impossible to interpret, so brainfilter keeps what applies to them
-automatically.
+A filter is a pattern on names, as a glob is, and it ranges over every kind
+of file: the two images came back with the two sidecars beside them, whose
+names have the same subject, datatype and suffix. The dataset-level
+`T1w.json` has no subject, so it does not match; `ds.filter(suffix="T1w")`
+would list it. Adding the files that describe a selection by the
+[inheritance principle](../concepts/inheritance.md), whatever their names,
+comes with the `associated` option
+([#86](https://github.com/balbasty/brainfilter/issues/86)).
 
 The result is a list of ordinary `BidsPath` objects, still read-only, that can
 be read, copied or opened like any other path. Nothing was downloaded to
@@ -213,13 +208,15 @@ kilobytes of names and gigabytes of images.
 
 The keywords of `filter()` are those of a
 [`BidsFilter`][brainfilter.BidsFilter], which holds the same selection as an object of
-its own. Build one when a selection is reused, and pass it to `filter()` or
-call its `walk()` method with the dataset; the two give the same files.
+its own. Build one when a selection is reused, and pass it to `filter()`;
+its `matches()` method tests one name, without listing anything.
 
 ```pycon
 >>> from brainfilter import BidsFilter
 >>> t1w_of_01 = BidsFilter(sub=1, datatype="anat", suffix="T1w")
->>> ds.filter(t1w_of_01) == t1w_of_01.walk(ds) == kept
+>>> ds.filter(t1w_of_01) == kept
+True
+>>> t1w_of_01.matches("sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.json")
 True
 ```
 

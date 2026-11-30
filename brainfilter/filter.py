@@ -1,118 +1,70 @@
-"""Select a subset of a BIDS dataset from its file listing.
+"""Select files of a BIDS dataset by their names.
 
-A [`BidsFilter`][brainfilter.BidsFilter] works on paths relative to the
-dataset root, so it applies to any listing (OpenNeuro, S3, a local
-directory, ...) before anything is downloaded::
+A [`BidsFilter`][brainfilter.BidsFilter] is a pattern on names relative to
+the dataset root, as a glob is, so it applies to any listing (OpenNeuro,
+S3, a local directory, ...) before anything is downloaded::
 
     >>> f = BidsFilter(sub="01", datatype="anat", acq="mprage")
-    >>> f.select(listing)                       # relative path strings
-    >>> f.walk("s3://openneuro.org/ds000224")   # list a dataset, then select
-    >>> await f.awalk("s3://openneuro.org/ds000224")  # ... asynchronously
+    >>> f.matches("sub-01/anat/sub-01_acq-mprage_T1w.json")   # one name
+    True
+    >>> f.could_match("sub-02")             # may anything below match?
+    False
+    >>> f.select(listing)                   # the paths of a listing that match
+    >>> ds.filter(f)                        # list a dataset, then select
 
-Besides the listing, a walk reads `.bidsignore`, a filter on
-`participants.tsv` reads that table, and a filter on sidecar values reads
-the sidecars of the data files that pass every other filter, each once.
-
-Selection rules
----------------
-The input is a listing of files; see `BidsFilter.select` for directories.
-
-1. *Data files* are the files inside `sub-*/` that are not metadata (rule
-   2). They are kept if they pass every filter: the entities (`sub`,
-   `ses`, `task`, ...), the datatype, suffix and extension, the `include`
-   patterns, the
-   participants filter (on the subject's row of `participants.tsv`) and
-   the sidecar filters (on the merged sidecar of the file). A file's
-   subject and session are those its name gives, else those of the
-   `sub-<label>/` and `ses-<label>/` folders it is in. A table that is a
-   recording (`*_beh.tsv`, `*_motion.tsv`, `*_blood.tsv`) is a data file,
-   and so is a continuous recording (`*_physio.tsv.gz`). A data file that
-   is a directory (a CTF MEG `*_meg.ds/`, an OME-Zarr `*.ome.zarr/`) is one
-   data item: every file inside it is kept or skipped with it, judged on
-   the directory's name, datatype and sidecar. So is every *companion*, a
-   file with a suffix of its own that describes the recordings it applies
-   to: the `events`, `channels`, `electrodes`, `coordsystem`, `optodes`,
-   `aslcontext` and other companion tables and files, the `scans` and
-   `sessions` tables, the `physio`, `stim` and `blood` recordings, the
-   `*_photo` of a recording's set-up, the `*_headshape` and `*_markers` of
-   a MEG session, and the MEG fine-calibration and crosstalk files
-   (`*_acq-calibration_meg.dat`, `*_acq-crosstalk_meg.fif`). A filter that
-   names one (`suffix="events"`, `acq="crosstalk"`) selects it, with its
-   own JSON sidecars and without the recordings it describes.
-2. *Metadata files* (`.json`, `.tsv`, `.bval` and `.bvec` files that are no
-   companions: `bold.json`, `events.json`, `dwi.bval`), wherever they are,
-   are kept if they apply to at least one kept data file under the BIDS
-   inheritance principle. Every companion is also kept with the kept
-   recordings it applies to, whether it passes the filters or not; the
-   MEG fine-calibration and crosstalk files apply to every MEG recording
-   of their subject or session, whatever its `acq`. A recording (a data
-   file that is not a companion, or a companion recording such as
-   `*_physio.tsv.gz`) brings along the metadata and the companions that
-   apply to it; any other data file (`*_events.tsv`, `*_photo.jpg`) its
-   JSON sidecars alone. A `photo`, `headshape` or `markers` file with an
-   `acq` applies only to the recordings with that `acq` label when one of
-   the recordings it would apply to otherwise has it; when none has it,
-   the label names what the file shows (`acq-NAS`, the nasion), and is not
-   compared. A metadata file applies to a data file from the data file's
-   directory up to its dataset root, the nearest directory of the listing
-   above it that holds a `dataset_description.json`; without one, only the
-   metadata in the data file's own directory applies. These are the files
-   `path.sidecars` and `path.companions` find.
-3. A metadata file that applies to no data file of the listing at all
-   (`beh/*_beh.json` alone, `T1w.json` of a dataset with no `T1w`) is
-   judged on what it names, when a `dataset_description.json` of the
-   listing is in its folder or above it (without one, it is kept only by
-   rule 2): it is kept if its subject, session, datatype, suffix and path
-   pass the filters, and the entity filters for the entities it has. An
-   entity filter on an entity it does not have passes if it admits a file
-   without it: one with `Missing` among its values, or one made of values
-   only (`acq="mprage"`). One that asks for the entity to be there fails:
-   `Present`, alone or beside values (`acq={Present, "mprage"}`), unless
-   `Missing` is there too. A sidecar filter is judged the same way, as
-   a filter on a field it does not have, and the participants filter on its
-   subject, when it has one. So an empty `BidsFilter()` keeps every file of
-   a dataset that rule 5 does not skip. A companion that describes no
-   recording (`electrodes.tsv` of a session with no recording) is a data
-   file, judged as any other by rule 1.
-4. Dataset-level files (`dataset_description.json`, `participants.tsv`,
-   `README`, `CHANGES`, `.bidsignore`, ...), other top-level files that are
-   not sidecars, and `phenotype/` are always kept. Top-level sidecars
-   (`T1w.json`, `task-rest_bold.json`) and companion tables
-   (`task-rest_events.tsv`), which are outside every `sub-*/`, are metadata
-   files: they follow rules 2 and 3.
-5. `derivatives/`, `sourcedata/`, `code/` and `stimuli/` are skipped unless
-   requested with `folders`. Hidden files and folders (`.datalad/`,
-   `.gitattributes`, ...) and other top-level folders are always skipped;
-   a hidden name inside a data directory (`.zattrs` in `*.ome.zarr/`) is
-   part of the data file, and kept with it. The dataset's `.bidsignore`
-   decides which files are data to select, never which metadata applies.
-   A data file it names is never selected, and metadata it names is kept
-   only as the metadata of a kept data file (rule 2), never on its own
-   (rule 3); a companion it names is kept only with a kept recording it
-   applies to. Dataset-level files (rule 4) are kept whether
-   it names them or not. So an ignored sidecar still applies to the data
-   files it describes, its values count for the sidecar filters, and it
-   comes along with them; an ignored `participants.tsv` is still read by the
-   participants filters, and kept.
-6. Last, the `exclude` patterns remove any kept file but
-   `dataset_description.json`.
-
-Combining filters
------------------
-`f | g`, `f & g` and `~f` combine the verdicts of the filters on each data
-file (rule 1); the metadata and companions of the kept data files follow
-once (rule 2), and a metadata file judged on its own name (rule 3) is kept
-when the expression of each filter's verdict on it keeps it. `exclude`
-(rule 6) removes a file from what its own filter keeps: a file is kept when
-the expression keeps it with the verdict of every filter whose `exclude`
-names it turned to `False` -- the verdicts on the data item it is, or on a
-kept data item it comes along with -- and a dataset-level file (rule 4) is
-kept unless the expression of "not excluded" fails, a `~` keeping it.
-`~` refuses a filter with `exclude`. `folders` and `bidsignore` hold for
-the whole combination. A walk skips a subject or session folder only when
-the whole expression keeps none of its files: `|` when every side keeps
-none, `&` when one side does, and `~` when its filter keeps every file of
-the folder (one that filters on nothing but the folder's labels).
+Rules
+-----
+1. *A filter tests one name.* Each condition (an entity, the datatype,
+   suffix, extension or kind, `include`, `exclude`, a sidecar value, a
+   `participants.tsv` column) is a test on the name, and a name matches a
+   filter when it passes every condition. Filters combine with `&`, `|` and
+   `~` on what each says about the name.
+2. *A filter ranges over every kind of file:* data, companions, sidecars,
+   tables, dataset files and other files (see `PureBidsPath.kind`), as a
+   glob does. `suffix="bold"` matches the image and every `*_bold.json`;
+   `extension=".json"` the sidecars; `BidsFilter()` every file. The `kind`
+   condition selects on the kind: `kind="data"`, `kind={"data",
+   "companion"}`, `kind=Not("sidecar")`.
+3. *What a name has.* The entities, suffix, extension and datatype of a name
+   are those of its recording: a file inside a directory recording
+   (`*_meg.ds/`, `*.ome.zarr/`) has those of the recording, and is matched
+   on the recording's path by `include` and `exclude`, so the recording is
+   selected whole or not at all. A name's subject and session are those it
+   gives, else those of its `sub-<label>/` and `ses-<label>/` folders. Each
+   `derivatives/<pipeline>/` folder is the root of the names below it.
+4. *A condition on what a name lacks fails,* unless its value admits
+   absence: `task="rest"` does not match `sub-01_T1w.nii.gz`, while
+   `task={"rest", Missing}` and `task=Not("x")` do. A name that no sidecar
+   describes has no sidecar field, and a name without a subject has no row
+   in `participants.tsv`.
+5. *Sidecar values and participants.* A sidecar filter tests the merged
+   sidecar of the file: the JSON sidecars that apply to it, nearest first,
+   a JSON sidecar being its own nearest one. A participants filter tests
+   the row of the file's subject. A name alone cannot answer them, so
+   `matches` returns `None` for them (three-valued through `&`, `|`, `~`),
+   and `select` reads the sidecars of its listing, within each dataset
+   root (the listing root, each folder with a `dataset_description.json`,
+   each `derivatives/<pipeline>/` folder), and `participants.tsv` under
+   `root`.
+6. *Which files a listing considers.* `select` (and `ds.filter()`) skip
+   hidden files and folders (but inside a directory recording),
+   `derivatives/`, `sourcedata/`, `code/` and `stimuli/` unless `folders`
+   names them, other top-level folders, and, with `bidsignore`, the files
+   the dataset's `.bidsignore` names, but the dataset-level files (those at
+   the root and in `phenotype/`). An ignored sidecar still gives its values
+   to the files it describes. These options are defaults of the filter,
+   which `select` may override.
+7. *Exactly the matches.* Without sidecar and participants filters,
+   `f.select(L) == [p for p in sorted(L) if f.matches(p)]` for a listing of
+   files that are all considered. Adding the files associated with the
+   matches (their sidecars, companions, tables) comes with `associated=`
+   (#86); until then it accepts only `False`.
+8. *Pruning.* `could_match(prefix)` is `False` when no name below a folder,
+   or below the start of a file name made of whole `key-label` pairs, can
+   match; `ds.filter()` does not list the subject and session folders for
+   which it is `False` (with `participants.tsv` read). The labels of the
+   `sub-<label>/` and `ses-<label>/` folders are those of every file below
+   them, as BIDS requires.
 
 Matching values
 ---------------
@@ -139,7 +91,7 @@ the whole value (`Not({"01", "02"})`), and works on sidecar and
 participants filters too.
 An empty collection (`sub=[]`, `sub=set()`) is no filter, as `None` is, so
 an empty set computed elsewhere keeps every subject; `Not` of one
-(`sub=Not(set())`) keeps no data file. On a sidecar or participants filter,
+(`sub=Not(set())`) matches no name. On a sidecar or participants filter,
 where a list is one value, an empty set is no filter.
 Plain labels may keep their `<key>-` prefix (`"sub-01"` is `"01"`); a
 pattern is matched against the bare label.
@@ -165,6 +117,10 @@ matches a file whose sidecars lack the field (a table without the column),
 only, and a function that raises `TypeError`, `ValueError` or
 `AttributeError` on a value (a number compared with a string, say) does
 not match it.
+
+The `kind` filter takes the kinds of `PureBidsPath.kind` (`"data"`,
+`"companion"`, `"sidecar"`, `"table"`, `"dataset"`, `"other"`); another
+plain value is an error.
 
 The `include`/`exclude` patterns are matched against the relative path
 instead, and a regex there is found anywhere in it (`re.search`) unless

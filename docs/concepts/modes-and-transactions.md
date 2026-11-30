@@ -43,8 +43,8 @@ one function needs to write.
 The mode belongs to the path object, and every path derived from it inherits it.
 That covers joining a name with `/`, `parent`, the `with_*` methods, a
 directory's children, the paths that `iterdir()`, `glob()` and `walk()` yield,
-and the paths in `sidecars`. The files that `BidsFilter.walk` returns have the mode
-of the root that was walked.
+and the paths in `sidecars`. The files that `ds.filter()` returns have the mode
+of the dataset it was called on.
 
 ```pycon
 >>> reader = BidsPath("memory://ds")
@@ -263,9 +263,9 @@ A new file appears in the directory listing (`keys()`, `in`, indexing) before
 it is written, and so do the folders that hold it. The searches of a file's
 `sidecars`, `companions` and `fieldmaps` find the new files too, and
 `subjects()` and `sessions()` count the new folders. A filter sees the same
-view: `ds.filter()`, `BidsFilter.walk` and `BidsFilter.awalk` list the new files
-with the store's, read every sidecar and `participants.tsv` with the block's
-edits, and keep what `select` would keep of that listing.
+view: `ds.filter()`, and `await ds.filter()` on an `AsyncBidsPath`, list the
+new files with the store's, read every sidecar and `participants.tsv` with the
+block's edits, and keep what `select` would keep of that listing.
 
 The members that a path shares with `pathlib` are different. `iterdir()`,
 `glob()`, `rglob()`, `walk()`, `exists()` and `read_text()` read the store
@@ -287,7 +287,7 @@ True
 
 `BidsFilter.select` lists nothing itself. It reads the sidecars of the paths it
 is given as the block holds them, so it sees the new files only if they are in
-the listing it is given, such as one returned by `walk`.
+the listing it is given, such as one returned by `ds.filter()`.
 
 Within a block, the sidecar search lists each directory below the root of the
 block once, and uses that listing again for the rest of the block, with the
@@ -299,8 +299,8 @@ not seen, just as a change that another writer makes to a file the block holds
 is not seen.
 
 These reads join the block under the same rule as writes, described next. A
-walk run in a plain thread does not see the block, and reads the store as it
-is.
+`ds.filter()` run in a plain thread does not see the block, and reads the
+store as it is.
 
 ### Who is inside the block
 
