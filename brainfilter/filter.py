@@ -168,7 +168,7 @@ from brainfilter._names import (
     same_label,
 )
 from brainfilter.bidspath import AsyncBidsPath, BidsPath
-from brainfilter.conditions import Condition, Not, Or, Regex, default_full
+from brainfilter.conditions import Condition, Not, Or, Regex, _stable_repr, default_full
 from brainfilter.transaction import pending_tree
 
 __all__ = ["BidsFilter"]
@@ -872,7 +872,7 @@ class BidsFilter:
         self._node: object = 0
 
     def __repr__(self) -> str:
-        args = ", ".join(f"{k}={v!r}" for k, v in self._args)
+        args = ", ".join(f"{k}={_stable_repr(v)}" for k, v in self._args)
         return f"BidsFilter({args})"
 
     # -- combinations --------------------------------------------------------
