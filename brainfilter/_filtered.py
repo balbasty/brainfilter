@@ -799,7 +799,11 @@ def _again(path: Any, filt: _Filtered, target: object = None) -> Any:  # noqa: A
 
 
 def _no_tree(path: object, member: str, is_dir: bool) -> None:
-    """Refuse to copy a filtered folder (its files are copied in #89)."""
+    """Refuse to copy a filtered folder (its files are copied in #89).
+
+    `is_dir` comes from the path's `pathinfo`, which a path a listing gave
+    answers without a request.
+    """
     if is_dir:
         from bagof.paths import UnsupportedPathOperation
 
@@ -1337,7 +1341,7 @@ class FilteredMixin(FilterStateMixin):
         if self._absent():
             raise _not_found(self)
         bare = self._bare()
-        _no_tree(bare, "copy", bare.is_dir())
+        _no_tree(bare, "copy", self.pathinfo.is_dir())
         return _again(super(FilteredMixin, bare).copy(  # type: ignore[misc]
             target, follow_symlinks=follow_symlinks,
             preserve_metadata=preserve_metadata,
@@ -1361,7 +1365,7 @@ class FilteredMixin(FilterStateMixin):
         if self._absent():
             raise _not_found(self)
         bare = self._bare()
-        _no_tree(bare, "copy_into", bare.is_dir())
+        _no_tree(bare, "copy_into", self.pathinfo.is_dir())
         return _again(super(FilteredMixin, bare).copy_into(  # type: ignore[misc]
             target_dir, follow_symlinks=follow_symlinks,
             preserve_metadata=preserve_metadata,
@@ -1375,7 +1379,7 @@ class FilteredMixin(FilterStateMixin):
         if self._absent():
             raise _not_found(self)
         bare = self._bare()
-        _no_tree(bare, "download_to", bare.is_dir())
+        _no_tree(bare, "download_to", self.pathinfo.is_dir())
         return super(FilteredMixin, bare).download_to(  # type: ignore[misc]
             destination
         )
@@ -1706,7 +1710,7 @@ class AsyncFilteredMixin(FilterStateMixin):
         if await self._absent():
             raise _not_found(self)
         bare = self._bare()
-        _no_tree(bare, "copy", await bare.is_dir())
+        _no_tree(bare, "copy", await self.pathinfo.is_dir())
         return _again(await super(AsyncFilteredMixin, bare).copy(  # type: ignore[misc]
             target, follow_symlinks=follow_symlinks,
             preserve_metadata=preserve_metadata,
@@ -1730,7 +1734,7 @@ class AsyncFilteredMixin(FilterStateMixin):
         if await self._absent():
             raise _not_found(self)
         bare = self._bare()
-        _no_tree(bare, "copy_into", await bare.is_dir())
+        _no_tree(bare, "copy_into", await self.pathinfo.is_dir())
         return _again(await super(AsyncFilteredMixin, bare).copy_into(  # type: ignore[misc]
             target_dir, follow_symlinks=follow_symlinks,
             preserve_metadata=preserve_metadata,
@@ -1744,7 +1748,7 @@ class AsyncFilteredMixin(FilterStateMixin):
         if await self._absent():
             raise _not_found(self)
         bare = self._bare()
-        _no_tree(bare, "download_to", await bare.is_dir())
+        _no_tree(bare, "download_to", await self.pathinfo.is_dir())
         return await super(AsyncFilteredMixin, bare).download_to(  # type: ignore[misc]
             destination
         )

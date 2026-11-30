@@ -616,3 +616,82 @@ def test_overrides_keep_the_signatures_of_bagof(mixin, base):
     assert {"rmdir", "rename", "replace", "move", "move_into", "copy",
             "copy_into", "download_to", "iterdir", "glob", "rglob",
             "walk"} <= set(checked)
+
+
+# -- random datasets, every family -----------------------------------------------
+
+def _random_case(seed):
+    """A random dataset (with a description), and filters to list it with."""
+    import random
+
+    from brainfilter._names import OPTIONAL_FOLDERS
+    from brainfilter.tests.test_pattern import (
+        TAGGED,
+        _random_associated,
+        _random_filter,
+        _random_listing,
+        _write_dataset,
+    )
+
+    rng = random.Random(seed)
+    listing = sorted({
+        *_random_listing(seed), *rng.sample(TAGGED, 6),
+        "dataset_description.json",
+    })
+    if rng.random() < .6:
+        listing = sorted({*listing, ".bidsignore"})
+    root = BidsPath(f"memory://random{seed}")
+    _write_dataset(root, listing, rng)
+    cases = []
+    for _ in range(4):
+        options = {}
+        if rng.random() < .5:
+            options["associated"] = _random_associated(rng)
+        if rng.random() < .3:
+            options["folders"] = OPTIONAL_FOLDERS
+        cases.append((_random_filter(rng, content=rng.random() < .5), options))
+    # a subject folder that is no dataset root of its own
+    subjects = sorted({
+        p.split("/")[0] for p in listing if p.startswith("sub-")
+    } - {
+        p.split("/")[0] for p in listing
+        if p.endswith("/dataset_description.json")
+    })
+    folder = rng.choice(subjects) if subjects else ""
+    return root, cases, folder
+
+
+@pytest.mark.parametrize("seed", range(16))
+def test_rglob_is_select_on_random_datasets(filtered_store, seed):
+    # from the root and from a subject folder, in both modes, the files of
+    # rglob("*") are those select keeps of the whole listing (below it)
+    root, cases, folder = _random_case(seed)
+    listing = [p for p in root.rglob("*") if p.is_file()]
+    for f, options in cases:
+        expected = rel(f.select(listing, root=root, **options), str(root))
+        for top in ("", folder):
+            below = [r for r in expected if r.startswith(f"{top}/") or not top]
+            for virtual in (False, True):
+                path = (root / top if top else root).with_filter(
+                    f, virtual=virtual, **options
+                )
+                got = rel(path._listed_files(), str(root))
+                assert got == below, (f, options, top, virtual)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("seed", range(4))
+async def test_async_rglob_is_select_on_random_datasets(filtered_store, seed):
+    root, cases, folder = _random_case(100 + seed)
+    listing = [p for p in root.rglob("*") if p.is_file()]
+    for f, options in cases:
+        expected = rel(f.select(listing, root=root, **options), str(root))
+        for top in ("", folder):
+            below = [r for r in expected if r.startswith(f"{top}/") or not top]
+            path = AsyncBidsPath(str(root / top if top else root)).with_filter(
+                f, virtual=top == folder, **options
+            )
+            assert rel(await path._alisted_files(), str(root)) == below
+            assert rel([
+                p async for p in path.rglob("*") if await p.is_file()
+            ], str(root)) == below

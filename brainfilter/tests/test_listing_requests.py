@@ -466,3 +466,18 @@ def test_a_folder_made_has_the_selection_listed_again(store, kept_root):
     kept = run(root.rglob("*"))
     assert ("ls", ROOT) in store
     assert "sub-01/dwi" in [p.relative_to(BidsPath(URL)).as_posix() for p in kept]
+
+
+def test_a_virtual_path_asks_its_cache(store, kept_root):
+    cls, run = kept_root
+    root = cls(URL).with_filter(
+        BidsFilter(sub="01", suffix="T1w", kind="data"), virtual=True
+    )
+    run(root.rglob("*"))
+    store.clear()
+    listed = root / "sub-01/anat/sub-01_T1w.nii.gz"
+    unlisted = root / "sub-01/anat/sub-01_T1w.json"
+    assert run(listed.exists()) and run(listed.is_file())
+    assert not run(unlisted.exists()) and not run((root / "sub-02").is_dir())
+    assert run((root / "sub-01").is_dir())
+    assert store == []

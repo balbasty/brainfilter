@@ -2184,47 +2184,59 @@ def _add_whole(
     the listing, and a folder is shown if a walk would list it
     (`_descend`).
     """
-    for here, path, is_dir in _whole(filt, cache.state, parts, folder, entries):
-        if is_dir:
-            if here is not None:
-                cache.dirs[(*parts, *here)] = None
-        else:
-            cache.found["/".join((*parts, *path[1]))] = path[0]
+    for below, path, is_dir, shown in _whole(
+        filt, cache.state, parts, folder, entries
+    ):
+        if not is_dir:
+            cache.found["/".join((*parts, *below))] = path
+        elif shown:
+            cache.dirs[(*parts, *below)] = path
 
 
 def _whole(
     filt: _Filtered, state: _Walk, parts: tuple[str, ...], folder: object,
     entries: list,
-) -> Iterator[tuple[typing.Any, typing.Any, bool]]:
+) -> Iterator[tuple[tuple[str, ...], typing.Any, bool, bool]]:
     """Read what is below a folder listed whole, at `parts` below the root.
 
-    Yield `(here, path, True)` for each folder a walk would list
-    (`_descend`), at `here` below `folder`, once, before what it holds;
-    `(None, path, True)` for one it would not; and `(shown, (path, below),
-    False)` for each file, `below` its parts below `folder`, and `shown`
-    whether every folder above it is shown.
+    Yield `(below, path, is_dir, shown)`, `below` the parts of `path` below
+    `folder`: each folder once, before what it holds, `shown` when a walk
+    would list it (`_descend`, and every folder above it); and each file,
+    `shown` when every folder above it is. A folder is the path its listing
+    gave, or one made from its name when only its files were listed.
     """
     f, settings = filt.filter, filt.settings
     shown: dict[tuple[str, ...], bool] = {(): True}
+    listed = {}
+    read = []
+    for path, is_dir in entries:
+        below = tuple(
+            PurePosixPath(path.relative_to(folder).as_posix()).parts
+        )
+        read.append((below, path, is_dir))
+        if is_dir:
+            listed[below] = path
 
-    def chain(below: tuple[str, ...]) -> Iterator[tuple[typing.Any, typing.Any, bool]]:
+    def chain(
+        below: tuple[str, ...],
+    ) -> Iterator[tuple[tuple[str, ...], typing.Any, bool, bool]]:
         for depth in range(1, len(below) + 1):
             here = below[:depth]
             if here not in shown:
                 shown[here] = shown[below[:depth - 1]] and _descend(
                     f, settings, (*parts, *below[:depth - 1]), here[-1], state,
                 )
-                yield (here if shown[here] else None), here, True
+                path = listed.get(here)
+                if path is None:
+                    path = folder.joinpath(*here)  # type: ignore[attr-defined]
+                yield here, path, True, shown[here]
 
-    for path, is_dir in entries:
-        below = tuple(
-            PurePosixPath(path.relative_to(folder).as_posix()).parts
-        )
+    for below, path, is_dir in read:
         if is_dir:
             yield from chain(below)
         else:
             yield from chain(below[:-1])
-            yield shown[below[:-1]], (path, below), False
+            yield below, path, False, shown[below[:-1]]
 
 
 async def _awalk_levels(
@@ -2951,16 +2963,13 @@ def _below_whole(
     not shown.
     """
     f, settings = filt.filter, filt.settings
-    for here, item, is_dir in _whole(filt, state, parts, folder, entries):
-        if is_dir:
-            if here is not None:
-                yield (*rel, *here), folder.joinpath(*here), True
+    for below, path, is_dir, shown in _whole(filt, state, parts, folder, entries):
+        if not shown:
             continue
-        path, below = item
-        if here and _verdict(
+        if is_dir or _verdict(
             f, settings, "/".join((*parts, *below)), state
         ) is True:
-            yield (*rel, *below), path, False
+            yield (*rel, *below), path, is_dir
 
 
 def _stream(
