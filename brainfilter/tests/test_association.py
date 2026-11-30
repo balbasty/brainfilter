@@ -193,6 +193,27 @@ def test_a_directory_recording_comes_whole_and_brings_its_rows():
     assert f.select(listing) == sorted(listing)
 
 
+@pytest.mark.parametrize("acq, comes", [("a", False), ("b", True)])
+def test_a_directory_recording_has_its_acq_label_for_an_acq_tag(
+    tmp_path, acq, comes,
+):
+    # with a recording labelled acq-a, the head shape is that recording's
+    # alone; the walk looks into the session it pruned to tell
+    shape = "sub-01/sub-01_acq-a_headshape.pos"
+    fif = "sub-01/ses-2/meg/sub-01_ses-2_task-x_meg.fif"
+    listing = ["dataset_description.json", shape, fif,
+               f"sub-01/ses-1/meg/sub-01_ses-1_task-x_acq-{acq}_meg.ds/a.meg4"]
+    for rel in listing:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x")
+    root = BidsPath(str(tmp_path))
+    f = BidsFilter(ses="2", associated=True)
+    kept = f.select(listing)
+    assert (shape in kept) is comes
+    assert (shape in _rel((root / fif).companions, root)) is comes
+    assert _rel(root.filter(f), root) == kept
+
+
 # -- properties on random listings --------------------------------------------------
 
 def _random_kinds(rng):

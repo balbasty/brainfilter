@@ -2350,11 +2350,12 @@ class _Association:
         """
         if m.path not in self._required:
             if self._recordings is None:
-                self._recordings = self.scopes.index(
-                    name.parsed for name in self.names.values()
-                    if name.path == name.item and name.parsed.has_companions
-                    and name.kind == "data"
-                )
+                # one file of each recording, a directory recording included
+                recordings = {
+                    name.item: name.parsed for name in self.names.values()
+                    if name.parsed.has_companions and name.kind == "data"
+                }
+                self._recordings = self.scopes.index(recordings.values())
             self._required[m.path] = acq_required(
                 m, self._recordings.get(_folder(m), ()), self.scopes.applies_to,
             )

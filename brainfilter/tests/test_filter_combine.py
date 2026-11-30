@@ -1,9 +1,8 @@
 """Filters combined with `&`, `|` and `~` (#61).
 
-The operators combine what each filter says about a data file; the
-metadata of the kept data files follows once, and a metadata file that
-describes no data file (rule 3) is judged by each filter in the same
-expression. Every walk is checked against `select` on the full listing.
+The operators combine what each filter says about a name, whatever its
+kind; with `associated`, the files that go with the kept ones follow once.
+Every walk is checked against `select` on the full listing.
 """
 import pickle
 import re
@@ -21,7 +20,7 @@ FILES = {
     "participants.tsv": "participant_id\tgroup\nsub-01\ta\nsub-02\tb\nsub-03\ta\n",
     "README": "x",
     "task-rest_bold.json": '{"RepetitionTime": 2}',
-    # describes no image of the dataset (rule 3)
+    # describes no image of the dataset: matched on its own name
     "T2w.json": "{}",
     "acq-z_T1w.json": "{}",
     # describes sub-01's acq-c image only
