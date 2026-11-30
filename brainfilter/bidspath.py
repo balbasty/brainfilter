@@ -69,6 +69,7 @@ from brainfilter._names import (
     check_suffix,
     datatype_of,
     format_name,
+    guess_root,
     parse_name,
     path_kind,
     recording_index,
@@ -383,14 +384,20 @@ class BidsPathMixin:
         return parse_name(self.name).extension
 
     def _bids_parts(self) -> tuple[str, ...] | None:
-        """Return the parts of the path below its anchor, or `None`."""
+        """Return the parts of the path below its dataset root, or `None`.
+
+        A relative path is relative to its dataset root. Under an anchor
+        (an absolute or store path), the root is guessed (`guess_root`).
+        """
         view = _view(self.wrapped)
         if view is None:
             return None
         parts = view.parts
-        if parts and view.anchor and parts[0] == view.anchor:
+        if not view.anchor:
+            return parts
+        if parts and parts[0] == view.anchor:
             parts = parts[1:]
-        return parts
+        return guess_root(parts)
 
     def _recording_name(self) -> ParsedName:
         """Parse the name of the recording the path lies in."""
@@ -453,16 +460,21 @@ class BidsPathMixin:
         - `"other"`: everything else (`code/`, `stimuli/`,
           `derivatives/`, unknown names).
 
-        !!! note "The dataset root is the path's anchor"
-            A pure path does not know where its dataset starts, so the
-            path is read relative to its anchor: write it relative to its
-            dataset root (`sub-01/anat/sub-01_T1w.nii.gz`). Each
+        !!! note "Where the dataset starts"
+            A relative path is read as relative to its dataset root
+            (`sub-01/anat/sub-01_T1w.nii.gz`), and no root is guessed
+            inside it (`sourcedata/sub-01/...` is `"other"`). For an
+            absolute or store path (`/data/ds/...`, `memory://ds/...`),
+            the root is guessed from the name alone, without reading
+            anything: the parent of the first `sub-<label>` folder, or
+            else the file's own folder (`phenotype/` included). Each
             `derivatives/<pipeline>/` folder is taken as the root of a
             derivative dataset, nested ones included, and the path is
             classified from the innermost one. Other nested datasets,
             which only a `dataset_description.json` reveals, are not
-            recognised; below them (`ds/sub-01/...`), top-level files and
-            data files are `"other"`. A `dataset_description.json` is
+            recognised from a relative path; below them
+            (`ds/sub-01/...`), top-level files and data files are
+            `"other"`. A `dataset_description.json` is
             `"dataset"` wherever it is.
         """
         parts = self._bids_parts()
