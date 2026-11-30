@@ -457,6 +457,26 @@ def _with_pending(
     return sorted(listed, key=lambda child: child.name)
 
 
+def _bare(path: Any) -> Any:  # noqa: ANN401
+    """Return a path without its filter (see `BidsPath.with_filter`)."""
+    bare = getattr(path, "_bare", None)
+    return path if bare is None else bare()
+
+
+def _shown(directory: Any, names: set[str]) -> set[str]:  # noqa: ANN401
+    """Keep the names a search sees in `directory`: in virtual mode, those listed.
+
+    Outside virtual mode, navigation sees the whole store (see
+    `BidsPath.with_filter`).
+    """
+    return names
+
+
+async def _ashown(directory: Any, names: set[str]) -> set[str]:  # noqa: ANN401
+    """Keep the names a search sees in `directory` (see `_shown`), async."""
+    return names
+
+
 def _known_description(directory: object) -> bool | None:
     """Whether `directory` holds a `dataset_description.json`, if known here.
 
@@ -1051,11 +1071,17 @@ class TreeMixin:
 
     @staticmethod
     def _list_names(directory: TreeMixin) -> set[str]:
+        """List `directory` for a search: the names of its children.
+
+        A filtered directory is listed without its filter (navigation sees
+        the whole store, but in virtual mode the listed files alone).
+        """
         pending = pending_names(directory)
         try:
-            return {child.name for child in directory.iterdir()} | pending
+            names = {child.name for child in _bare(directory).iterdir()}
         except OSError:
-            return pending
+            return _shown(directory, pending)
+        return _shown(directory, names | pending)
 
     @staticmethod
     def _sidecar_names(directory: TreeMixin) -> set[str]:
@@ -1072,21 +1098,25 @@ class TreeMixin:
         if names is None:
             count = _transaction.changes()
             try:
-                names = {child.name for child in directory.iterdir()}
+                names = {child.name for child in _bare(directory).iterdir()}
             except (FileNotFoundError, NotADirectoryError):
                 names = set()
             except OSError:
-                return pending_names(directory)
+                return _shown(directory, pending_names(directory))
             tx.remember_names(directory, count, names)
-        return set(names) | pending_names(directory)
+        return _shown(directory, set(names) | pending_names(directory))
 
     @staticmethod
     def _has_description(directory: TreeMixin) -> bool:
-        """Whether `directory` holds a `dataset_description.json`."""
+        """Whether `directory` holds a `dataset_description.json`.
+
+        Asked of the store, without a filter: where a dataset starts is
+        not filtered.
+        """
         known = _known_description(directory)
         if known is not None:
             return known
-        return (directory / DATASET_DESCRIPTION).exists()
+        return (_bare(directory) / DATASET_DESCRIPTION).exists()
 
 
 class _ContentMixin:
@@ -1713,11 +1743,15 @@ class AsyncTreeMixin:
 
     @staticmethod
     async def _list_names(directory: AsyncTreeMixin) -> set[str]:
+        """List `directory` for a search (see `TreeMixin._list_names`)."""
         pending = pending_names(directory)
         try:
-            return {child.name async for child in directory.iterdir()} | pending
+            names = {
+                child.name async for child in _bare(directory).iterdir()
+            }
         except OSError:
-            return pending
+            return await _ashown(directory, pending)
+        return await _ashown(directory, names | pending)
 
     @staticmethod
     async def _sidecar_names(directory: AsyncTreeMixin) -> set[str]:
@@ -1729,21 +1763,23 @@ class AsyncTreeMixin:
         if names is None:
             count = _transaction.changes()
             try:
-                names = {child.name async for child in directory.iterdir()}
+                names = {
+                    child.name async for child in _bare(directory).iterdir()
+                }
             except (FileNotFoundError, NotADirectoryError):
                 names = set()
             except OSError:
-                return pending_names(directory)
+                return await _ashown(directory, pending_names(directory))
             tx.remember_names(directory, count, names)
-        return set(names) | pending_names(directory)
+        return await _ashown(directory, set(names) | pending_names(directory))
 
     @staticmethod
     async def _has_description(directory: AsyncTreeMixin) -> bool:
-        """Whether `directory` holds a `dataset_description.json`."""
+        """Whether `directory` holds a `dataset_description.json` (unfiltered)."""
         known = _known_description(directory)
         if known is not None:
             return known
-        return await (directory / DATASET_DESCRIPTION).exists()
+        return await (_bare(directory) / DATASET_DESCRIPTION).exists()
 
 
 class _AsyncContentMixin:

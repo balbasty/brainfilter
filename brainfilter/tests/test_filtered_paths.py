@@ -633,3 +633,83 @@ def test_a_cache_is_shared_by_derived_paths_not_by_a_new_filter(memory_store):
     assert ds.with_filter(associated=True)._filt.cache is None
     copied = pickle.loads(pickle.dumps(ds))
     assert copied._filt.cache is None and copied._filt.root is None
+
+
+# -- navigation, and the members acting on a whole tree --------------------------
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_navigation_sees_the_whole_store(family, cached):
+    # a data file's sidecar is read, though the filter lists no JSON file
+    ds = family(URL).with_filter(kind="data", associated=None if not cached
+                                 else {"data"})
+    t1w = ds / "sub-01/anat/sub-01_T1w.nii.gz"
+    sidecars = run(t1w.sidecars)
+    assert rel(sidecars) == ["sub-01/anat/sub-01_T1w.json"]
+    assert all(s._filt is ds._filt for s in sidecars)
+    assert run(t1w.sidecar)["EchoTime"] == 1
+    bold = ds / "sub-01/func/sub-01_task-rest_bold.nii.gz"
+    assert run(bold.sidecar)["RepetitionTime"] == 2
+    assert rel(run(bold.companions)) == [
+        "sub-01/func/sub-01_task-rest_events.tsv",
+    ]
+    assert run(bold.companion("events")) is not None
+    # direct access, too
+    assert run((ds / "sub-01/anat/sub-01_T1w.json").exists())
+    assert run((ds / "README").read_text()) == "x"
+
+
+def test_members_acting_on_a_tree_work_without_the_filter(family):
+    from bagof.paths import UnsupportedPathOperation
+
+    ds = family(URL, mode="w").with_filter(sub="01")
+    old = ds / "sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz"
+    moved = run(old.move(ds / "sub-02/moved.nii.gz"))
+    assert moved._filt is ds._filt and run(moved.exists())
+    assert not run(old.exists())
+    run((ds / "sub-02/ses-1/anat").rmdir())
+    run((ds / "sub-03").rmdir(recursive=True))
+    assert not run((ds / "sub-03").exists())
+    copied = run((ds / "README").copy(ds / "README.txt"))
+    assert copied._filt is ds._filt and run(copied.read_text()) == "x"
+    into = run((ds / "README").copy_into(ds / "code"))
+    assert rel([into]) == ["code/README"]
+    # a filtered folder is not copied yet (#89)
+    with pytest.raises(UnsupportedPathOperation, match="filtered folder"):
+        run((ds / "sub-01").copy(ds / "sub-09"))
+    with pytest.raises(UnsupportedPathOperation, match="filtered folder"):
+        run((ds / "sub-01").copy_into(ds / "derivatives"))
+
+
+@pytest.mark.parametrize("mixin,base", [
+    ("FilteredMixin", "Path"), ("AsyncFilteredMixin", "AsyncPath"),
+])
+def test_overrides_keep_the_signatures_of_bagof(mixin, base):
+    # guard_members wraps the first definition of each write member: an
+    # override must take what bagof-paths' member takes, sync or async alike
+    import bagof.paths
+
+    from brainfilter import _filtered
+    from brainfilter._mode import _MEMBERS
+
+    ours, theirs = getattr(_filtered, mixin), getattr(bagof.paths, base)
+    checked = []
+    for name, member in vars(ours).items():
+        if name.startswith("_") or not callable(member):
+            continue
+        if not hasattr(theirs, name):
+            continue
+        real = getattr(theirs, name)
+
+        def shape(function):
+            return [(p.name, p.kind, p.default)
+                    for p in inspect.signature(function).parameters.values()]
+
+        assert shape(member) == shape(real), name
+        if name in _MEMBERS:
+            assert inspect.iscoroutinefunction(member) is (
+                inspect.iscoroutinefunction(real)
+            ), name
+        checked.append(name)
+    assert {"rmdir", "rename", "replace", "move", "move_into", "copy",
+            "copy_into", "download_to", "iterdir", "glob", "rglob",
+            "walk"} <= set(checked)

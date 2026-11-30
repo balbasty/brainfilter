@@ -18,6 +18,9 @@ import weakref
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import TYPE_CHECKING, Any
 
+from bagof.paths import AsyncPath as _AsyncPath
+from bagof.paths import Path as _Path
+
 from brainfilter._names import OPTIONAL_FOLDERS
 
 if TYPE_CHECKING:
@@ -565,6 +568,42 @@ def _handed(path: Any, filt: _Filtered, mode: str) -> Any:  # noqa: ANN401
     return path if path.mode == mode else path.with_mode(mode)
 
 
+def _same(base: type) -> Callable[[Callable], Callable]:
+    """Give an override the signature and the documentation of bagof-paths'.
+
+    The members `guard_members` wraps show bagof-paths' own (what a filter
+    changes in them is documented on `with_filter`).
+    """
+    def same(member: Callable) -> Callable:
+        real = getattr(base, member.__name__)
+        member.__doc__ = real.__doc__
+        member.__wrapped__ = real  # type: ignore[attr-defined]
+        return member
+    return same
+
+
+def _again(path: Any, filt: _Filtered) -> Any:  # noqa: ANN401
+    """Give a path a member returned (fresh from bagof-paths) the filter."""
+    if isinstance(path, FilterStateMixin):
+        path._filt = filt
+    return path
+
+
+def _no_tree(path: object, member: str, is_dir: bool) -> None:
+    """Refuse to copy a filtered folder (its files are copied in #89)."""
+    if is_dir:
+        from bagof.paths import UnsupportedPathOperation
+
+        raise UnsupportedPathOperation(
+            f"{member} of a filtered folder",
+            driver=getattr(path, "wrapped", None),
+            hint=(
+                "copy it without its filter (path.with_filter(None)), or "
+                "copy the files its rglob('*') lists"
+            ),
+        )
+
+
 def _not_found(path: object) -> FileNotFoundError:
     return FileNotFoundError(2, "No such file or directory", str(path))
 
@@ -900,6 +939,112 @@ class FilteredMixin(FilterStateMixin):
             stack.extend(_below_row(rel, row[1], children))
         yield from reversed(rows)
 
+    # -- members acting on a whole tree --------------------------------------
+    # Each keeps bagof-paths' exact signature, which `guard_members` wraps.
+    @_same(_Path)
+    def rmdir(self, *, recursive: bool = False) -> None:
+        """Remove the directory, as `bagof.paths.Path.rmdir`, without the filter."""
+        if _filt(self) is None:
+            return super().rmdir(recursive=recursive)  # type: ignore[misc]
+        return super(FilteredMixin, self._bare()).rmdir(  # type: ignore[misc]
+            recursive=recursive
+        )
+
+    @_same(_Path)
+    def rename(self, target: Any) -> Self:  # noqa: ANN401
+        """Rename the path, as `bagof.paths.Path.rename`, without the filter."""
+        filt = _filt(self)
+        if filt is None:
+            return super().rename(target)  # type: ignore[misc]
+        bare = super(FilteredMixin, self._bare())
+        return _again(bare.rename(target), filt)  # type: ignore[misc]
+
+    @_same(_Path)
+    def replace(self, target: Any) -> Self:  # noqa: ANN401
+        """Rename the path over `target`, as `bagof.paths.Path.replace`."""
+        filt = _filt(self)
+        if filt is None:
+            return super().replace(target)  # type: ignore[misc]
+        bare = super(FilteredMixin, self._bare())
+        return _again(bare.replace(target), filt)  # type: ignore[misc]
+
+    @_same(_Path)
+    def move(self, target: Any) -> Self:  # noqa: ANN401
+        """Move the path, as `bagof.paths.Path.move`, without the filter."""
+        filt = _filt(self)
+        if filt is None:
+            return super().move(target)  # type: ignore[misc]
+        bare = super(FilteredMixin, self._bare())
+        return _again(bare.move(target), filt)  # type: ignore[misc]
+
+    @_same(_Path)
+    def move_into(self, target_dir: Any) -> Self:  # noqa: ANN401
+        """Move the path into `target_dir`, as `bagof.paths.Path.move_into`."""
+        filt = _filt(self)
+        if filt is None:
+            return super().move_into(target_dir)  # type: ignore[misc]
+        bare = super(FilteredMixin, self._bare())
+        return _again(bare.move_into(target_dir), filt)  # type: ignore[misc]
+
+    @_same(_Path)
+    def copy(
+        self,
+        target: Any,  # noqa: ANN401
+        *,
+        follow_symlinks: bool = True,
+        preserve_metadata: bool = False,
+    ) -> Self:
+        """Copy the file, as `bagof.paths.Path.copy`.
+
+        A filtered folder is not copied yet: copy it without its filter
+        (`path.with_filter(None)`), or copy its files.
+        """
+        filt = _filt(self)
+        if filt is None:
+            return super().copy(  # type: ignore[misc]
+                target, follow_symlinks=follow_symlinks,
+                preserve_metadata=preserve_metadata,
+            )
+        bare = self._bare()
+        _no_tree(bare, "copy", bare.is_dir())
+        return _again(super(FilteredMixin, bare).copy(  # type: ignore[misc]
+            target, follow_symlinks=follow_symlinks,
+            preserve_metadata=preserve_metadata,
+        ), filt)
+
+    @_same(_Path)
+    def copy_into(
+        self,
+        target_dir: Any,  # noqa: ANN401
+        *,
+        follow_symlinks: bool = True,
+        preserve_metadata: bool = False,
+    ) -> Self:
+        """Copy the file into `target_dir`, as `bagof.paths.Path.copy_into`."""
+        filt = _filt(self)
+        if filt is None:
+            return super().copy_into(  # type: ignore[misc]
+                target_dir, follow_symlinks=follow_symlinks,
+                preserve_metadata=preserve_metadata,
+            )
+        bare = self._bare()
+        _no_tree(bare, "copy_into", bare.is_dir())
+        return _again(super(FilteredMixin, bare).copy_into(  # type: ignore[misc]
+            target_dir, follow_symlinks=follow_symlinks,
+            preserve_metadata=preserve_metadata,
+        ), filt)
+
+    @_same(_Path)
+    def download_to(self, destination: Any) -> Any:  # noqa: ANN401
+        """Download the file, as `bagof.paths.Path.download_to`."""
+        if _filt(self) is None:
+            return super().download_to(destination)  # type: ignore[misc]
+        bare = self._bare()
+        _no_tree(bare, "download_to", bare.is_dir())
+        return super(FilteredMixin, bare).download_to(  # type: ignore[misc]
+            destination
+        )
+
 
 class AsyncFilteredMixin(FilterStateMixin):
     """The members of `AsyncBidsPath` that a filter changes (see `FilteredMixin`)."""
@@ -1053,6 +1198,108 @@ class AsyncFilteredMixin(FilterStateMixin):
             stack.extend(_below_row(rel, row[1], children))
         for row in reversed(rows):
             yield row
+
+    # -- members acting on a whole tree --------------------------------------
+    # Each keeps bagof-paths' exact signature, which `guard_members` wraps.
+    @_same(_AsyncPath)
+    async def rmdir(self, *, recursive: bool = False) -> None:
+        """Remove the directory, as `bagof.paths.AsyncPath.rmdir`, unfiltered."""
+        if _filt(self) is None:
+            return await super().rmdir(recursive=recursive)  # type: ignore[misc]
+        return await super(AsyncFilteredMixin, self._bare()).rmdir(  # type: ignore[misc]
+            recursive=recursive
+        )
+
+    @_same(_AsyncPath)
+    async def rename(self, target: Any) -> Self:  # noqa: ANN401
+        """Rename the path, as `bagof.paths.AsyncPath.rename`, unfiltered."""
+        filt = _filt(self)
+        if filt is None:
+            return await super().rename(target)  # type: ignore[misc]
+        bare = super(AsyncFilteredMixin, self._bare())
+        return _again(await bare.rename(target), filt)  # type: ignore[misc]
+
+    @_same(_AsyncPath)
+    async def replace(self, target: Any) -> Self:  # noqa: ANN401
+        """Rename the path over `target`, as `bagof.paths.AsyncPath.replace`."""
+        filt = _filt(self)
+        if filt is None:
+            return await super().replace(target)  # type: ignore[misc]
+        bare = super(AsyncFilteredMixin, self._bare())
+        return _again(await bare.replace(target), filt)  # type: ignore[misc]
+
+    @_same(_AsyncPath)
+    async def move(self, target: Any) -> Self:  # noqa: ANN401
+        """Move the path, as `bagof.paths.AsyncPath.move`, unfiltered."""
+        filt = _filt(self)
+        if filt is None:
+            return await super().move(target)  # type: ignore[misc]
+        bare = super(AsyncFilteredMixin, self._bare())
+        return _again(await bare.move(target), filt)  # type: ignore[misc]
+
+    @_same(_AsyncPath)
+    async def move_into(self, target_dir: Any) -> Self:  # noqa: ANN401
+        """Move the path into `target_dir`, as `AsyncPath.move_into`."""
+        filt = _filt(self)
+        if filt is None:
+            return await super().move_into(target_dir)  # type: ignore[misc]
+        bare = super(AsyncFilteredMixin, self._bare())
+        return _again(await bare.move_into(target_dir), filt)  # type: ignore[misc]
+
+    @_same(_AsyncPath)
+    async def copy(
+        self,
+        target: Any,  # noqa: ANN401
+        *,
+        follow_symlinks: bool = True,
+        preserve_metadata: bool = False,
+    ) -> Self:
+        """Copy the file, as `bagof.paths.AsyncPath.copy` (see `BidsPath.copy`)."""
+        filt = _filt(self)
+        if filt is None:
+            return await super().copy(  # type: ignore[misc]
+                target, follow_symlinks=follow_symlinks,
+                preserve_metadata=preserve_metadata,
+            )
+        bare = self._bare()
+        _no_tree(bare, "copy", await bare.is_dir())
+        return _again(await super(AsyncFilteredMixin, bare).copy(  # type: ignore[misc]
+            target, follow_symlinks=follow_symlinks,
+            preserve_metadata=preserve_metadata,
+        ), filt)
+
+    @_same(_AsyncPath)
+    async def copy_into(
+        self,
+        target_dir: Any,  # noqa: ANN401
+        *,
+        follow_symlinks: bool = True,
+        preserve_metadata: bool = False,
+    ) -> Self:
+        """Copy the file into `target_dir`, as `AsyncPath.copy_into`."""
+        filt = _filt(self)
+        if filt is None:
+            return await super().copy_into(  # type: ignore[misc]
+                target_dir, follow_symlinks=follow_symlinks,
+                preserve_metadata=preserve_metadata,
+            )
+        bare = self._bare()
+        _no_tree(bare, "copy_into", await bare.is_dir())
+        return _again(await super(AsyncFilteredMixin, bare).copy_into(  # type: ignore[misc]
+            target_dir, follow_symlinks=follow_symlinks,
+            preserve_metadata=preserve_metadata,
+        ), filt)
+
+    @_same(_AsyncPath)
+    async def download_to(self, destination: Any) -> Any:  # noqa: ANN401
+        """Download the file, as `bagof.paths.AsyncPath.download_to`."""
+        if _filt(self) is None:
+            return await super().download_to(destination)  # type: ignore[misc]
+        bare = self._bare()
+        _no_tree(bare, "download_to", await bare.is_dir())
+        return await super(AsyncFilteredMixin, bare).download_to(  # type: ignore[misc]
+            destination
+        )
 
 
 def _pattern(

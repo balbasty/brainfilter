@@ -1,3 +1,4 @@
+import functools
 import sys
 
 import pytest
@@ -20,15 +21,18 @@ def no_filtered_path_listed_inside(monkeypatch):
     """
     from brainfilter._filtered import AsyncFilteredMixin, FilteredMixin
 
-    for cls in (FilteredMixin, AsyncFilteredMixin):
-        def iterdir(self, real=cls.iterdir):
+    def checked(real):
+        @functools.wraps(real)
+        def iterdir(self):
             if getattr(self, "_filt", None) is not None:
                 caller = sys._getframe(1).f_globals.get("__name__", "")
                 if caller.startswith(("bagof.", "brainfilter.filter")):
                     pytest.fail(f"{caller} listed the filtered path {self!r}")
             return real(self)
+        return iterdir
 
-        monkeypatch.setattr(cls, "iterdir", iterdir)
+    for cls in (FilteredMixin, AsyncFilteredMixin):
+        monkeypatch.setattr(cls, "iterdir", checked(cls.iterdir))
 
 
 @pytest.fixture
