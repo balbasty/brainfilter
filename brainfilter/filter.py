@@ -1980,7 +1980,9 @@ def _relisted(selection: _Selection, state: _Walk) -> list[str]:
 
     This ends: each round of a walk lists every folder returned, or stops
     when each unsure file has a recording with its label. Then that file
-    needs its label for good, since a listing only grows.
+    needs its label for good, since a listing only grows. A file whose label
+    no recording has makes the walk list every folder it pruned below it,
+    to tell: the cost of counting the recordings of the listing alone.
     """
     if not selection.unsure:
         return []
@@ -1988,12 +1990,18 @@ def _relisted(selection: _Selection, state: _Walk) -> list[str]:
     folders = [
         folder for folder in state.pruned
         if folder not in state.relisted and any(
-            not directory or folder.startswith(directory + "/")
-            for directory in above
+            directory in above for directory in _ancestors(folder)
         )
     ]
     state.relisted.update(folders)
     return folders
+
+
+def _ancestors(path: str) -> Iterator[str]:
+    """Yield the folders above a relative path, nearest first, `""` last."""
+    while path:
+        path = path.rpartition("/")[0]
+        yield path
 
 
 class _Unsure:
@@ -2003,13 +2011,18 @@ class _Unsure:
     (below every directory listed before), and returns whether none is
     left: a recording with the `acq` label of an unsure file, which that
     file applies to but for the label, settles it (see `acq_required`).
+    `left` holds the unsure files by directory, so that a recording is
+    compared with those of the folders above it alone.
     """
 
     def __init__(self, selection: _Selection) -> None:
         self.scopes = selection.scopes
         self.folders = selection.folders
         self.ignore = selection.ignore
-        self.left = [selection.names[path].parsed for path in selection.unsure]
+        self.left: dict[str, list[ParsedPath]] = {}
+        for path in selection.unsure:
+            m = selection.names[path].parsed
+            self.left.setdefault(_folder(m), []).append(m)
 
     def settle(self, paths: Iterable[str]) -> bool:
         paths = list(paths)
@@ -2023,7 +2036,15 @@ class _Unsure:
             if path_kind(path.split("/")) != "data":
                 continue
             d = parse_path(path)
-            self.left = [m for m in self.left if not _settles(m, d, self.scopes)]
+            for directory in _ancestors(path):
+                unsure = self.left.get(directory)
+                if not unsure:
+                    continue
+                unsure = [m for m in unsure if not _settles(m, d, self.scopes)]
+                if unsure:
+                    self.left[directory] = unsure
+                else:
+                    del self.left[directory]
         return not self.left
 
 

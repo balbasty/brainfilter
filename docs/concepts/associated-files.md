@@ -141,3 +141,10 @@ When such a file comes along for want of a recording with its label, the
 walk lists the folders it left out below that file, until it finds one or
 has listed them all. So `ds.filter(f, associated=True)` is always what
 `f.select()` returns of the whole listing.
+
+This has a cost. A photo of the nasion (`sub-01/sub-01_acq-NAS_photo.jpg`)
+at the level of a subject, whose label no recording has, makes the walk list
+every session of that subject it left out, to find that none has it: with
+`BidsFilter(ses="1", associated=True)`, every session of every subject that
+has such a photo is listed. Leaving `"companion"` out of `associated`, or
+the photos out of the listing, avoids it.

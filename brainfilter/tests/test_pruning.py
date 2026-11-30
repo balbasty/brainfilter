@@ -5,6 +5,7 @@ checked against `select` on the full listing, and against a walk that
 prunes nothing.
 """
 import re
+import time
 import typing
 
 import pytest
@@ -309,3 +310,67 @@ def test_a_settled_acq_tag_stops_the_listing(store, listed_dirs):
     assert kept == _rel(f.select([root / r for r in files], root=root), root)
     relisted = [d for d in listed_dirs if "/ses-" in d and "ses-9" not in d]
     assert relisted == ["/settled/sub-01/ses-1", "/settled/sub-01/ses-1/meg"]
+
+
+def _photographed(top, n):
+    """`n` subjects of 4 MEG sessions, each with a photo of the nasion."""
+    for i in range(n):
+        sub = f"sub-{i:04d}"
+        files = [f"{sub}/{sub}_acq-NAS_photo.jpg", *(
+            f"{sub}/ses-{k}/meg/{sub}_ses-{k}_task-x_meg.fif" for k in range(1, 5)
+        )]
+        for rel in files:
+            (top / rel).parent.mkdir(parents=True, exist_ok=True)
+            (top / rel).write_text("x")
+    (top / "dataset_description.json").write_text("{}")
+    return BidsPath(str(top))
+
+
+def test_listing_the_folders_an_acq_tag_depends_on_is_linear(tmp_path):
+    # no recording has acq-NAS, so the walk lists every session it pruned
+    # to tell: a time that grows with the number of folders, not its square
+    f = BidsFilter(ses="1", associated=True)
+    times = {}
+    for n in (20, 200):
+        root = _photographed(tmp_path / str(n), n)
+        kept = _rel(walk(f, root), root)
+        assert len(kept) == 2 * n + 1
+        assert "sub-0000/sub-0000_acq-NAS_photo.jpg" in kept
+        start = time.perf_counter()
+        walk(f, root)
+        times[n] = (time.perf_counter() - start) / n
+    assert times[200] < 3 * times[20], times
+
+
+def _relisting(n):
+    """`_relisted` and `_Unsure.settle` for `n` subjects of 4 sessions whose
+    photo of the nasion no recording settles; the time they take."""
+    import brainfilter.filter as bf
+
+    listing = ["dataset_description.json"]
+    pruned = []
+    for i in range(n):
+        sub = f"sub-{i:05d}"
+        listing += [f"{sub}/{sub}_acq-NAS_photo.jpg",
+                    f"{sub}/ses-1/meg/{sub}_ses-1_task-x_meg.fif"]
+        pruned += [f"{sub}/ses-{k}" for k in range(2, 5)]
+    f = BidsFilter(ses="1", associated=True)
+    selection = bf._Selection(f, listing, frozenset(),
+                              associated=f._settings().associated)
+    selection.finish({})
+    assert len(selection.unsure) == n
+    state = bf._Walk()
+    state.pruned = pruned
+    start = time.perf_counter()
+    folders = bf._relisted(selection, state)
+    unsure = bf._Unsure(selection)
+    unsure.settle(
+        f"{folder}/meg/{folder.replace('/', '_')}_task-x_meg.fif"
+        for folder in folders
+    )
+    assert len(folders) == 3 * n and len(unsure.left) == n
+    return (time.perf_counter() - start) / n
+
+
+def test_relisting_takes_a_time_linear_in_the_folders():
+    assert _relisting(20_000) < 3 * _relisting(2_000)
