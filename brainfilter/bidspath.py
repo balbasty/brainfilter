@@ -67,14 +67,18 @@ from brainfilter._names import (
     check_entity,
     check_extension,
     check_suffix,
-    data_directory,
     datatype_of,
     format_name,
-    is_metadata,
+    guess_root,
     parse_name,
+    path_kind,
+    recording_index,
     role_of,
     same_label,
     sort_entities,
+)
+from brainfilter._names import (
+    applies_to as _applies_to,
 )
 from brainfilter._tree import (
     AsyncJSONContentMixin,
@@ -379,19 +383,49 @@ class BidsPathMixin:
         """Everything from the first dot of the name (`.nii.gz`), or `""`."""
         return parse_name(self.name).extension
 
+    def _bids_parts(self) -> tuple[str, ...] | None:
+        """Return the parts of the path below its dataset root, or `None`.
+
+        A relative path is relative to its dataset root. Under an anchor
+        (an absolute or store path), the root is guessed (`guess_root`).
+        """
+        view = _view(self.wrapped)
+        if view is None:
+            return None
+        parts = view.parts
+        if not view.anchor:
+            return parts
+        if parts and parts[0] == view.anchor:
+            parts = parts[1:]
+        return guess_root(parts)
+
+    def _recording_name(self) -> ParsedName:
+        """Parse the name of the recording the path lies in."""
+        parts = self._bids_parts()
+        if not parts:
+            return parse_name(self.name)
+        return parse_name(parts[recording_index(parts)])
+
     @property
     def entities(self) -> BidsEntities:
-        """The BIDS entities of the name; empty for a non-BIDS name."""
-        return BidsEntities(parse_name(self.name).entities)
+        """The BIDS entities of the name; empty for a non-BIDS name.
+
+        A file inside a directory recording (`sub-01_meg.ds/x.res4`) has
+        the entities of that recording.
+        """
+        return BidsEntities(self._recording_name().entities)
 
     @property
     def suffix(self) -> str | None:  # type: ignore[override]
         """The BIDS suffix (`T1w`, `bold`), or `None`.
 
+        A file inside a directory recording has the suffix of that
+        recording.
+
         !!! warning "This is not the file extension"
             See `extension` for `.nii.gz`.
         """
-        return parse_name(self.name).suffix
+        return self._recording_name().suffix
 
     @property
     def datatype(self) -> str | None:
@@ -405,18 +439,99 @@ class BidsPathMixin:
         return None if view is None else datatype_of(view.parts)
 
     @property
-    def is_metadata(self) -> bool:
-        """Whether the name is a metadata file (`.json`, `.tsv`, `.bval`, ...).
+    def kind(self) -> str:
+        """The kind of file the path is, from its name and place.
 
-        A `.tsv` file whose BIDS suffix is a data suffix (`beh`, `motion`,
-        `blood`) holds data, not metadata, and so does every file inside a
-        data file that is a directory (`sub-01_meg.ds/`).
+        One of:
+
+        - `"data"`: a recording (`bold.nii.gz`, `blood.tsv`, `sbref`, `m0scan`,
+          `magnitude1`, `phasediff`), and every file inside a directory
+          recording (`sub-01_meg.ds/`, `sub-01_BF.ome.zarr/`);
+        - `"companion"`: a file that describes recordings (`events.tsv`,
+          `physio.tsv.gz`, `channels.tsv`, `coordsystem.json`,
+          `photo.jpg`, `.bval`, `.bvec`, ...);
+        - `"sidecar"`: a `.json` file that describes another file
+          (`T1w.json`, `events.json`, `participants.json`,
+          `scans.json`);
+        - `"table"`: `participants.tsv`, `samples.tsv`, `*_sessions.tsv`,
+          `*_scans.tsv`, `phenotype/*.tsv`;
+        - `"dataset"`: `dataset_description.json`, `README*`, `CHANGES`,
+          `LICENSE`, `CITATION.cff` at the root;
+        - `"other"`: everything else (`code/`, `stimuli/`,
+          `derivatives/`, unknown names).
+
+        !!! note "Where the dataset starts"
+            A relative path is read as relative to its dataset root
+            (`sub-01/anat/sub-01_T1w.nii.gz`), and no root is guessed
+            inside it (`sourcedata/sub-01/...` is `"other"`). For an
+            absolute or store path (`/data/ds/...`, `memory://ds/...`),
+            the root is guessed from the name alone, without reading
+            anything: the parent of the first `sub-<label>` folder, or
+            else the file's own folder (`phenotype/` included). Each
+            `derivatives/<pipeline>/` folder is taken as the root of a
+            derivative dataset, nested ones included, and the path is
+            classified from the innermost one. Other nested datasets,
+            which only a `dataset_description.json` reveals, are not
+            recognised from a relative path; below them
+            (`ds/sub-01/...`), top-level files and data files are
+            `"other"`. A `dataset_description.json` is
+            `"dataset"` wherever it is.
         """
-        view = _view(self.wrapped)
-        if view is not None and data_directory(view.parts) is not None:
-            return False
-        parsed = parse_name(self.name)
-        return is_metadata(parsed.suffix, parsed.extension)
+        parts = self._bids_parts()
+        return "other" if parts is None else path_kind(parts)
+
+    @property
+    def recording(self) -> Self:
+        """The directory recording the path lies in, or the path itself.
+
+        `PureBidsPath("sub-01/meg/sub-01_meg.ds/x.res4").recording` is
+        `PureBidsPath("sub-01/meg/sub-01_meg.ds")`.
+        """
+        parts = self._bids_parts()
+        if not parts:
+            return self
+        up = len(parts) - 1 - recording_index(parts)
+        return self if up == 0 else self.parents[up - 1]
+
+    def applies_to(self, data: object) -> bool:
+        """Whether this metadata file applies to a data file (inheritance).
+
+        BIDS inheritance between the two names: the metadata file is in
+        the data file's directory or above it, each of its entities is in
+        the data file's name with the same label, and its suffix is the
+        data file's or a companion suffix (`events`, `scans`, ...).
+        Whether a file exists, or where the dataset root is, is not asked.
+
+        Parameters
+        ----------
+        data : str or path
+            The data file, relative to the same root as this path.
+
+        Returns
+        -------
+        bool
+            Whether this file applies to `data`.
+
+        Examples
+        --------
+        >>> meta = PureBidsPath("T1w.json")
+        >>> meta.applies_to("sub-01/anat/sub-01_T1w.nii.gz")
+        True
+        """
+        return _applies_to(
+            _view(self.wrapped) or self.as_posix(), _view(data) or data
+        )
+
+    @property
+    def is_metadata(self) -> bool:
+        """Whether the file describes another: a sidecar or a companion.
+
+        `kind in {"sidecar", "companion"}`: `T1w.json`, `events.tsv`,
+        `physio.tsv.gz`, `.bval`. A table (`participants.tsv`,
+        `scans.tsv`), a recording (`beh.tsv`, every file inside
+        `sub-01_meg.ds/`) and a dataset file are not.
+        """
+        return self.kind in ("sidecar", "companion")
 
     @property
     def subject(self) -> str | None:

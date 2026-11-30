@@ -114,7 +114,8 @@ def test_datatype_and_metadata():
     assert PureBidsPath("sub-01/dwi/sub-01_dwi.bval").is_metadata
     assert PureBidsPath("sub-01/dwi/sub-01_dwi.bval").datatype == "dwi"
     assert PureBidsPath("sub-01/foo/sub-01_dwi.nii").datatype is None
-    assert PureBidsPath("sub-01_physio.tsv.gz").is_metadata is False
+    # a physio recording is a companion, which describes another file
+    assert PureBidsPath("sub-01_physio.tsv.gz").is_metadata
 
 
 def test_subject_and_session_from_directories():

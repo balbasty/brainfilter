@@ -712,7 +712,7 @@ def _is_data(rel):
 
     path, parsed = PureBidsPath(rel), parse_path(rel)
     data = rel.startswith("sub-") and path.suffix is not None and (
-        not path.is_metadata or parsed.is_companion
+        not parsed.is_metadata or parsed.is_companion
     )
     return data, data and parsed.has_companions
 

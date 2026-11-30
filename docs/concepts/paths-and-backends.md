@@ -93,6 +93,33 @@ says nothing about it.
     for `with_suffix`, which replaces the BIDS suffix, and `with_extension`,
     which replaces the extension.
 
+### Kinds of files and recordings
+
+`kind` says what a file is, from its name and place: `"data"` (a recording),
+`"companion"` (`events.tsv`, `physio.tsv.gz`, `.bval`, `.bvec`, ...),
+`"sidecar"` (a `.json` that describes another file), `"table"`
+(`participants.tsv`, `*_scans.tsv`, ...), `"dataset"`
+(`dataset_description.json`, `README`, ...) or `"other"`. `is_metadata` is
+true for a sidecar or a companion. A relative path is read as relative to its
+dataset root; for an absolute or store path, the root is guessed from the name
+alone (the parent of the first `sub-<label>` folder). Each `derivatives/<pipeline>/` folder
+is taken as the root of a derivative dataset, but other nested datasets, which
+only their `dataset_description.json` reveals, are not recognised. A file inside a directory recording
+(`sub-01_meg.ds/`, `*.ome.zarr/`) is data, has that recording's entities,
+suffix and datatype, and `recording` returns the recording itself.
+`applies_to` tells whether a metadata file applies to a data file, by BIDS
+inheritance.
+
+```pycon
+>>> m = PureBidsPath("sub-01/meg/sub-01_task-a_meg.ds/x.res4")
+>>> m.kind, m.entities, m.suffix
+('data', {'sub': '01', 'task': 'a'}, 'meg')
+>>> print(m.recording)
+sub-01/meg/sub-01_task-a_meg.ds
+>>> PureBidsPath("T1w.json").applies_to("sub-01/anat/sub-01_T1w.nii.gz")
+True
+```
+
 ## Changing a name
 
 Because the components are read from the name, they are edited by building a
