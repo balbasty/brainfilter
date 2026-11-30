@@ -893,6 +893,16 @@ class BidsFilter:
         args = ", ".join(f"{k}={_stable_repr(v)}" for k, v in self._args)
         return f"BidsFilter({args})"
 
+    @property
+    def associated(self) -> frozenset[str]:
+        """The kinds of file `select` adds by association, by default.
+
+        Empty when it adds none (`associated=False`, the default); every
+        kind but `"other"` for `associated=True`. A combination has the
+        value its filters give.
+        """
+        return self._options.get("associated", frozenset())  # type: ignore
+
     # -- combinations --------------------------------------------------------
     def __and__(self, other: object) -> BidsFilter:
         if not isinstance(other, BidsFilter):
@@ -3103,9 +3113,15 @@ def _relative(path: object, root: object) -> str:
             text = path
             try:
                 path = BidsPath(text).relative_to(root)  # type: ignore
-            except ValueError:
+            except (ValueError, TypeError) as error:
+                # not under `root`, or on another store than it (a local
+                # string and a `memory://` root)
                 if text.startswith("/") or "://" in text:
-                    raise
+                    if isinstance(error, ValueError):
+                        raise
+                    raise ValueError(
+                        f"{text!r} is not under the dataset root {root}"
+                    ) from error
                 return PurePosixPath(text).as_posix()
         else:
             path = path.relative_to(root)  # type: ignore[attr-defined]

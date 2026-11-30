@@ -705,6 +705,30 @@ def test_associated_takes_kinds():
         BidsFilter(associated=True) & BidsFilter(associated={"table"})
 
 
+def test_the_options_are_attributes():
+    f = BidsFilter(associated=True, folders="code", bidsignore=False)
+    assert f.associated == frozenset(KINDS) - {"other"}
+    assert f.folders == {"code"} and f.bidsignore is False
+    assert BidsFilter().associated == frozenset()
+    assert BidsFilter(associated="table").associated == {"table"}
+    assert (BidsFilter(associated="data") | BidsFilter()).associated == {"data"}
+    with pytest.raises(AttributeError):
+        f.associated = False
+
+
+def test_relative_strings_take_any_root(tmp_path):
+    # a relative string is relative to the root, whatever its store
+    pytest.importorskip("upath")
+    for root in (BidsPath("memory://anywhere"), BidsPath(str(tmp_path))):
+        assert BidsFilter().select(["README"], root=root) == ["README"]
+        assert BidsFilter().select(["sub-01/anat/sub-01_T1w.nii.gz"],
+                                   root=root, associated=True) == [
+            "sub-01/anat/sub-01_T1w.nii.gz"
+        ]
+    with pytest.raises(ValueError, match="root"):
+        BidsFilter().select(["/data/README"], root=BidsPath("memory://anywhere"))
+
+
 def test_select_overrides_the_options():
     listing = [*LISTING, "derivatives/prep/sub-01/anat/sub-01_T1w.nii.gz",
                "code/run.py"]
