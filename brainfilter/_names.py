@@ -823,3 +823,87 @@ def acq_required(
         ):
             return True
     return False
+
+
+# The kinds of file of `path_kind`, as section 1 of the filter API spec
+# defines them.
+KINDS = ("data", "companion", "sidecar", "table", "dataset", "other")
+
+# Files at the root of a dataset that describe the dataset as a whole.
+DATASET_FILES = frozenset({
+    "dataset_description.json", "CHANGES", "LICENSE", "CITATION.cff",
+})
+
+# Tables of the dataset (`participants.tsv`) and of its subjects and
+# sessions (`sub-01_sessions.tsv`, `sub-01_ses-1_scans.tsv`).
+TABLE_SUFFIXES = frozenset({"participants", "samples", "sessions", "scans"})
+
+
+def path_kind(parts: Sequence[str]) -> str:
+    """Tell the kind of file a path is, from its parts alone.
+
+    `parts` are relative to the dataset root. The kind is one of `KINDS`:
+
+    - `"data"`: a recording, including every file inside a directory
+      recording (see `data_directory`) and the images paired with one
+      (`sbref`, `m0scan`, `magnitude1`, `phasediff`, ...);
+    - `"companion"`: a file that describes recordings without being their
+      sidecar (`events.tsv`, `physio.tsv.gz`, `coordsystem.json`,
+      `photo.jpg`, `.bval`, `.bvec`, a MEG system file; see `is_companion`
+      and `is_companion_file`);
+    - `"sidecar"`: a `.json` file that describes another file
+      (`T1w.json`, `events.json`, `participants.json`, `scans.json`);
+    - `"table"`: `participants.tsv`, `samples.tsv`, `*_sessions.tsv`,
+      `*_scans.tsv`, `phenotype/*.tsv`;
+    - `"dataset"`: `dataset_description.json`, `README*`, `CHANGES`,
+      `LICENSE`, `CITATION.cff` at the root;
+    - `"other"`: everything else (`code/`, `stimuli/`, `derivatives/`,
+      unknown names).
+
+    A `dataset_description.json` is `"dataset"` wherever it is, since it
+    marks the root of a (nested) dataset.
+    """
+    parts = tuple(parts)
+    if not parts:
+        return "other"
+    if data_directory(parts) is not None:
+        return "data"
+    name = parts[-1]
+    if name == "dataset_description.json":
+        return "dataset"
+    top = parts[0]
+    if len(parts) == 1 and (name in DATASET_FILES or name.startswith("README")):
+        return "dataset"
+    if top.startswith(".") or (len(parts) > 1 and top in OPTIONAL_FOLDERS):
+        return "other"
+    parsed = parse_name(name)
+    suffix, ext, entities = parsed.suffix, parsed.extension, parsed.entities
+    if suffix is None:
+        return "other"
+    if top == "phenotype" and len(parts) == 2:
+        return {".tsv": "table", ".json": "sidecar"}.get(ext, "other")
+    if len(parts) > 1 and not top.startswith("sub-"):
+        return "other"
+    if ext == ".json":
+        return "companion" if suffix in JSON_COMPANIONS else "sidecar"
+    if ext == ".tsv" and suffix in TABLE_SUFFIXES:
+        return "table"
+    if ext in (".bval", ".bvec"):
+        return "companion"
+    if is_companion(suffix, ext, entities) or is_companion_file(
+        suffix, ext, entities
+    ):
+        return "companion"
+    if len(parts) > 1 and entities and not is_metadata(suffix, ext):
+        return "data"
+    return "other"
+
+
+def recording_index(parts: Sequence[str]) -> int:
+    """Return the index of the last part of the recording a path lies in.
+
+    The directory recording (see `data_directory`) the path is inside, or
+    the path itself.
+    """
+    i = data_directory(parts)
+    return len(parts) - 1 if i is None else i

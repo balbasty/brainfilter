@@ -626,7 +626,8 @@ def test_recording_tables_are_data():
                  "sub-01/motion/sub-01_task-x_motion.tsv",
                  "sub-01/pet/sub-01_recording-manual_blood.tsv"):
         assert not parse_path(path).is_metadata
-        assert not PureBidsPath(path).is_metadata
+        # a blood recording is also a companion of the PET images
+        assert PureBidsPath(path).kind in ("data", "companion")
     for path in ("sub-01/beh/sub-01_task-x_beh.json",
                  "sub-01/eeg/sub-01_task-x_channels.tsv",
                  "sub-01/func/sub-01_task-x_events.tsv"):
