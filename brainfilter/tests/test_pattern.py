@@ -531,6 +531,68 @@ async def test_an_async_walk_is_select_of_the_listing(memory_store, seed):
         assert [p.as_posix() for p in walked] == [p.as_posix() for p in expected]
 
 
+# `acq`-tagged files above session folders, which a walk may prune, and
+# recordings in those folders with the same `acq` label or another.
+TAGGED = [
+    "sub-01/sub-01_acq-a_headshape.pos",
+    "sub-01/sub-01_acq-a_photo.jpg",
+    "sub-01/sub-01_acq-a_photo.json",
+    "sub-02/sub-02_acq-b_headshape.pos",
+    "sub-1/sub-1_acq-a_markers.mrk",
+    "acq-a_headshape.pos",
+    "sub-01/ses-1/meg/sub-01_ses-1_task-rest_acq-a_meg.fif",
+    "sub-01/ses-2/meg/sub-01_ses-2_task-rest_acq-b_meg.fif",
+    "sub-01/ses-2/meg/sub-01_ses-2_task-x_meg.fif",
+    "sub-02/ses-1/meg/sub-02_ses-1_task-rest_meg.fif",
+    "sub-02/ses-2/meg/sub-02_ses-2_task-rest_acq-b_meg.fif",
+    "sub-1/ses-1/meg/sub-1_ses-1_task-x_acq-a_meg.fif",
+    "sub-1/ses-2/meg/sub-1_ses-2_task-x_meg.fif",
+]
+
+
+def _random_associated(rng):
+    return rng.choice([
+        True, True, {"companion"}, {"sidecar", "table"}, {"data", "dataset"},
+    ])
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_a_walk_with_association_is_select_of_the_listing(memory_store, seed):
+    rng = random.Random(seed)
+    listing = sorted({*_random_listing(seed), *rng.sample(TAGGED, 8)})
+    if rng.random() < .7:
+        listing = sorted({*listing, ".bidsignore"})
+    root = BidsPath(f"memory://assoc{seed}")
+    _write_dataset(root, listing, rng)
+    files = [p for p in root.rglob("*") if p.is_file()]
+    for _ in range(4):
+        f = _random_filter(rng, content=rng.random() < .5)
+        options = {"associated": _random_associated(rng)}
+        if rng.random() < .5:
+            options["folders"] = OPTIONAL_FOLDERS
+        walked = walk(f, root, **options)
+        assert walked == f.select(files, root=root, **options), (f, options)
+        matched = f.select(files, root=root, folders=options.get("folders"))
+        assert set(matched) <= set(walked)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("seed", range(3))
+async def test_an_async_walk_with_association_is_select_of_the_listing(
+    memory_store, seed,
+):
+    rng = random.Random(seed)
+    listing = sorted({*_random_listing(seed), *TAGGED, ".bidsignore"})
+    root = BidsPath(f"memory://aassoc{seed}")
+    _write_dataset(root, listing, rng)
+    files = [p for p in root.rglob("*") if p.is_file()]
+    for _ in range(8):
+        f = _random_filter(rng, content=True)
+        walked = await awalk(f, str(root), associated=True)
+        expected = f.select(files, root=root, associated=True)
+        assert [p.as_posix() for p in walked] == [p.as_posix() for p in expected]
+
+
 # -- directory recordings (PR #80) --------------------------------------------------
 
 ZARR = "sub-01/micr/sub-01_sample-A_BF.ome.zarr"
@@ -610,17 +672,61 @@ def test_a_walk_excludes_a_directory_recording_as_select_does(tmp_path):
 
 # -- options ------------------------------------------------------------------------
 
-def test_associated_comes_with_issue_86():
-    for value in (True, {"sidecar"}, "data"):
-        with pytest.raises(NotImplementedError, match="#86"):
-            BidsFilter(associated=value)
-        with pytest.raises(NotImplementedError, match="#86"):
-            BidsFilter().select(LISTING, associated=value)
+def test_associated_takes_kinds():
     f = BidsFilter(sub="01", associated=False)
     assert repr(f) == "BidsFilter(sub='01', associated=False)"
     assert f.select(LISTING) == f.select(LISTING, associated=None) == (
         BidsFilter(sub="01").select(LISTING, associated=False)
+    ) == BidsFilter(sub="01").select(LISTING, associated=set())
+    every = BidsFilter(sub="01").select(LISTING, associated=True)
+    assert every == BidsFilter(sub="01").select(
+        LISTING, associated=["data", "companion", "sidecar", "table", "dataset"]
     )
+    assert BidsFilter(sub="01", associated="dataset").select(LISTING) == (
+        BidsFilter(sub="01").select(LISTING, associated={"dataset"})
+    )
+    # the call overrides the filter's default
+    assert BidsFilter(sub="01", associated=True).select(
+        LISTING, associated=False
+    ) == f.select(LISTING)
+    for value in ("other", {"data", "other"}, {"sidecars"}, {1}):
+        with pytest.raises(ValueError, match="kind"):
+            BidsFilter(associated=value)
+        with pytest.raises(ValueError, match="kind"):
+            BidsFilter().select(LISTING, associated=value)
+    for value in (1, Not("data"), Missing):
+        with pytest.raises(TypeError, match="associated="):
+            BidsFilter(associated=value)
+    # a combination agrees on it, as on the other options
+    assert (BidsFilter(sub="01", associated=True) | BidsFilter(ses="1"))._options[
+        "associated"
+    ] == frozenset(KINDS) - {"other"}
+    with pytest.raises(ValueError, match="associated="):
+        BidsFilter(associated=True) & BidsFilter(associated={"table"})
+
+
+def test_the_options_are_attributes():
+    f = BidsFilter(associated=True, folders="code", bidsignore=False)
+    assert f.associated == frozenset(KINDS) - {"other"}
+    assert f.folders == {"code"} and f.bidsignore is False
+    assert BidsFilter().associated == frozenset()
+    assert BidsFilter(associated="table").associated == {"table"}
+    assert (BidsFilter(associated="data") | BidsFilter()).associated == {"data"}
+    with pytest.raises(AttributeError):
+        f.associated = False
+
+
+def test_relative_strings_take_any_root(tmp_path):
+    # a relative string is relative to the root, whatever its store
+    pytest.importorskip("upath")
+    for root in (BidsPath("memory://anywhere"), BidsPath(str(tmp_path))):
+        assert BidsFilter().select(["README"], root=root) == ["README"]
+        assert BidsFilter().select(["sub-01/anat/sub-01_T1w.nii.gz"],
+                                   root=root, associated=True) == [
+            "sub-01/anat/sub-01_T1w.nii.gz"
+        ]
+    with pytest.raises(ValueError, match="root"):
+        BidsFilter().select(["/data/README"], root=BidsPath("memory://anywhere"))
 
 
 def test_select_overrides_the_options():
@@ -715,6 +821,7 @@ FILTERS = [
     BidsFilter(suffix=Glob("T*"), extension=".json", acq=Present),
     BidsFilter(RepetitionTime={2, Missing}, participants={"age": Not({None})}),
     BidsFilter(folders="derivatives", bidsignore=False, associated=False),
+    BidsFilter(sub="01", associated={"table", "data", "sidecar"}),
     ~BidsFilter(exclude="*.json") | BidsFilter(kind="sidecar") & BidsFilter(sub=1),
 ]
 
@@ -730,6 +837,8 @@ def test_filters_pickle_and_copy(f, clone):
         assert g.matches(name) == f.matches(name)
     for prefix in ("sub-01", "sub-02/meg", "code", DS):
         assert g.could_match(prefix) == f.could_match(prefix)
+    if not f._reads_participants:
+        assert g.select(LISTING) == f.select(LISTING)
 
 
 def test_typing_markers_are_presence():

@@ -327,13 +327,13 @@ def test_an_ignored_nearest_sidecar_still_applies(inherit):
     assert sidecar not in _walks(BidsFilter(sub="01"), inherit)
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                   reason="association: #86")
-def test_an_ignored_sidecar_comes_along_with_its_data(inherit):
+def test_an_ignored_sidecar_does_not_come_along_with_its_data(inherit):
+    # association adds the files a listing considers: not an ignored one
     _write(inherit, {**INHERIT, ".bidsignore": "sub-01/func/*.json\n"})
-    kept = _rel(walk(BidsFilter(RepetitionTime=1), inherit, associated=True),
-                inherit)
-    assert "sub-01/func/sub-01_task-rest_bold.json" in kept
+    f = BidsFilter(RepetitionTime=1, associated=True)
+    kept = _walks(f, inherit)
+    assert "sub-01/func/sub-01_task-rest_bold.nii.gz" in kept
+    assert "sub-01/func/sub-01_task-rest_bold.json" not in kept
     assert "task-rest_bold.json" in kept
 
 
@@ -351,23 +351,25 @@ def test_ignored_tables_bvals_and_companions_are_not_selected(inherit):
     ]
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                   reason="association: #86")
-def test_ignored_tables_bvals_and_companions_still_come_along(inherit):
+def test_ignored_tables_bvals_and_companions_do_not_come_along(inherit):
     _write(inherit, {
         **INHERIT, ".bidsignore": "*.tsv\n*.tsv.gz\n*.bval\n*.bvec\n",
     })
-    kept = _rel(walk(BidsFilter(), inherit, associated=True), inherit)
+    kept = _walks(BidsFilter(associated=True), inherit)
     for rel in (
         "sub-01/func/sub-01_task-rest_events.tsv",
         "sub-01/func/sub-01_task-rest_physio.tsv.gz",
         "sub-02/dwi/sub-02_dwi.bval", "sub-02/dwi/sub-02_dwi.bvec",
     ):
-        assert rel in kept
+        assert rel not in kept
+    # a dataset-level file is never ignored
     assert "participants.tsv" in kept
-    kept = _rel(walk(BidsFilter(sub="02"), inherit, associated=True), inherit)
-    assert "sub-02/dwi/sub-02_dwi.bval" in kept
-    assert not any(p.startswith("sub-01/") for p in kept)
+    kept = _walks(BidsFilter(sub="02", associated=True), inherit)
+    assert kept == [
+        "dataset_description.json", "participants.tsv",
+        "sub-02/dwi/sub-02_dwi.nii.gz",
+        "sub-02/func/sub-02_task-rest_bold.nii.gz", "task-rest_bold.json",
+    ]
 
 
 def test_an_ignored_data_file_is_not_selected(inherit):

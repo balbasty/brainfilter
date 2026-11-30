@@ -149,8 +149,12 @@ dictionary, that dictionary replaces the farther one as a whole.
 ## The dataset root
 
 The search upwards stops at the dataset root, which is the nearest ancestor
-directory that holds a `dataset_description.json`. A sidecar that sits above
-the root, in a directory that merely contains the dataset, is never considered.
+directory that holds a `dataset_description.json`, or that is a
+`derivatives/<pipeline>/` folder: BIDS reserves those for derivative
+datasets, so each is a root, with a description or without, and a sidecar
+of the raw dataset does not apply to a derivative file. A sidecar that sits
+above the root, in a directory that merely contains the dataset, is never
+considered.
 This keeps a stray `bold.json` in your home directory from leaking into every
 dataset below it.
 
@@ -180,7 +184,8 @@ directory above becomes a dataset.
 
 A [`BidsFilter`](../api/filtering.md#brainfilter.BidsFilter) is a pattern on
 names: it matches a file on its own name, as a glob does, whatever its kind,
-and it does not add the metadata files that apply to the files it matches. A
+and, unless it is asked to, it does not add the metadata files that apply to
+the files it matches. A
 filter on `run-1` of subject `01` matches the image of that run, and the
 sidecars and companions whose names have the same entities, but not the
 sidecars above them that name no subject or no run.
@@ -218,13 +223,28 @@ task-rest_bold.json
 The filter asked for `run="01"` and matched `run-1`, for the numeric reason
 given earlier. The sidecars at the subject and root levels apply to that
 run, by the rules on this page, but their names have no run, so the filter
-does not match them. Adding the files that apply to the matched ones (their
-sidecars at every level, their companions, the `scans.tsv` of their session)
-is the job of the `associated` option, which comes with
-[#86](https://github.com/balbasty/brainfilter/issues/86) and will follow
-these rules.
+does not match them. Adding the files that apply to the matched ones is the
+job of the `associated` option, which follows these rules: here the image
+brings its sidecars at every level, its events and the `scans.tsv` of its
+subject, and the tables and description of the dataset come too (see
+[Associated files](associated-files.md)).
 
-The rules already decide one thing today: the values a sidecar filter, such
+```pycon
+>>> image = BidsFilter(sub="01", task="rest", run="01", extension=".nii.gz")
+>>> for name in image.select(listing, associated=True):
+...     print(name)
+bold.json
+dataset_description.json
+participants.tsv
+sub-01/func/sub-01_task-rest_run-1_bold.json
+sub-01/func/sub-01_task-rest_run-1_bold.nii.gz
+sub-01/func/sub-01_task-rest_run-1_events.tsv
+sub-01/sub-01_scans.tsv
+sub-01/sub-01_task-rest_bold.json
+task-rest_bold.json
+```
+
+The rules decide one more thing: the values a sidecar filter, such
 as `RepetitionTime=2.0`, compares. The value of a file is the one its merged
 sidecar holds, found by the rules on this page: the nearest sidecar that has
 the field wins, so a value written once at the top of the dataset counts for
@@ -237,8 +257,8 @@ listing the filter works on, found as `sidecars` finds them, up to the
 dataset root. For a filter, the folder that was listed is always a dataset
 root, and so is each folder of the listing that holds a
 `dataset_description.json` and each `derivatives/<pipeline>/` folder: a
-sidecar above a nested dataset does not apply inside it. (A path alone,
-without a `dataset_description.json` above it, inherits only from its own
+sidecar above a nested dataset does not apply inside it, as for a path.
+(A path alone, without a dataset root above it, inherits only from its own
 folder, as [the dataset root](#the-dataset-root) explains.) Filtering from a
 folder inside a dataset, such as `sub-01/`, makes that folder the root, so
 nothing is inherited from above it; filter from the dataset root for full

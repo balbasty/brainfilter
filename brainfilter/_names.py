@@ -7,6 +7,7 @@ that do not exist yet.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
+from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
@@ -395,26 +396,30 @@ def parse_name(name: str) -> ParsedName:
     with an empty key or label, a repeated entity, a hidden name) is not a
     BIDS name: it has no entities and no suffix. Parsing never raises.
     """
-    lead = len(name) - len(name.lstrip("."))
-    stem, dot, ext = name[lead:].partition(".")
-    basename, extension = name[:lead] + stem, dot + ext
-    not_bids = ParsedName(basename, extension, {}, None)
-    if lead or not stem:
-        return not_bids
+    if name[:1] == ".":     # hidden: never a BIDS name
+        lead = len(name) - len(name.lstrip("."))
+        stem, dot, ext = name[lead:].partition(".")
+        return ParsedName(name[:lead] + stem, dot + ext, {}, None)
+    stem, dot, ext = name.partition(".")
+    extension = dot + ext
+    if not stem:
+        return ParsedName(stem, extension, {}, None)
     entities: dict[str, str] = {}
-    suffix = None
-    parts = stem.split("_")
-    for i, part in enumerate(parts):
+    *pairs, last = stem.split("_")
+    for part in pairs:
         key, dash, value = part.partition("-")
-        if dash:
-            if not key or not value or key in entities:
-                return not_bids
-            entities[key] = value
-        elif part and i == len(parts) - 1:
-            suffix = part
-        else:
-            return not_bids
-    return ParsedName(basename, extension, entities, suffix)
+        if not (dash and key and value) or key in entities:
+            return ParsedName(stem, extension, {}, None)
+        entities[key] = value
+    key, dash, value = last.partition("-")
+    if not dash:
+        if not last:
+            return ParsedName(stem, extension, {}, None)
+        return ParsedName(stem, extension, entities, last)
+    if not (key and value) or key in entities:
+        return ParsedName(stem, extension, {}, None)
+    entities[key] = value
+    return ParsedName(stem, extension, entities, None)
 
 
 def sort_entities(entities: dict) -> dict:
@@ -515,6 +520,10 @@ def data_directory(parts: Sequence[str]) -> int | None:
     as `sub-01_task-x_meg/`). `None` when no part is one.
     """
     for i, part in enumerate(parts[:-1]):
+        if "_" not in part and "." not in part:
+            # one word or one `key-label`, which is no file name: `sub-01`,
+            # `ses-1`, `anat`, without parsing it (the common case)
+            continue
         parsed = parse_name(part)
         if not parsed.is_file_name:
             continue
@@ -699,6 +708,13 @@ def parse_path(path: object) -> ParsedPath:
     `path` is a `/`-separated string or a path object; a `ParsedPath` is
     returned unchanged. Parsing never raises.
     """
+    if isinstance(path, str):
+        parts = path.split("/")
+        if "" not in parts and "." not in parts:
+            # Already in the form `PurePosixPath` gives it (no empty or `.`
+            # part): split once, and build no path object but the cached
+            # directory.
+            return _parse_parts(path, parts)
     if isinstance(path, ParsedPath):
         return path
     if not isinstance(path, str):
@@ -715,6 +731,37 @@ def parse_path(path: object) -> ParsedPath:
         p.as_posix(), item.parent, parsed.entities, parsed.suffix,
         parsed.extension, datatype_of(parts), item.as_posix(),
     )
+
+
+def _parse_parts(
+    path: str, parts: list[str], boundary: object = False,
+) -> ParsedPath:
+    """`parse_path` of a normal `/`-separated string, split into `parts`.
+
+    `boundary` is `data_directory(parts)`, when the caller has it.
+    """
+    i = data_directory(parts) if boundary is False else boundary
+    if i is None:
+        item, name, below = path, parts[-1], len(parts) - 1
+    else:
+        item, name, below = "/".join(parts[:i + 1]), parts[i], i
+    parsed = parse_name(name)
+    parent = below - 1
+    datatype = parts[parent] if parent >= 0 and parts[parent] in DATATYPES else None
+    return ParsedPath(
+        path, _directory("/".join(parts[:below])), parsed.entities,
+        parsed.suffix, parsed.extension, datatype, item,
+    )
+
+
+@lru_cache(maxsize=1 << 14)
+def _directory(directory: str) -> PurePosixPath:
+    """Return the `PurePosixPath` of a normal directory string (`""` is `.`).
+
+    Cached: the paths of a listing share their directories, and one object
+    per directory hashes once.
+    """
+    return PurePosixPath(directory)
 
 
 def applies_to(
@@ -757,6 +804,18 @@ def applies_to(
         meta.directory not in data.directory.parents
     ):
         return False
+    return applies_by_name(meta, data, companions, acq)
+
+
+def applies_by_name(
+    meta: ParsedPath, data: ParsedPath, companions: bool = True,
+    acq: bool = True,
+) -> bool:
+    """`applies_to`, for a `meta` known to be in `data`'s directory or above.
+
+    The directories are not compared: the caller has (see `_Scopes` in the
+    filter, which knows the directories inheritance reaches).
+    """
     system = meg_system_file(meta.entities, meta.suffix, meta.extension)
     if system is not None:
         if not companions or data.suffix != meta.suffix or meg_system_file(
