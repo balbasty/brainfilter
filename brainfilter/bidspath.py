@@ -437,7 +437,7 @@ class BidsPathMixin:
 
         One of:
 
-        - `"data"`: a recording (`bold.nii.gz`, `sbref`, `m0scan`,
+        - `"data"`: a recording (`bold.nii.gz`, `blood.tsv`, `sbref`, `m0scan`,
           `magnitude1`, `phasediff`), and every file inside a directory
           recording (`sub-01_meg.ds/`, `sub-01_BF.ome.zarr/`);
         - `"companion"`: a file that describes recordings (`events.tsv`,
@@ -456,11 +456,14 @@ class BidsPathMixin:
         !!! note "The dataset root is the path's anchor"
             A pure path does not know where its dataset starts, so the
             path is read relative to its anchor: write it relative to its
-            dataset root (`sub-01/anat/sub-01_T1w.nii.gz`,
-            `derivatives/x/` stripped for a nested dataset). Below
-            another root (`ds/sub-01/...`), top-level files and data files
-            are `"other"`. A `dataset_description.json` is `"dataset"`
-            wherever it is.
+            dataset root (`sub-01/anat/sub-01_T1w.nii.gz`). Each
+            `derivatives/<pipeline>/` folder is taken as the root of a
+            derivative dataset, nested ones included, and the path is
+            classified from the innermost one. Other nested datasets,
+            which only a `dataset_description.json` reveals, are not
+            recognised; below them (`ds/sub-01/...`), top-level files and
+            data files are `"other"`. A `dataset_description.json` is
+            `"dataset"` wherever it is.
         """
         parts = self._bids_parts()
         return "other" if parts is None else path_kind(parts)

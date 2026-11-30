@@ -23,6 +23,8 @@ KINDS = [
     (f"{S}/eeg/{P}_task-x_eeg.vmrk", "data"),
     (f"{S}/eeg/{P}_task-x_eeg.eeg", "data"),
     (f"{S}/beh/{P}_task-x_beh.tsv", "data"),
+    (f"{S}/motion/{P}_task-x_motion.tsv", "data"),
+    (f"{S}/pet/{P}_recording-manual_blood.tsv", "data"),
     (f"{S}/meg/{P}_task-x_meg.ds", "data"),
     (f"{S}/meg/{P}_task-x_meg.ds/x.res4", "data"),
     (f"{S}/meg/{P}_task-x_meg.ds/x.json", "data"),
@@ -75,7 +77,8 @@ KINDS = [
     ("code/run.py", "other"),
     ("code/config.json", "other"),
     ("stimuli/movie.mp4", "other"),
-    ("derivatives/x/sub-01/anat/sub-01_T1w.nii.gz", "other"),
+    ("derivatives/notes.txt", "other"),
+    ("derivatives/x", "other"),
     ("sourcedata/raw.zip", "other"),
     ("models/x_bold.json", "other"),
     (".bidsignore", "other"),
@@ -85,6 +88,17 @@ KINDS = [
     (f"{S}/anat/{P}_unknown.tsv", "other"),
     (f"{S}/anat/.DS_Store", "other"),
     ("", "other"),
+    # derivative datasets
+    ("derivatives/x/sub-01/anat/sub-01_T1w.nii.gz", "data"),
+    ("derivatives/x/sub-01/anat/sub-01_desc-brain_mask.nii.gz", "data"),
+    ("derivatives/x/sub-01/anat/sub-01_T1w.json", "sidecar"),
+    ("derivatives/x/dataset_description.json", "dataset"),
+    ("derivatives/x/README.md", "dataset"),
+    ("derivatives/x/participants.tsv", "table"),
+    ("derivatives/x/code/run.py", "other"),
+    ("derivatives/a/derivatives/b/sub-01/anat/sub-01_T1w.nii.gz", "data"),
+    ("derivatives/a/derivatives/b/participants.tsv", "table"),
+    ("sourcedata/sub-01/anat/sub-01_T1w.nii.gz", "other"),
 ]
 
 
@@ -101,10 +115,11 @@ def test_nested_dataset_from_its_own_root():
         root = PureBidsPath(anchor + "sub-01/anat/sub-01_T1w.nii.gz")
         assert root.kind == "data"
         assert PureBidsPath(anchor + "README.md").kind == "dataset"
-    nested = "derivatives/x/sub-01/anat/sub-01_T1w.nii.gz"
-    assert PureBidsPath(nested).kind == "other"
-    rel = PureBidsPath(nested).relative_to("derivatives/x")
-    assert rel.kind == "data"
+    nested = PureBidsPath("derivatives/x/sub-01/anat/sub-01_T1w.nii.gz")
+    assert nested.kind == "data"
+    assert nested.datatype == "anat" and nested.subject == "01"
+    # other nested datasets need their dataset_description.json (P4)
+    assert PureBidsPath("ds/sub-01/anat/sub-01_T1w.nii.gz").kind == "other"
     desc = PureBidsPath("derivatives/x/dataset_description.json")
     assert desc.kind == "dataset"
 

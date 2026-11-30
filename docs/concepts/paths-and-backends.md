@@ -101,7 +101,9 @@ says nothing about it.
 (`participants.tsv`, `*_scans.tsv`, ...), `"dataset"`
 (`dataset_description.json`, `README`, ...) or `"other"`. `is_metadata` is
 true for a sidecar or a companion. The path is read relative to its anchor, so
-write it relative to its dataset root. A file inside a directory recording
+write it relative to its dataset root; each `derivatives/<pipeline>/` folder
+is taken as the root of a derivative dataset, but other nested datasets, which
+only their `dataset_description.json` reveals, are not recognised. A file inside a directory recording
 (`sub-01_meg.ds/`, `*.ome.zarr/`) is data, has that recording's entities,
 suffix and datatype, and `recording` returns the recording itself.
 `applies_to` tells whether a metadata file applies to a data file, by BIDS

@@ -860,10 +860,17 @@ def path_kind(parts: Sequence[str]) -> str:
     - `"other"`: everything else (`code/`, `stimuli/`, `derivatives/`,
       unknown names).
 
-    A `dataset_description.json` is `"dataset"` wherever it is, since it
-    marks the root of a (nested) dataset.
+    A `.tsv` recording (`beh`, `motion`, `blood`; see
+    `TABULAR_DATA_SUFFIXES`) is `"data"`. Each `derivatives/<pipeline>/`
+    folder is the root of a derivative dataset, nested ones included; the
+    path is classified from the innermost one. A `dataset_description.json`
+    is `"dataset"` wherever it is.
     """
     parts = tuple(parts)
+    # BIDS reserves `derivatives/<pipeline>/` for derivative datasets: the
+    # innermost such folder is the root.
+    while len(parts) > 2 and parts[0] == "derivatives":
+        parts = parts[2:]
     if not parts:
         return "other"
     if data_directory(parts) is not None:
@@ -890,6 +897,9 @@ def path_kind(parts: Sequence[str]) -> str:
         return "table"
     if ext in (".bval", ".bvec"):
         return "companion"
+    if ext == ".tsv" and suffix in TABULAR_DATA_SUFFIXES:
+        # a recording (`beh`, `motion`, `blood`), even if a companion too
+        return "data" if len(parts) > 1 and entities else "other"
     if is_companion(suffix, ext, entities) or is_companion_file(
         suffix, ext, entities
     ):
