@@ -149,8 +149,12 @@ dictionary, that dictionary replaces the farther one as a whole.
 ## The dataset root
 
 The search upwards stops at the dataset root, which is the nearest ancestor
-directory that holds a `dataset_description.json`. A sidecar that sits above
-the root, in a directory that merely contains the dataset, is never considered.
+directory that holds a `dataset_description.json`, or that is a
+`derivatives/<pipeline>/` folder: BIDS reserves those for derivative
+datasets, so each is a root, with a description or without, and a sidecar
+of the raw dataset does not apply to a derivative file. A sidecar that sits
+above the root, in a directory that merely contains the dataset, is never
+considered.
 This keeps a stray `bold.json` in your home directory from leaking into every
 dataset below it.
 
@@ -253,8 +257,8 @@ listing the filter works on, found as `sidecars` finds them, up to the
 dataset root. For a filter, the folder that was listed is always a dataset
 root, and so is each folder of the listing that holds a
 `dataset_description.json` and each `derivatives/<pipeline>/` folder: a
-sidecar above a nested dataset does not apply inside it. (A path alone,
-without a `dataset_description.json` above it, inherits only from its own
+sidecar above a nested dataset does not apply inside it, as for a path.
+(A path alone, without a dataset root above it, inherits only from its own
 folder, as [the dataset root](#the-dataset-root) explains.) Filtering from a
 folder inside a dataset, such as `sub-01/`, makes that folder the root, so
 nothing is inherited from above it; filter from the dataset root for full

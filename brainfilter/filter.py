@@ -84,22 +84,34 @@ decide.
 
 - Any file but a sidecar brings its JSON sidecars, at every level up to its
   dataset root, as `path.sidecars` finds them.
-- A data file brings its companions, as `path.companions` finds them; the
-  images of its group (a `bold`, `cbv`, `phase` or `dwi` image its `sbref`,
-  an `asl` its `m0scan`, an `svs` or `mrsi` its `mrsref`, a `phasediff` its
-  `magnitude1` and `magnitude2`), with its entities, in its folder; the
-  `scans.tsv` of its session, the `sessions.tsv` of its subject, and
-  `participants.tsv`.
+- A data file brings the companions of its recording, as
+  `path.companions` finds them (a file inside a directory recording, those
+  of the recording); the images of its group (a `bold`, `cbv`, `phase` or
+  `dwi` image its `sbref`, an `asl` its `m0scan`, an `svs` or `mrsi` its
+  `mrsref`, a `phasediff` its `magnitude1` and `magnitude2`), with its
+  entities, in its folder; the other parts of its recording (the same name
+  with another extension, of kind `data`: the `.vmrk` and `.eeg` of a
+  BrainVision `.vhdr`); the `scans.tsv` of its session, the `sessions.tsv`
+  of its subject (in its dataset), and `participants.tsv`.
 - A companion, or a table but `participants.tsv`, brings the
   `sessions.tsv` of its subject (not a `scans.tsv`).
 - Any file brings the dataset files (`dataset_description.json`, `README`,
   `CHANGES`, ...).
 
 `participants.tsv` and the dataset files are those of the file's dataset
-root and of each root above it, up to the listing root. A file is added
-only if the listing considers it: a hidden file, a file of a folder not in
-`folders` and a file `.bidsignore` names never come along. Fieldmaps
-(`IntendedFor`, `B0FieldIdentifier`) do not come along (#90).
+root and of each root above it, up to the listing root: a file of
+`derivatives/<pipeline>/` brings those of its pipeline and those of the
+raw dataset. A file is added only if the listing considers it: a hidden
+file, a file of a folder not in `folders` and a file `.bidsignore` names
+never come along. An ignored sidecar still gives its values to a sidecar
+filter, but is not returned; `bidsignore=False` returns it. Likewise, only
+the recordings the listing considers tell whether an `acq`-tagged photo,
+head shape or markers file needs its label (see `path.companions`), so
+on a dataset whose `.bidsignore` names recordings, the companions that
+come along may differ from `path.companions`. Association does not apply
+`exclude`: it can bring back a file `exclude` dropped (to keep the sidecars
+out, leave `"sidecar"` out of `associated`). Fieldmaps (`IntendedFor`,
+`B0FieldIdentifier`) do not come along (#90).
 
 Matching values
 ---------------
@@ -698,7 +710,10 @@ class BidsFilter:
     (`include=Not("*.json")`). A file inside a directory recording
     (`*_meg.ds/`, `*.ome.zarr/`) is matched on the recording's path, so the
     recording is selected whole or not at all. No file is protected:
-    `exclude="*.json"` excludes `dataset_description.json` too.
+    `exclude="*.json"` excludes `dataset_description.json` too. These are
+    conditions on what matches: the files `associated` adds are not
+    matched, so they may be files `exclude` names (leave `"sidecar"` out of
+    `associated` to keep the sidecars out).
 
     Filters combine with `|` (or), `&` (and) and `~` (not) into a filter
     of their own: `BidsFilter(acq={"a", "b"}) & (BidsFilter(run=1) |
@@ -728,7 +743,7 @@ class BidsFilter:
         Patterns matched against the path relative to the dataset root (a
         string is a glob, a `re.Pattern` a regex; a list is any-of; `Not`
         of them is the opposite). A name must match `include` and must not
-        match `exclude`.
+        match `exclude`; association may add a file `exclude` names.
     associated
         The kinds of file `select` adds by association to the matched
         files: `False` (or `None`, the default) none, `True` every kind
