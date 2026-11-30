@@ -10,15 +10,20 @@ equality and hashing, and shown in the repr.
 """
 from __future__ import annotations
 
+import asyncio
 import copy
+import os
 import threading
 import weakref
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import TYPE_CHECKING, Any
+
+from brainfilter._names import OPTIONAL_FOLDERS
 
 if TYPE_CHECKING:
     from typing_extensions import Self
 
-    from brainfilter.filter import BidsFilter
+    from brainfilter.filter import BidsFilter, _GlobPattern, _Settings, _Walk
 
 __all__ = ["AsyncFilteredMixin", "FilterStateMixin", "FilteredMixin"]
 
@@ -90,6 +95,262 @@ class _Filtered:
         return _Filtered(
             self.filter, self.virtual, in_family(self.anchor, cls), root
         )
+
+    # -- where a path is -------------------------------------------------------
+    @property
+    def cached(self) -> bool:
+        """Whether listings come from one selection, cached, or stream.
+
+        A selection is made once (see `filter._selected`) with
+        `associated`, in virtual mode, and for sidecar filters; otherwise
+        each listing streams (see `filter._stream`).
+        """
+        return bool(
+            self.settings.associated or self.virtual
+            or self.filter._reads_sidecars
+        )
+
+    def parts(self, path: object) -> tuple[str, ...] | None:
+        """Return the parts of `path` below the dataset root, or `None`."""
+        return _below(path, self.root)
+
+    def locator(
+        self, top: object
+    ) -> Callable[[tuple[str, ...]], tuple[str, Any]]:
+        """Return where each path below `top` is, by its parts below `top`.
+
+        `("in", parts)`: in the dataset root's tree, at `parts` below the
+        root. `("above", name)`: a folder above the root, on the way to it,
+        `name` the next folder of that way. `("out", None)`: anywhere else.
+        """
+        base = self.parts(top)
+        if base is not None:
+            return lambda rel: ("in", (*base, *rel))
+        up = _below(self.root, top)
+
+        def locate(rel: tuple[str, ...]) -> tuple[str, Any]:
+            if up is not None:
+                if len(rel) < len(up) and rel == up[:len(rel)]:
+                    return "above", up[len(rel)]
+                if rel[:len(up)] == up:
+                    return "in", rel[len(up):]
+            return "out", None
+
+        return locate
+
+    def visible(self, parts: tuple[str, ...], state: _Walk) -> bool:
+        """Whether a listing shows the folder at `parts` below the root.
+
+        Each folder down to it must be one a walk lists (`_descend`: the
+        cheap rule of `could_match`, hidden and optional folders, and
+        `.bidsignore`).
+        """
+        from brainfilter.filter import _descend
+
+        return all(
+            _descend(self.filter, self.settings, parts[:i], parts[i], state)
+            for i in range(len(parts))
+        )
+
+    # -- the dataset root, and what it says ----------------------------------
+    def prepare(self) -> dict:
+        """Find the dataset root and read its facts, once (sync).
+
+        Run before the first listing. The anchor is listed (one request);
+        the root is the anchor if it holds a `dataset_description.json` or
+        is a `derivatives/<pipeline>/` folder, else the nearest ancestor
+        that is one (asked one at a time), else the anchor. `.bidsignore`
+        and `participants.tsv` are read from it, as the listing tells.
+        Return the anchor's listing, by its parts below the root, for the
+        listing that asked (empty once prepared).
+        """
+        if self.facts is not None:
+            return {}
+        with self.build_lock:
+            if self.facts is not None:
+                return {}
+            from brainfilter._associated import _is_pipeline
+            from brainfilter._tree import TreeMixin
+            from brainfilter.filter import _list, _read_facts, _read_root
+
+            try:
+                listing = _list(self.anchor)
+            except OSError:
+                listing = None
+            root = self.root
+            if root is None:
+                root = self._root_from(listing)
+            if root is None:
+                root = self.anchor
+                for parent in self.anchor.parents:
+                    if _is_pipeline(parent) or TreeMixin._has_description(
+                        parent
+                    ):
+                        root = parent
+                        break
+            facts, settings = self._facts_at(root)
+            if listing is not None and _below(self.anchor, root) == ():
+                _read_root(self.filter, settings, root, listing, facts)
+            else:
+                _read_facts(self.filter, settings, root, facts)
+            return self._learnt(root, settings, facts, listing)
+
+    async def aprepare(self) -> dict:
+        """Find the dataset root and read its facts, once (see `prepare`)."""
+        if self.facts is not None:
+            return {}
+        async with self.alock():
+            if self.facts is not None:
+                return {}
+            from brainfilter._associated import _is_pipeline
+            from brainfilter._tree import AsyncTreeMixin
+            from brainfilter.filter import _alist, _aread_facts, _aread_root
+
+            try:
+                listing = await _alist(self.anchor)
+            except OSError:
+                listing = None
+            root = self.root
+            if root is None:
+                root = self._root_from(listing)
+            if root is None:
+                root = self.anchor
+                for parent in self.anchor.parents:
+                    if _is_pipeline(parent) or (
+                        await AsyncTreeMixin._has_description(parent)
+                    ):
+                        root = parent
+                        break
+            facts, settings = self._facts_at(root)
+            if listing is not None and _below(self.anchor, root) == ():
+                await _aread_root(self.filter, settings, root, listing, facts)
+            else:
+                await _aread_facts(self.filter, settings, root, facts)
+            return self._learnt(root, settings, facts, listing)
+
+    def _root_from(self, listing: list | None) -> Any:  # noqa: ANN401
+        """Return the anchor if it is a dataset root, by its listing; else `None`."""
+        from brainfilter._associated import DATASET_DESCRIPTION, _is_pipeline
+        from brainfilter.transaction import pending_names
+
+        names = pending_names(self.anchor)
+        if listing is not None:
+            names |= {child.name for child, _, _ in listing}
+        if DATASET_DESCRIPTION in names or _is_pipeline(self.anchor):
+            return self.anchor
+        return None
+
+    def _facts_at(self, root: object) -> tuple[_Walk, _Settings]:
+        """Return empty facts, and the settings of listings from `root`.
+
+        An anchor in an optional top-level folder of the root (`code/`,
+        `derivatives/`, ...) asks for that folder.
+        """
+        from brainfilter.filter import _Walk
+
+        facts = _Walk()
+        facts.started = True
+        settings = self.filter._settings()
+        at = _below(self.anchor, root)
+        if at and at[0] in OPTIONAL_FOLDERS:
+            settings = settings._replace(folders=settings.folders | {at[0]})
+        return facts, settings
+
+    def _learnt(
+        self, root: object, settings: _Settings, facts: _Walk,
+        listing: list | None,
+    ) -> dict:
+        """Keep what `prepare` found; return the anchor's listing, by parts."""
+        with self.lock:
+            self.root, self.settings, self.facts = root, settings, facts
+        at = _below(self.anchor, root)
+        return {} if listing is None or at is None else {at: listing}
+
+    def alock(self) -> asyncio.Lock:
+        """Return the lock of this event loop for the builds (async)."""
+        loop = asyncio.get_running_loop()
+        with self.lock:
+            lock = self.alocks.get(loop)
+            if lock is None:
+                lock = self.alocks[loop] = asyncio.Lock()
+        return lock
+
+    def state(self) -> _Walk:
+        """Return what a listing knows: the facts, and the files of a block.
+
+        A fresh `_Walk` holding the root's `.bidsignore` and the subjects
+        `participants.tsv` keeps, and what the blocks open here hold below
+        the root (see `transaction.pending_tree`). A `participants.tsv`
+        such a block holds is read as it holds it.
+        """
+        from brainfilter.filter import _PARTICIPANTS
+
+        state = self._state()
+        if _held(state, _PARTICIPANTS) and self.filter._reads_participants:
+            state.subjects = self.filter._subject_sets(
+                self.filter._participants(self.root, True)
+            )
+        return state
+
+    async def astate(self) -> _Walk:
+        """Return what a listing knows (see `state`), as a coroutine."""
+        from brainfilter.filter import _PARTICIPANTS
+
+        state = self._state()
+        if _held(state, _PARTICIPANTS) and self.filter._reads_participants:
+            rows = await (self.root / _PARTICIPANTS).as_list()
+            state.subjects = self.filter._subject_sets(rows)
+        return state
+
+    def _state(self) -> _Walk:
+        from brainfilter.filter import _Walk
+        from brainfilter.transaction import pending_tree
+
+        state = _Walk()
+        state.started = True
+        state.ignore = self.facts.ignore
+        state.subjects = self.facts.subjects
+        state.pending = pending_tree(self.root)
+        return state
+
+
+def _held(state: _Walk, name: str) -> bool:
+    """Whether a block open here holds the file `name` of the root."""
+    return state.pending.get((), {}).get(name) is False
+
+
+def _below(path: object, top: object) -> tuple[str, ...] | None:
+    """Return the parts of `path` below `top`, lexically, or `None`."""
+    from brainfilter.transaction import _lexical
+
+    if top is None:
+        return None
+    try:
+        rel = _lexical(path).relative_to(_lexical(top))
+    except (TypeError, ValueError):
+        return None
+    text = rel.as_posix()
+    return () if text in ("", ".") else tuple(text.split("/"))
+
+
+def _attached(path: Any, filt: _Filtered) -> Any:  # noqa: ANN401
+    """Give a path fresh from a listing the filter, keeping its `pathinfo`."""
+    path._filt = filt
+    return path
+
+
+def _case_sensitive(path: Any, given: bool | None) -> bool:  # noqa: ANN401
+    """Whether a glob on `path` matches case: as `pathlib` decides by default."""
+    if given is not None:
+        return given
+    return not (path.is_local() and os.name == "nt")
+
+
+def _no_symlinks(name: str) -> NotImplementedError:
+    return NotImplementedError(
+        f"{name} on a filtered path does not follow symbolic links: drop it, "
+        "or list the path without its filter (path.with_filter(None))"
+    )
 
 
 def _filt(path: object) -> _Filtered | None:
@@ -241,12 +502,327 @@ class FilterStateMixin:
 
 
 class FilteredMixin(FilterStateMixin):
-    """The members of `BidsPath` that a filter changes."""
+    """The members of `BidsPath` that a filter changes.
+
+    Each starts with the path's own member when it has no filter.
+    Otherwise it works on the bare path (`_bare()`) and gives what it
+    yields the filter again, so a filtered path is never listed by
+    bagof-paths or by the engine (whose own walks call `iterdir`).
+    """
 
     __slots__ = ()
+
+    # -- listings ------------------------------------------------------------
+    def _listing(self) -> list[tuple[Self, bool]]:
+        """Return the children a filtered listing shows, and which are folders."""
+        from brainfilter.filter import _children
+
+        filt: _Filtered = self._filt  # type: ignore[assignment]
+        known = filt.prepare()
+        _not_yet(filt)
+        bare = self._bare()
+        where, at = filt.locator(bare)(())
+        state = filt.state()
+        if where == "in" and not filt.visible(at, state):
+            return []
+        return [
+            (_attached(child, filt), is_dir)
+            for child, is_dir, _ in _children(filt, bare, where, at, state, known)
+        ]
+
+    def iterdir(self) -> Iterator[Self]:
+        """Yield the children of this directory, filtered by the path's filter.
+
+        Without a filter, `bagof.paths.Path.iterdir`. With one, the folders
+        the filter may keep something in (`BidsFilter.could_match`, the
+        cheap rule: a folder may turn out empty) and the files it selects.
+        """
+        if _filt(self) is None:
+            return super().iterdir()  # type: ignore[misc]
+        return iter([child for child, _ in self._listing()])
+
+    def glob(
+        self,
+        pattern: str,
+        *,
+        case_sensitive: bool | None = None,
+        recurse_symlinks: bool = False,
+    ) -> Iterator[Self]:
+        """Yield the paths below this one that match `pattern`, filtered.
+
+        Without a filter, `bagof.paths.Path.glob`. With one, the paths a
+        filtered listing shows (see `iterdir`) that match.
+        """
+        if _filt(self) is None:
+            return super().glob(  # type: ignore[misc]
+                pattern, case_sensitive=case_sensitive,
+                recurse_symlinks=recurse_symlinks,
+            )
+        return self._globbed(
+            _pattern(self, pattern, case_sensitive, recurse_symlinks, False)
+        )
+
+    def rglob(
+        self,
+        pattern: str,
+        *,
+        case_sensitive: bool | None = None,
+        recurse_symlinks: bool = False,
+    ) -> Iterator[Self]:
+        """Like `glob`, recursively: `glob("**/" + pattern)`."""
+        if _filt(self) is None:
+            return super().rglob(  # type: ignore[misc]
+                pattern, case_sensitive=case_sensitive,
+                recurse_symlinks=recurse_symlinks,
+            )
+        return self._globbed(
+            _pattern(self, pattern, case_sensitive, recurse_symlinks, True)
+        )
+
+    def _globbed(self, pattern: _GlobPattern) -> Iterator[Self]:
+        from brainfilter.filter import _stream
+
+        filt: _Filtered = self._filt  # type: ignore[assignment]
+        known = filt.prepare()
+        _not_yet(filt)
+        for rel, path, is_dir in _stream(
+            filt, self._bare(), known=known, descend=pattern.descend
+        ):
+            if pattern.match(rel, is_dir):
+                yield self if not rel else _attached(path, filt)
+
+    def walk(
+        self,
+        top_down: bool = True,
+        on_error: Callable | None = None,
+        follow_symlinks: bool = False,
+    ) -> Iterator[tuple[Self, list[str], list[str]]]:
+        """Walk the tree, filtered: `(path, dirnames, filenames)` per folder.
+
+        Without a filter, `bagof.paths.Path.walk`. With one, each folder
+        holds what a filtered listing shows (see `iterdir`); with
+        `top_down`, removing names from `dirnames` prunes the walk.
+        """
+        if _filt(self) is None:
+            return super().walk(  # type: ignore[misc]
+                top_down, on_error, follow_symlinks
+            )
+        if follow_symlinks:
+            raise _no_symlinks("walk(follow_symlinks=True)")
+        return self._walked(top_down, on_error)
+
+    def _walked(
+        self, top_down: bool, on_error: Callable | None
+    ) -> Iterator[tuple[Self, list[str], list[str]]]:
+        from brainfilter.filter import _children
+
+        filt: _Filtered = self._filt  # type: ignore[assignment]
+        known = filt.prepare()
+        _not_yet(filt)
+        bare = self._bare()
+        locate = filt.locator(bare)
+        state = filt.state()
+        where, at = locate(())
+        if where == "in" and not filt.visible(at, state):
+            return
+        rows = []
+        stack = [((), bare)]
+        while stack:
+            rel, directory = stack.pop()
+            where, at = locate(rel)
+            try:
+                children = _children(filt, directory, where, at, state, known)
+            except OSError as error:
+                if on_error is not None:
+                    on_error(error)
+                continue
+            row = _row(self, rel, directory, children, filt)
+            if top_down:
+                yield row
+            else:
+                rows.append(row)
+            stack.extend(_below_row(rel, row[1], children))
+        yield from reversed(rows)
 
 
 class AsyncFilteredMixin(FilterStateMixin):
-    """The members of `AsyncBidsPath` that a filter changes."""
+    """The members of `AsyncBidsPath` that a filter changes (see `FilteredMixin`)."""
 
     __slots__ = ()
+
+    # -- listings ------------------------------------------------------------
+    async def _alisting(self) -> list[tuple[Self, bool]]:
+        """Return the children a filtered listing shows, and which are folders."""
+        from brainfilter.filter import _achildren
+
+        filt: _Filtered = self._filt  # type: ignore[assignment]
+        known = await filt.aprepare()
+        _not_yet(filt)
+        bare = self._bare()
+        where, at = filt.locator(bare)(())
+        state = await filt.astate()
+        if where == "in" and not filt.visible(at, state):
+            return []
+        return [
+            (_attached(child, filt), is_dir)
+            for child, is_dir, _ in await _achildren(
+                filt, bare, where, at, state, known
+            )
+        ]
+
+    def iterdir(self) -> AsyncIterator[Self]:
+        """Yield the children of this directory, filtered (see `BidsPath.iterdir`)."""
+        if _filt(self) is None:
+            return super().iterdir()  # type: ignore[misc]
+        return self._aiterdir()
+
+    async def _aiterdir(self) -> AsyncIterator[Self]:
+        for child, _ in await self._alisting():
+            yield child
+
+    def glob(
+        self,
+        pattern: str,
+        *,
+        case_sensitive: bool | None = None,
+        recurse_symlinks: bool = False,
+    ) -> AsyncIterator[Self]:
+        """Yield the paths below this one that match `pattern`, filtered."""
+        if _filt(self) is None:
+            return super().glob(  # type: ignore[misc]
+                pattern, case_sensitive=case_sensitive,
+                recurse_symlinks=recurse_symlinks,
+            )
+        return self._aglobbed(
+            _pattern(self, pattern, case_sensitive, recurse_symlinks, False)
+        )
+
+    def rglob(
+        self,
+        pattern: str,
+        *,
+        case_sensitive: bool | None = None,
+        recurse_symlinks: bool = False,
+    ) -> AsyncIterator[Self]:
+        """Like `glob`, recursively: `glob("**/" + pattern)`."""
+        if _filt(self) is None:
+            return super().rglob(  # type: ignore[misc]
+                pattern, case_sensitive=case_sensitive,
+                recurse_symlinks=recurse_symlinks,
+            )
+        return self._aglobbed(
+            _pattern(self, pattern, case_sensitive, recurse_symlinks, True)
+        )
+
+    async def _aglobbed(self, pattern: _GlobPattern) -> AsyncIterator[Self]:
+        from brainfilter.filter import _astream
+
+        filt: _Filtered = self._filt  # type: ignore[assignment]
+        known = await filt.aprepare()
+        _not_yet(filt)
+        async for rel, path, is_dir in _astream(
+            filt, self._bare(), known=known, descend=pattern.descend
+        ):
+            if pattern.match(rel, is_dir):
+                yield self if not rel else _attached(path, filt)
+
+    def walk(
+        self,
+        top_down: bool = True,
+        on_error: Callable | None = None,
+        follow_symlinks: bool = False,
+    ) -> AsyncIterator[tuple[Self, list[str], list[str]]]:
+        """Walk the tree, filtered (see `BidsPath.walk`), a folder at a time."""
+        if _filt(self) is None:
+            return super().walk(  # type: ignore[misc]
+                top_down, on_error, follow_symlinks
+            )
+        if follow_symlinks:
+            raise _no_symlinks("walk(follow_symlinks=True)")
+        return self._awalked(top_down, on_error)
+
+    async def _awalked(
+        self, top_down: bool, on_error: Callable | None
+    ) -> AsyncIterator[tuple[Self, list[str], list[str]]]:
+        from brainfilter.filter import _achildren
+
+        filt: _Filtered = self._filt  # type: ignore[assignment]
+        known = await filt.aprepare()
+        _not_yet(filt)
+        bare = self._bare()
+        locate = filt.locator(bare)
+        state = await filt.astate()
+        where, at = locate(())
+        if where == "in" and not filt.visible(at, state):
+            return
+        rows = []
+        stack = [((), bare)]
+        while stack:
+            rel, directory = stack.pop()
+            where, at = locate(rel)
+            try:
+                children = await _achildren(
+                    filt, directory, where, at, state, known
+                )
+            except OSError as error:
+                if on_error is not None:
+                    on_error(error)
+                continue
+            row = _row(self, rel, directory, children, filt)
+            if top_down:
+                yield row
+            else:
+                rows.append(row)
+            stack.extend(_below_row(rel, row[1], children))
+        for row in reversed(rows):
+            yield row
+
+
+def _not_yet(filt: _Filtered) -> None:
+    if filt.cached:
+        raise NotImplementedError(
+            "a filtered listing with associated=, virtual=True or a sidecar "
+            "filter is not available yet"
+        )
+
+
+def _pattern(
+    path: Any, pattern: object, case_sensitive: bool | None,  # noqa: ANN401
+    recurse_symlinks: bool, recursive: bool,
+) -> _GlobPattern:
+    """Read a `glob` (`rglob`, when `recursive`) pattern of a filtered path."""
+    from brainfilter.filter import _GlobPattern, _pattern_text
+
+    if recurse_symlinks:
+        raise _no_symlinks("glob(recurse_symlinks=True)")
+    if recursive:
+        pattern = "**/" + _pattern_text(pattern)
+    return _GlobPattern(pattern, _case_sensitive(path, case_sensitive))
+
+
+def _row(
+    top: Any, rel: tuple[str, ...], directory: Any,  # noqa: ANN401
+    children: list[tuple], filt: _Filtered,
+) -> tuple[Any, list[str], list[str]]:
+    """Return a row of a filtered walk: `(path, dirnames, filenames)`."""
+    path = top if not rel else _attached(directory, filt)
+    dirnames = [child.name for child, is_dir, _ in children if is_dir]
+    filenames = [child.name for child, is_dir, _ in children if not is_dir]
+    return path, dirnames, filenames
+
+
+def _below_row(
+    rel: tuple[str, ...], dirnames: list[str], children: list[tuple],
+) -> list[tuple[tuple[str, ...], Any]]:
+    """Return the folders a walk goes into next, as `dirnames` now holds them.
+
+    A symbolic link to a folder is not walked into, as in `os.walk`.
+    """
+    folders = {
+        child.name: child for child, is_dir, is_link in children
+        if is_dir and not is_link
+    }
+    return [
+        ((*rel, name), folders[name])
+        for name in reversed(dirnames) if name in folders
+    ]

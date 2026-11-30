@@ -316,3 +316,88 @@ def test_a_local_store_is_listed_a_level_at_a_time(tmp_path, monkeypatch):
     kept = walk(f, root.with_mode("r"))
     assert [p.relative_to(root).as_posix() for p in kept] == f.select(FILES)
     assert not called
+
+
+# -- filtered paths (#87) -----------------------------------------------------------
+
+@pytest.fixture(params=["sync", "async", "async-native"])
+def filtered(request, store, monkeypatch):
+    """List with a filtered path; return what a call gives, and the requests.
+
+    `run(call)` calls `call(root)` on the filtered dataset of the family,
+    and collects what it gives (a list for an iterator).
+    """
+    if request.param == "async-native":
+        registry = sys.modules["fsspec.registry"]._registry
+        monkeypatch.setitem(registry, PROTOCOL, AsyncCountingMemory)
+    cls = BidsPath if request.param == "sync" else AsyncBidsPath
+
+    def run(f, call):
+        store.clear()
+        root = cls(URL).with_filter(f)
+        result = call(root)
+        if hasattr(result, "__aiter__") or hasattr(result, "__await__"):
+            async def collect():
+                if hasattr(result, "__aiter__"):
+                    return [item async for item in result]
+                return await result
+            result = _run(collect())
+        elif hasattr(result, "__next__"):
+            result = list(result)
+        return result, list(store)
+
+    return run
+
+
+@pytest.mark.parametrize("call", [
+    lambda root: root.iterdir(), lambda root: root.subjects(),
+    lambda root: root.keys(),
+])
+def test_a_filtered_listing_of_the_root_costs_one_request(filtered, call):
+    # the root is found by its own listing, which the listing uses
+    _, calls = filtered(BidsFilter(sub=["01", "07"]), call)
+    assert calls == [("ls", ROOT)]
+
+
+def test_a_filtered_iterdir_lists_only_the_folder(filtered):
+    kept, calls = filtered(
+        BidsFilter(sub="07"), lambda root: (root / "sub-07").iterdir()
+    )
+    assert sorted(p.name for p in kept) == ["ses-1", "ses-2"]
+    # the folder, and the root once, to find it is the dataset root
+    assert sorted(calls) == [("ls", ROOT), ("ls", f"{ROOT}/sub-07")]
+
+
+@pytest.mark.parametrize("subjects", [["99"], ["01"], ["03", "05"],
+                                      ["02", "07", "08"]])
+def test_rglob_costs_what_a_walk_costs(filtered, subjects):
+    kept, calls = filtered(BidsFilter(sub=subjects),
+                           lambda root: root.rglob("*"))
+    found = [s for s in subjects if s != "99"]
+    assert sorted(calls) == sorted([
+        ("ls", ROOT), *(("find", f"{ROOT}/sub-{s}") for s in found),
+    ])
+    files = {p.relative_to(BidsPath(URL)).as_posix() for p in kept} & set(FILES)
+    assert sorted(files) == BidsFilter(sub=subjects).select(FILES)
+
+
+def test_rglob_of_a_datatype_costs_what_a_walk_costs(filtered):
+    _, calls = filtered(BidsFilter(sub=["01", "08"], datatype="func"),
+                        lambda root: root.rglob("*"))
+    assert sorted(calls) == sorted([
+        ("ls", ROOT), ("ls", f"{ROOT}/sub-01"), ("ls", f"{ROOT}/sub-08"),
+        ("ls", f"{ROOT}/sub-08/ses-1"), ("ls", f"{ROOT}/sub-08/ses-2"),
+        ("find", f"{ROOT}/sub-01/func"), ("find", f"{ROOT}/sub-08/ses-1/func"),
+        ("find", f"{ROOT}/sub-08/ses-2/func"),
+    ])
+
+
+def test_a_bounded_glob_lists_no_folder_whole(filtered):
+    # `*/anat/*` goes no deeper than a subject's anat folder
+    kept, calls = filtered(BidsFilter(sub=["01", "02"]),
+                           lambda root: root.glob("*/anat/*"))
+    assert sorted(calls) == [
+        ("ls", ROOT), ("ls", f"{ROOT}/sub-01"), ("ls", f"{ROOT}/sub-01/anat"),
+        ("ls", f"{ROOT}/sub-02"), ("ls", f"{ROOT}/sub-02/anat"),
+    ]
+    assert len(kept) == 4

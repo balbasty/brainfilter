@@ -839,6 +839,9 @@ class TreeMixin:
 
     def values(self) -> list[Self]:
         """Return the children, sorted by name."""
+        if getattr(self, "_filt", None) is not None:
+            # A filtered listing has the files a block holds already.
+            return sorted(self.iterdir(), key=lambda child: child.name)
         pending = pending_names(self)
         try:
             listed = list(self.iterdir())
@@ -1583,6 +1586,10 @@ class AsyncTreeMixin:
 
     async def values(self) -> list[Self]:
         """Return the children, sorted by name."""
+        if getattr(self, "_filt", None) is not None:
+            # A filtered listing has the files a block holds already.
+            listed = [child async for child in self.iterdir()]
+            return sorted(listed, key=lambda child: child.name)
         pending = pending_names(self)
         try:
             listed = [child async for child in self.iterdir()]
@@ -2083,8 +2090,14 @@ def _sorted_labels(labels: Iterable[str]) -> list[str]:
 def _entity_dirs(directory: TreeMixin, key: str) -> list:
     """Return the `<key>-<label>` directories in `directory`.
 
-    Inside a block, those it holds new files in are among them.
+    Inside a block, those it holds new files in are among them. A filtered
+    directory gives those its filtered listing shows (see `_filtered`).
     """
+    if getattr(directory, "_filt", None) is not None:
+        return [
+            child for child, is_dir in directory._listing()  # type: ignore[attr-defined]
+            if is_dir and _entity_label(child.name, key) is not None
+        ]
     pending = pending_kinds(directory)
     found = []
     try:
@@ -2123,6 +2136,11 @@ def _entity_labels(directory: TreeMixin, key: str) -> set[str]:
 
 async def _aentity_dirs(directory: AsyncTreeMixin, key: str) -> list:
     """Return the `<key>-<label>` directories in `directory`."""
+    if getattr(directory, "_filt", None) is not None:
+        return [
+            child for child, is_dir in await directory._alisting()  # type: ignore[attr-defined]
+            if is_dir and _entity_label(child.name, key) is not None
+        ]
     pending = pending_kinds(directory)
     found = []
     try:

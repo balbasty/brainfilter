@@ -176,8 +176,11 @@ anchored.
 from __future__ import annotations
 
 import asyncio
+import copy
+import fnmatch
 import itertools
 import json
+import os
 import pathlib
 import re
 import typing
@@ -221,6 +224,9 @@ from brainfilter._names import (
 from brainfilter.bidspath import AsyncBidsPath, BidsPath
 from brainfilter.conditions import Condition, Not, Or, Regex, _stable_repr, default_full
 from brainfilter.transaction import pending_tree
+
+if typing.TYPE_CHECKING:
+    from brainfilter._filtered import _Filtered
 
 __all__ = ["BidsFilter"]
 
@@ -2544,6 +2550,365 @@ class _Walk:
         self.pending: dict[tuple[str, ...], dict[str, bool]] = {}
 
 
+# -- filtered paths: the engine of their listings ---------------------------------
+#
+# A filtered path (see `_filtered`) hands its `_Filtered` (`filt`: the
+# filter, its `settings`, the dataset `root`, the `facts` read there) and a
+# bare path (one without a filter) to these. They never list a filtered
+# path: bagof-paths would call its filtered `iterdir` again.
+
+def _read_facts(
+    f: BidsFilter, settings: _Settings, root: BidsPath, state: _Walk,
+) -> None:
+    """Read `.bidsignore` and `participants.tsv` under `root`, without a listing.
+
+    The twin of `_read_root` when the root was not listed: each file is
+    read if it is there.
+    """
+    if settings.bidsignore:
+        try:
+            text = (root / _BIDSIGNORE).read_text(encoding="utf-8")
+        except (FileNotFoundError, NotADirectoryError):
+            text = None
+        if text is not None:
+            state.ignore = _BidsIgnore.parse(text)
+    if f._reads_participants:
+        state.subjects = f._subject_sets(f._participants(root, None))
+
+
+async def _aread_facts(
+    f: BidsFilter, settings: _Settings, root: AsyncBidsPath, state: _Walk,
+) -> None:
+    """Read `.bidsignore` and `participants.tsv` under `root`, as a coroutine."""
+    if settings.bidsignore:
+        try:
+            text = await (root / _BIDSIGNORE).read_text(encoding="utf-8")
+        except (FileNotFoundError, NotADirectoryError):
+            text = None
+        if text is not None:
+            state.ignore = _BidsIgnore.parse(text)
+    if f._reads_participants:
+        try:
+            rows = await (root / _PARTICIPANTS).as_list()
+        except FileNotFoundError:
+            raise _no_participants(root) from None
+        state.subjects = f._subject_sets(rows)
+
+
+def _kept_children(
+    filt: _Filtered, parts: tuple[str, ...], children: list[tuple],
+    state: _Walk,
+) -> list[tuple]:
+    """Keep the children of the directory `parts` that a filtered listing shows.
+
+    `parts` is relative to the dataset root, and `children` the
+    directory's listing (see `_list`). A folder is kept when a walk lists
+    it (`_descend`: the cheap rule of `could_match`), a file when its name
+    is kept (`_verdict`).
+    """
+    f, settings = filt.filter, filt.settings
+    kept = []
+    for child, is_dir, is_link in children:
+        if is_dir:
+            if _descend(f, settings, parts, child.name, state):
+                kept.append((child, is_dir, is_link))
+        elif _verdict(
+            f, settings, "/".join((*parts, child.name)), state
+        ) is True:
+            kept.append((child, is_dir, is_link))
+    return kept
+
+
+def _not_found(path: object) -> FileNotFoundError:
+    return FileNotFoundError(2, "No such file or directory", str(path))
+
+
+def _children(
+    filt: _Filtered, directory: BidsPath, where: str, at: object,
+    state: _Walk, known: Mapping | None = None,
+) -> list[tuple]:
+    """List one directory of a filtered path: `(child, is_dir, is_symlink)`.
+
+    `directory` is bare. `where` and `at` say where it is (see
+    `_Filtered.locator`): `"in"` the dataset root's tree, at the parts
+    `at`, where the filter applies, and the files a block open here holds
+    are listed too; `"above"` the root, on the way to it (`at` the next
+    name), where a virtual path shows that name alone; `"out"` of it, where
+    a virtual path has nothing. A listing given in `known`, by parts, is
+    used instead of listing again.
+    """
+    if where == "in":
+        pending = state.pending.get(at)  # type: ignore[call-overload]
+        if known is not None and at in known:
+            children = _with_held(directory, known[at], pending)
+        else:
+            children = _list(directory, pending)
+        return _kept_children(filt, at, children, state)  # type: ignore[arg-type]
+    if filt.virtual:
+        if where == "above":
+            return [(directory / at, True, False)]
+        raise _not_found(directory)
+    return _list(directory)
+
+
+async def _achildren(
+    filt: _Filtered, directory: AsyncBidsPath, where: str, at: object,
+    state: _Walk, known: Mapping | None = None,
+) -> list[tuple]:
+    """List one directory of a filtered path, as a coroutine (see `_children`)."""
+    if where == "in":
+        pending = state.pending.get(at)  # type: ignore[call-overload]
+        if known is not None and at in known:
+            children = _with_held(directory, known[at], pending)
+        else:
+            children = await _alist(directory, pending)
+        return _kept_children(filt, at, children, state)  # type: ignore[arg-type]
+    if filt.virtual:
+        if where == "above":
+            return [(directory / at, True, False)]
+        raise _not_found(directory)
+    return await _alist(directory)
+
+
+def _below_whole(
+    filt: _Filtered, rel: tuple[str, ...], parts: tuple[str, ...],
+    folder: object, files: list, state: _Walk,
+) -> Iterator[tuple[tuple[str, ...], object, bool]]:
+    """Yield what a filtered listing shows of a folder listed whole.
+
+    `folder` is at `rel` below the top of the listing and at `parts` below
+    the dataset root, and `files` are the files below it (see
+    `_listed_whole`). The folders come from the parents of the files: each
+    is shown once, before what it holds, if a walk would list it
+    (`_descend`), and a file below one it would not is not shown.
+    """
+    f, settings = filt.filter, filt.settings
+    shown: dict[tuple[str, ...], bool] = {(): True}
+    for path in files:
+        below = tuple(
+            PurePosixPath(path.relative_to(folder).as_posix()).parts
+        )
+        visible = True
+        for depth in range(1, len(below)):
+            here = below[:depth]
+            if here not in shown:
+                shown[here] = shown[below[:depth - 1]] and _descend(
+                    f, settings, (*parts, *below[:depth - 1]), here[-1], state,
+                )
+                if shown[here]:
+                    yield (*rel, *here), folder.joinpath(*here), True
+            if not shown[here]:
+                visible = False
+                break
+        if visible and _verdict(
+            f, settings, "/".join((*parts, *below)), state
+        ) is True:
+            yield (*rel, *below), path, False
+
+
+def _stream(
+    filt: _Filtered, top: BidsPath, *, known: Mapping | None = None,
+    descend: Callable[[tuple[str, ...]], bool | None] | None = None,
+) -> Iterator[tuple[tuple[str, ...], BidsPath, bool]]:
+    """Walk a filtered path top-down: `(rel, path, is_dir)` for what it shows.
+
+    `top` is bare, and `rel` is the path's parts below it. The folders a
+    walk lists (`_descend`) are shown, and the files whose names are kept
+    (`_verdict`), in listing order, a folder before what it holds, and
+    `top` itself first (`rel == ()`), once it is listed; nothing below a
+    folder of the root's tree that a walk does not list. A folder
+    is walked into when `descend(rel)` (by default, always) is not
+    `False`; `None` says that anything below it may be asked for, and then
+    a folder below which the filter can prune nothing more
+    (`_lists_whole`) is listed in one recursive listing (`_listed_whole`)
+    on a store that is not local. A directory that cannot be listed is
+    skipped, as `glob` skips it. `known` holds listings made already, by
+    parts below the dataset root.
+    """
+    locate = filt.locator(top)
+    state = filt.state()
+    where, at = locate(())
+    if where == "in" and not filt.visible(at, state):  # type: ignore[arg-type]
+        return
+    recursive = not top.is_local()
+    stack: list[tuple[tuple[str, ...], BidsPath]] = [((), top)]
+    while stack:
+        rel, directory = stack.pop()
+        where, at = locate(rel)
+        try:
+            children = _children(filt, directory, where, at, state, known)
+        except OSError:
+            continue
+        if not rel:
+            yield rel, top, True
+        below = []
+        for child, is_dir, is_link in children:
+            here = (*rel, child.name)
+            # The caller gives what is yielded the filter: walk on a copy.
+            folder = copy.copy(child) if is_dir and not is_link else None
+            yield here, child, is_dir
+            if folder is None:
+                continue
+            go = None if descend is None else descend(here)
+            if go is False:
+                continue
+            if go is None and where == "in" and recursive and _lists_whole(
+                filt.filter, at, child.name, state  # type: ignore[arg-type]
+            ):
+                yield from _below_whole(
+                    filt, here, (*at, child.name),  # type: ignore[misc]
+                    folder, _listed_whole(folder), state,
+                )
+            else:
+                below.append((here, folder))
+        stack.extend(reversed(below))
+
+
+async def _astream(
+    filt: _Filtered, top: AsyncBidsPath, *, known: Mapping | None = None,
+    descend: Callable[[tuple[str, ...]], bool | None] | None = None,
+) -> typing.AsyncIterator[tuple[tuple[str, ...], AsyncBidsPath, bool]]:
+    """Walk a filtered path top-down, as a coroutine (see `_stream`)."""
+    locate = filt.locator(top)
+    state = await filt.astate()
+    where, at = locate(())
+    if where == "in" and not filt.visible(at, state):  # type: ignore[arg-type]
+        return
+    recursive = not top.is_local()
+    stack: list[tuple[tuple[str, ...], AsyncBidsPath]] = [((), top)]
+    while stack:
+        rel, directory = stack.pop()
+        where, at = locate(rel)
+        try:
+            children = await _achildren(
+                filt, directory, where, at, state, known
+            )
+        except OSError:
+            continue
+        if not rel:
+            yield rel, top, True
+        below = []
+        for child, is_dir, is_link in children:
+            here = (*rel, child.name)
+            # The caller gives what is yielded the filter: walk on a copy.
+            folder = copy.copy(child) if is_dir and not is_link else None
+            yield here, child, is_dir
+            if folder is None:
+                continue
+            go = None if descend is None else descend(here)
+            if go is False:
+                continue
+            if go is None and where == "in" and recursive and _lists_whole(
+                filt.filter, at, child.name, state  # type: ignore[arg-type]
+            ):
+                files = await _alisted_whole(folder)
+                for item in _below_whole(
+                    filt, here, (*at, child.name),  # type: ignore[misc]
+                    folder, files, state,
+                ):
+                    yield item
+            else:
+                below.append((here, folder))
+        stack.extend(reversed(below))
+
+
+class _GlobPattern:
+    """A `glob` pattern, matched against the parts of paths below its top.
+
+    The matches of `pathlib.Path.glob` (Python 3.14's, as bagof-paths
+    gives them on every version): each segment is matched with `fnmatch`
+    (`*` matches a hidden name too), `**` stands for zero or more folders
+    (at the end, for files and folders), and a trailing `/` matches
+    folders only. The pattern is read as a small automaton over the
+    segments, so a folder is walked into only if a path below it may
+    match (`descend`).
+    """
+
+    def __init__(self, pattern: object, case_sensitive: bool) -> None:
+        text = _pattern_text(pattern)
+        if text.startswith("/"):
+            raise NotImplementedError("Non-relative patterns are unsupported")
+        segments = [part for part in text.split("/") if part and part != "."]
+        if not segments:
+            raise ValueError(f"Unacceptable pattern: {text!r}")
+        if ".." in segments:
+            raise NotImplementedError(
+                f"cannot glob {text!r} on a filtered path: '..' would leave "
+                "the folder it lists; glob from that folder instead"
+            )
+        self.dir_only = text.endswith("/")
+        self.segments = segments
+        flags = 0 if case_sensitive else re.IGNORECASE
+        self.matchers = [
+            None if segment == "**"
+            else re.compile(fnmatch.translate(segment), flags).match
+            for segment in segments
+        ]
+        self.states: dict[tuple[str, ...], frozenset[int]] = {
+            (): self._closure({0})
+        }
+
+    def _closure(self, states: Iterable[int]) -> frozenset[int]:
+        """Add the states a `**` reaches by standing for no folder."""
+        found = set(states)
+        stack = list(found)
+        while stack:
+            j = stack.pop()
+            if j < len(self.segments) and self.matchers[j] is None:
+                if j + 1 not in found:
+                    found.add(j + 1)
+                    stack.append(j + 1)
+        return frozenset(found)
+
+    def _at(self, parts: tuple[str, ...]) -> frozenset[int]:
+        """Return the segments that may come next after `parts`."""
+        states = self.states.get(parts)
+        if states is None:
+            before = self._at(parts[:-1])
+            name = parts[-1]
+            following = set()
+            for j in before:
+                if j == len(self.segments):
+                    continue
+                match = self.matchers[j]
+                if match is None:
+                    following.add(j)
+                elif match(name):
+                    following.add(j + 1)
+            states = self.states[parts] = self._closure(following)
+        return states
+
+    def match(self, parts: tuple[str, ...], is_dir: bool) -> bool:
+        """Whether the path at `parts` below the top matches."""
+        if self.dir_only and not is_dir:
+            return False
+        return len(self.segments) in self._at(parts)
+
+    def descend(self, parts: tuple[str, ...]) -> bool | None:
+        """Whether a path below the folder at `parts` may match.
+
+        `None` when any path below it may (a `**` is still to come).
+        """
+        states = [j for j in self._at(parts) if j < len(self.segments)]
+        if any(None in self.matchers[j:] for j in states):
+            return None
+        return bool(states)
+
+
+def _pattern_text(pattern: object) -> str:
+    """Return a `glob` pattern as a string, from a `str` or an `os.PathLike`."""
+    if isinstance(pattern, str):
+        return pattern
+    if isinstance(pattern, os.PathLike):
+        text = os.fspath(pattern)
+        if isinstance(text, str):
+            return text
+    raise TypeError(
+        "a glob pattern must be a str or an os.PathLike returning str, not "
+        f"{type(pattern).__name__}"
+    )
+
+
 # -- association: `associated=` ------------------------------------------------------
 
 def _groups() -> dict[str, frozenset[str]]:
@@ -3512,13 +3877,7 @@ async def _alist(
         if not pending:
             raise
         children = []
-    if pending:
-        names = {child.name for child, _, _ in children}
-        children.extend(
-            (directory / name, is_dir, False)
-            for name, is_dir in sorted(pending.items()) if name not in names
-        )
-    return children
+    return _with_held(directory, children, pending)
 
 
 def _list(
@@ -3545,12 +3904,20 @@ def _list(
         if not pending:
             raise
         children = []
+    return _with_held(directory, children, pending)
+
+
+def _with_held(
+    directory: object, children: list[tuple],
+    pending: Mapping[str, bool] | None,
+) -> list[tuple]:
+    """Add to a listing the children only a block holds (see `_list`)."""
     if pending:
         names = {child.name for child, _, _ in children}
-        children.extend(
-            (directory / name, is_dir, False)
+        children = [*children, *(
+            (directory / name, is_dir, False)  # type: ignore[operator]
             for name, is_dir in sorted(pending.items()) if name not in names
-        )
+        )]
     return children
 
 

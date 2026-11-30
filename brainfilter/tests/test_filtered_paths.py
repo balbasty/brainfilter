@@ -4,12 +4,14 @@ The state of a filtered path (`filter`, `virtual`, `with_filter`), how it
 propagates to derived paths, and, on a dataset, the filtered listings,
 sync, async in a worker thread and natively async.
 """
+import asyncio
 import copy
+import inspect
 import pickle
 
 import pytest
 
-from brainfilter import AsyncBidsPath, BidsFilter, BidsPath, PureBidsPath
+from brainfilter import AsyncBidsPath, BidsFilter, BidsPath, Not, PureBidsPath
 from brainfilter._family import in_family
 from brainfilter.bidspath import (
     AsyncBidsParticipantsFile,
@@ -190,3 +192,315 @@ def test_a_path_of_the_other_family_keeps_the_filter(cls, other):
     assert isinstance(q._filt.anchor, other) and q._filt.anchor == cls("ds")
     assert q._filt.facts is None
     assert in_family(p.with_filter(None), other).filter is None
+
+
+# -- listings --------------------------------------------------------------------
+
+DATASET = {
+    "dataset_description.json": '{"Name": "x", "BIDSVersion": "1.10.0"}',
+    "participants.tsv": "participant_id\tgroup\nsub-01\ta\nsub-02\tb\nsub-03\ta\n",
+    "README": "x",
+    "task-rest_bold.json": '{"RepetitionTime": 2}',
+    "sub-01/anat/sub-01_T1w.nii.gz": "x",
+    "sub-01/anat/sub-01_T1w.json": '{"EchoTime": 1}',
+    "sub-01/func/sub-01_task-rest_bold.nii.gz": "x",
+    "sub-01/func/sub-01_task-rest_events.tsv": "onset\n",
+    "sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz": "x",
+    "sub-02/ses-2/func/sub-02_ses-2_task-rest_bold.nii.gz": "x",
+    "sub-02/ses-2/func/sub-02_ses-2_task-rest_bold.json": '{"RepetitionTime": 3}',
+    "sub-03/anat/sub-03_T1w.nii.gz": "x",
+    "sub-03/meg/sub-03_task-rest_meg.ds/a.meg4": "x",
+    "sub-03/meg/sub-03_task-rest_meg.ds/b.res4": "x",
+    "derivatives/prep/sub-01/anat/sub-01_desc-x_T1w.nii.gz": "x",
+    "derivatives/prep/sub-02/anat/sub-02_desc-x_T1w.nii.gz": "x",
+    "code/run.py": "x",
+    ".git/HEAD": "x",
+}
+URL = "memory://filtered"
+
+
+def _write(root, files):
+    root = BidsPath(str(root), mode="w") if isinstance(root, str) else (
+        in_family(root, BidsPath).with_mode("w")
+    )
+    for rel, content in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+
+BARE = {"sub-01/anat/sub-01_T1w.nii.gz": "x", "sub-02/anat/sub-02_T1w.nii.gz": "x"}
+
+
+@pytest.fixture
+def local_copy(tmp_path_factory):
+    """The dataset on a local disk, to read what `select` needs."""
+    root = tmp_path_factory.mktemp("filtered")
+    _write(str(root), DATASET)
+    return BidsPath(str(root))
+
+
+@pytest.fixture
+def memory_store():
+    pytest.importorskip("upath")
+    from fsspec.implementations.memory import MemoryFileSystem
+
+    MemoryFileSystem.store.clear()
+    MemoryFileSystem.pseudo_dirs[:] = [""]
+    _write(URL, DATASET)
+    _write("memory://bare", BARE)     # no dataset_description.json
+    yield URL
+    MemoryFileSystem.store.clear()
+    MemoryFileSystem.pseudo_dirs[:] = [""]
+
+
+_LOOP = []
+
+
+@pytest.fixture(params=["sync", "async", "async-native"])
+def family(request, memory_store):
+    """The family a test lists with: sync, async (a thread), native async.
+
+    The async calls of a test run on one event loop (see `run`).
+    """
+    if request.param == "async-native":
+        request.getfixturevalue("async_memory")
+        assert type(AsyncBidsPath(URL).wrapped).__name__ == "AsyncFSPath"
+    loop = asyncio.new_event_loop()
+    _LOOP.append(loop)
+    yield BidsPath if request.param == "sync" else AsyncBidsPath
+    _LOOP.remove(loop)
+    loop.close()
+
+
+def run(value):
+    """The result of a call, sync or async: a list for an iterator."""
+    if hasattr(value, "__aiter__"):
+        async def collect():
+            return [item async for item in value]
+        return _LOOP[-1].run_until_complete(collect())
+    if inspect.isawaitable(value):
+        async def wait():
+            return await value
+        return _LOOP[-1].run_until_complete(wait())
+    if hasattr(value, "__next__"):
+        return list(value)
+    return value
+
+
+def rel(paths, root=URL):
+    """The paths, relative to `root`, sorted."""
+    top = BidsPath(root)
+    return sorted(in_family(p, BidsPath).relative_to(top).as_posix() for p in paths)
+
+
+def files(paths, root=URL):
+    """The files among the paths, relative to `root`, sorted."""
+    return [r for r in rel(paths, root) if r in DATASET]
+
+
+def test_iterdir_shows_what_the_filter_may_keep(family):
+    ds = family(URL).with_filter(datatype="anat")
+    children = run(ds.iterdir())
+    assert rel(children) == ["sub-01", "sub-02", "sub-03"]
+    assert all(c._filt is ds._filt for c in children)
+    # a folder below which the filter may keep something is listed, though
+    # it may turn out empty (the cheap rule of could_match)
+    assert rel(run((ds / "sub-02").iterdir())) == [
+        "sub-02/ses-1", "sub-02/ses-2",
+    ]
+    assert rel(run((ds / "sub-02/ses-2").iterdir())) == []
+    assert rel(run((ds / "sub-01/anat").iterdir())) == [
+        "sub-01/anat/sub-01_T1w.json", "sub-01/anat/sub-01_T1w.nii.gz",
+    ]
+    top = family(URL).with_filter(BidsFilter())
+    assert rel(run(top.iterdir())) == [
+        "README", "dataset_description.json", "participants.tsv",
+        "sub-01", "sub-02", "sub-03", "task-rest_bold.json",
+    ]
+
+
+def test_a_folder_the_filter_rules_out_lists_nothing(family):
+    ds = family(URL).with_filter(sub="01")
+    for folder in ("sub-02", "sub-02/ses-1", "code", ".git", "derivatives"):
+        assert run((ds / folder).iterdir()) == []
+        assert run((ds / folder).rglob("*")) == []
+    # ... but it is there: direct access sees the whole store
+    assert run((ds / "sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz").exists())
+    with pytest.raises(OSError):        # as the bare path's iterdir
+        run((ds / "sub-01/nope").iterdir())
+
+
+FILTERS = [
+    BidsFilter(), BidsFilter(sub="01"), BidsFilter(datatype="anat"),
+    BidsFilter(ses="2"), BidsFilter(suffix="T1w") | BidsFilter(task="rest"),
+    BidsFilter(sub=Not("02"), extension=".nii.gz"), BidsFilter(kind="data"),
+    BidsFilter(participants={"group": "a"}, suffix="T1w"),
+    BidsFilter(folders="derivatives", desc="x"),
+    BidsFilter(include="sub-0[13]/*", exclude="*.json"),
+]
+
+
+@pytest.mark.parametrize("f", FILTERS)
+def test_the_files_of_rglob_are_select(family, local_copy, f):
+    ds = family(URL).with_filter(f)
+    listed = run(ds.rglob("*"))
+    assert files(listed) == f.select(list(DATASET), root=local_copy)
+    # the folders are those the filter may keep something in
+    for folder in set(rel(listed)) - set(DATASET):
+        assert f.could_match(folder), folder
+        assert not folder.startswith((".git", "code"))
+    assert all(p._filt is ds._filt for p in listed)
+
+
+@pytest.mark.parametrize("pattern", [
+    "*", "*/", "**", "**/", "**/*", "sub-*", "sub-0[12]/**/*.json",
+    "**/anat/*", "**/*.nii.gz", "sub-01/*/", "sub-02/ses-*/**", "README",
+    "sub-01/anat/sub-01_T1w.nii.gz", "nope/*", "[!s]*", "**/*_bold*",
+    "sub-03/meg/*.ds/*", "*.json", "sub-0?", "**/func/", "derivatives/*/sub-*",
+    "code/*", "sub-01/./anat/*",
+])
+def test_glob_matches_as_pathlib_does(family, pattern):
+    # with every file and folder considered, a filtered glob is the glob
+    everything = family(URL).with_filter(
+        folders=["code", "derivatives", "sourcedata", "stimuli"],
+        bidsignore=False,
+    )
+    bare = everything.with_filter(None)
+    expected = [r for r in rel(run(bare.glob(pattern))) if not r.startswith(".git")]
+    assert rel(run(everything.glob(pattern))) == expected
+    expected = [
+        r for r in rel(run(bare.rglob(pattern))) if not r.startswith(".git")
+    ]
+    assert rel(run(everything.rglob(pattern))) == expected
+
+
+def test_glob_is_case_sensitive_as_asked(family):
+    ds = family(URL).with_filter(datatype="anat")
+    assert run(ds.glob("SUB-*")) == []
+    assert rel(run(ds.glob("SUB-*", case_sensitive=False))) == [
+        "sub-01", "sub-02", "sub-03",
+    ]
+
+
+def test_a_bad_pattern_raises_as_in_pathlib(family):
+    ds = family(URL).with_filter(sub="01")
+    with pytest.raises(ValueError, match="Unacceptable pattern"):
+        run(ds.glob(""))
+    with pytest.raises(NotImplementedError, match="Non-relative"):
+        run(ds.glob("/sub-01"))
+    with pytest.raises(NotImplementedError, match="'..'"):
+        run(ds.glob("sub-01/../*"))
+    with pytest.raises(TypeError, match="glob pattern"):
+        run(ds.glob(3))
+
+
+def test_symbolic_links_are_not_followed(family):
+    ds = family(URL).with_filter(sub="01")
+    with pytest.raises(NotImplementedError, match="symbolic links"):
+        run(ds.glob("*", recurse_symlinks=True))
+    with pytest.raises(NotImplementedError, match="symbolic links"):
+        run(ds.rglob("*", recurse_symlinks=True))
+    with pytest.raises(NotImplementedError, match="symbolic links"):
+        run(ds.walk(follow_symlinks=True))
+
+
+def test_walk_is_filtered_and_prunes(family):
+    ds = family(URL).with_filter(datatype="anat")
+    rows = [(rel([p])[0], sorted(d), sorted(f)) for p, d, f in run(ds.walk())]
+    assert rows[0] == (".", ["sub-01", "sub-02", "sub-03"], [])
+    assert ("sub-01", ["anat"], []) in rows
+    assert ("sub-01/anat", [], ["sub-01_T1w.json", "sub-01_T1w.nii.gz"]) in rows
+    assert not [r for r in rows if "func" in r[0] or "meg" in r[0]]
+    # bottom-up: every folder after the folders below it
+    up = [rel([p])[0] for p, _, _ in run(ds.walk(top_down=False))]
+    assert sorted(up) == sorted(r[0] for r in rows)
+    assert up.index("sub-01/anat") < up.index("sub-01") < up.index(".")
+    # pruning dirnames in place, top-down
+    seen = []
+
+    async def apruned():
+        async for path, dirnames, _ in ds.walk():
+            seen.append(rel([path])[0])
+            dirnames[:] = [d for d in dirnames if d != "sub-02"]
+
+    if family is BidsPath:
+        for path, dirnames, _ in ds.walk():
+            seen.append(rel([path])[0])
+            dirnames[:] = [d for d in dirnames if d != "sub-02"]
+    else:
+        run(apruned())
+    assert not [s for s in seen if s.startswith("sub-02")]
+    assert "sub-03/anat" in seen
+
+
+def test_subjects_and_sessions_are_filtered(family):
+    ds = family(URL).with_filter(sub=["01", "02"])
+    assert run(ds.subjects()) == ["01", "02"]
+    assert run(ds.sessions()) == ["1", "2"]
+    assert run(family(URL).with_filter(ses="2").sessions()) == ["2"]
+    assert run(family(URL).with_filter(sub="03").sessions()) == []
+    assert run(ds.keys()) == ["sub-01", "sub-02"]
+
+
+def test_names_are_judged_from_the_dataset_root(family):
+    # from a folder below the root, the root is found above it
+    sub = family(f"{URL}/sub-01").with_filter(include="sub-01/anat/*")
+    assert files(run(sub.rglob("*"))) == [
+        "sub-01/anat/sub-01_T1w.json", "sub-01/anat/sub-01_T1w.nii.gz",
+    ]
+    assert sub._filt.root == BidsPath(URL)
+    # a derivatives/<pipeline>/ folder is a root, with no description
+    prep = family(f"{URL}/derivatives/prep").with_filter(sub="01", desc="x")
+    assert files(run(prep.rglob("*"))) == [
+        "derivatives/prep/sub-01/anat/sub-01_desc-x_T1w.nii.gz",
+    ]
+    # an anchor in an optional folder asks for it
+    code = family(f"{URL}/code").with_filter()
+    assert files(run(code.rglob("*"))) == ["code/run.py"]
+
+
+def test_a_dataset_without_a_description_is_rooted_where_asked(family):
+    ds = family("memory://bare/sub-01").with_filter(include="anat/*")
+    assert rel(run(ds.rglob("*")), "memory://bare") == [
+        "sub-01/anat", "sub-01/anat/sub-01_T1w.nii.gz",
+    ]
+    assert ds._filt.root == BidsPath("memory://bare/sub-01")
+
+
+def test_paths_outside_the_root_are_not_filtered(family):
+    ds = family(f"{URL}/sub-01").with_filter(sub="02")
+    assert ds._filt.root is None
+    run(ds.iterdir())
+    assert ds._filt.root == BidsPath(URL)
+    above = rel(run(ds.parent.parent.iterdir()), "memory://")
+    assert "filtered" in above
+
+
+def test_a_listing_in_a_block_sees_its_files(family):
+    ds = family(URL, mode="w").with_filter(sub="04")
+    new = "sub-04/anat/sub-04_T1w.json"
+
+    async def ablock():
+        async with ds:
+            await (ds / new).write({"Level": 1})
+            return (
+                rel([p async for p in ds.rglob("*")]),
+                await ds.subjects(),
+            )
+
+    if family is BidsPath:
+        with ds:
+            (ds / new).write({"Level": 1})
+            inside = rel(ds.rglob("*")), ds.subjects()
+    else:
+        inside = run(ablock())
+    assert inside == (["sub-04", "sub-04/anat", new], ["04"])
+
+
+def test_the_check_catches_a_filtered_path_listed_by_bagof(memory_store):
+    from bagof.paths import Path
+
+    ds = BidsPath(URL).with_filter(sub="01")
+    with pytest.raises(pytest.fail.Exception, match="listed the filtered"):
+        list(Path.glob(ds, "*"))
