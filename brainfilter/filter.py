@@ -1771,7 +1771,7 @@ class _RuledOut:
     root, or a session folder in one, below which the filter cannot match
     (`could_match`, asked once per folder), and its name agrees with the
     folder's labels, as far as a quick look at its text tells (see
-    `_labelled_as`): it does not match, then. A name that contradicts its
+    `_labels`): it does not match, then. A name that contradicts its
     folder (`sub-01/anat/sub-02_T1w.nii.gz`, not valid BIDS) is judged as
     any other, so that `select` stays exact.
     """
@@ -1783,9 +1783,10 @@ class _RuledOut:
         self.f = f
         self.subjects = subjects
         # (subject folder, next part) -> the labels a name below must agree
-        # with to be ruled out, and how many parts they take; None when the
-        # folders rule nothing out
-        self.folders: dict[tuple[str, str], tuple[list, int] | None] = {}
+        # with to be ruled out; None when the folders rule nothing out
+        self.folders: dict[
+            tuple[str, str], list[tuple[str, tuple[str, ...]]] | None
+        ] = {}
         self.verdicts: dict[str, bool] = {}   # folder -> may match below
         # Only a filter on the labels (or on participants.tsv) rules a
         # folder out, in practice: the others are not asked (a guess, which
@@ -1806,27 +1807,42 @@ class _RuledOut:
         key = (parts[0], parts[1] if len(parts) > 2 else "")
         if key not in self.folders:
             self.folders[key] = self._labels(*key)
-        found = self.folders[key]
-        if found is None:
+        labels = self.folders[key]
+        if labels is None:
             return False
-        labels, skip = found
-        return all(
-            _labelled_as(part, entity, label)
-            for part in "/".join(parts[skip:]).split("/")
-            for entity, label in labels
-        )
+        for entity, agreeing in labels:
+            # each `sub-` (`ses-`) is followed by the folder's label and the
+            # end of the pair (which may answer no for a name that agrees)
+            if path.count(entity) != sum(map(path.count, agreeing)) + (
+                path.endswith(agreeing[0][:-1])
+            ):
+                return False
+        return True
 
-    def _labels(self, sub: str, ses: str) -> tuple[list, int] | None:
-        """Return the labels to agree with below `sub/ses`, or `None`."""
+    def _labels(
+        self, sub: str, ses: str,
+    ) -> list[tuple[str, tuple[str, ...]]] | None:
+        """Return the labels a name below `sub/ses` must agree with.
+
+        Each `sub-` (and `ses-`, for a session folder ruled out) in the
+        path must be followed by the folder's label and the end of the
+        pair (`_`, `/`, `.` or the end of the path): a name may otherwise
+        have another label than its folder. As `(entity, agreeing
+        spellings)`; `None` when the folders rule nothing out.
+        """
         if not _is_entity_directory(sub, "sub"):
             return None
-        if not self._may_match(sub):
-            return [("sub", sub[4:])], 1
-        if not (self.by_ses and ses and _is_entity_directory(ses, "ses")):
-            return None
-        if self._may_match(f"{sub}/{ses}"):
-            return None
-        return [("sub", sub[4:]), ("ses", ses[4:])], 2
+        folders = [sub]
+        if self._may_match(sub):
+            if not (self.by_ses and ses and _is_entity_directory(ses, "ses")):
+                return None
+            if self._may_match(f"{sub}/{ses}"):
+                return None
+            folders.append(ses)
+        return [
+            (folder[:4], tuple(folder + end for end in "_/."))
+            for folder in folders
+        ]
 
     def _may_match(self, folder: str) -> bool:
         verdict = self.verdicts.get(folder)
@@ -1835,27 +1851,6 @@ class _RuledOut:
                 folder, self.subjects
             )
         return verdict
-
-
-def _labelled_as(name: str, key: str, label: str) -> bool:
-    """Whether a name has no `key` entity, or `key-<label>` exactly.
-
-    A quick test on the text, which may answer `False` for a name that has
-    the label (the entity twice in the name, or inside another label): the
-    caller then parses the name.
-    """
-    entity = key + "-"
-    count = name.count(entity)
-    if not count:
-        return True
-    if count > 1:
-        return False
-    start = name.index(entity)
-    if start and name[start - 1] != "_":
-        return False
-    start += len(entity)
-    end = start + len(label)
-    return name[start:end] == label and name[end:end + 1] in ("_", ".", "")
 
 
 class _Selection:
