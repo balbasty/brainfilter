@@ -1,0 +1,193 @@
+# Filter API: specification
+
+Status: **agreed with the maintainer (2026-11-30)**. It supersedes the draft notes of PR #82.
+The issues of the implementation plan (section 8) cite the sections below.
+
+## 0. Principles
+
+1. **`BidsFilter` is a pattern.** It tests BIDS names and does no I/O.
+2. **Paths do the I/O.** A path can carry a filter, as it carries `mode`. Every path method keeps
+   the pathlib name and signature.
+3. **Matching and association are separate.** A file is listed when its own name matches.
+   Association adds related files. It never removes a file.
+4. **Storage is the job of bagof-paths and fsspec.** brainfilter contains no S3, HTTP or OpenNeuro
+   code.
+5. **Policy stays with the caller.** In brainspresso, that means its download manager, locks,
+   manifests, `exclude_sub`, fingerprints, and the roast rule that a sidecar is written with its
+   image.
+
+## 1. Kinds of files
+
+Every file has exactly one kind, `PureBidsPath.kind`:
+
+| kind | files |
+|---|---|
+| `data` | Recordings. This includes every file inside a directory recording (`*_meg.ds/`, `*.ome.zarr/`) and every part of a multi-file recording (BrainVision `.vhdr`/`.vmrk`/`.eeg`). `m0scan`, `magnitude*`, `phasediff` and `sbref` are data. |
+| `companion` | The schema's `associations` that are not images: events, physio, stim, channels, electrodes, coordsystem, aslcontext, `.bval`, `.bvec`, and so on. Also the companions the schema does not list: photo, headshape, markers, and so on. |
+| `sidecar` | Every `.json` file that describes another file, including `events.json`, `participants.json`, and the JSON of the `scans` and `sessions` tables. |
+| `table` | `participants.tsv`, `samples.tsv`, `*_sessions.tsv`, `*_scans.tsv`, `phenotype/*.tsv`. |
+| `dataset` | `dataset_description.json`, `README*`, `CHANGES`, `LICENSE`, `CITATION.cff`. |
+| `other` | Everything else: unknown files, `code/`, `stimuli/`, and so on. |
+
+A nested dataset (`derivatives/x/` with its own `dataset_description.json`) follows the same rules
+from its own root.
+
+## 2. `PureBidsPath`: lexical knowledge
+
+This section replaces a public `brainfilter.names` module.
+
+- **Fix:** a file inside a directory recording gets the recording's entities, suffix and datatype.
+  Today it gets none.
+- **New:**
+  - `p.kind`;
+  - `p.recording`: the directory recording that `p` lies in, or `p` itself;
+  - `meta.applies_to(data)`: BIDS inheritance between two names.
+- **Kept:** `p.is_metadata`, which becomes `p.kind in {"sidecar", "companion"}`.
+
+## 3. `BidsFilter`
+
+**Conditions.** A condition is a test on one name. Conditions combine with `&`, `|`, `~` and
+`Not`.
+
+- The entity, sidecar-value and `participants` conditions are unchanged.
+- **New:** `kind=`. Examples: `kind="data"`, `kind={"data", "companion"}`, `kind=Not("sidecar")`.
+- `include=` and `exclude=` become ordinary conditions on the path relative to the root. A
+  directory recording is matched on its own path (from PR #80).
+- A filter ranges over every kind of file by default, as a glob does: `suffix="bold"` matches the
+  image and `*_bold.json`.
+- An empty collection is no filter, and `Not` of an empty collection keeps nothing. This is
+  documented (PR #77).
+
+**Options.** These are defaults, which a filtered path or `select` may override:
+
+- `associated=False | True | {kinds}`. `True` means every kind except `other`.
+- `folders=` and `bidsignore=`, as today.
+- In a combination, the current `_agreed_options` rule applies.
+
+**Methods:**
+
+| method | meaning |
+|---|---|
+| `f.matches(name) -> bool \| None` | Takes a string or path relative to the dataset root. Returns `None` when a sidecar-value or `participants` condition cannot be answered from the name. Replaces `keep_data`. |
+| `f.could_match(prefix) -> bool` | Takes a folder, optionally followed by the start of a file name made of whole `key-label` pairs. `False` means nothing under it can match. `True` means maybe. Replaces `keep_subject` and the private `_holds`. |
+| `f.select(paths, root=None, *, associated=…, folders=…, bidsignore=…)` | Returns the paths whose names match, plus their associated files. The listing root is a dataset root, and a nested `dataset_description.json` roots the tree below it. `root=` is needed only to read sidecars or `participants.tsv`. Without `associated` and without content conditions, `f.select(L) == [p for p in L if f.matches(p)]`. |
+
+**Removed:** `walk`, `awalk`, `__call__`, `keep_data`, `keep_subject`. A filter pickles (PR #77).
+
+## 4. Association
+
+Association runs until nothing more is added. It starts from the matched files, and it adds only
+files whose kind is in `associated`.
+
+| from a matched … | it adds |
+|---|---|
+| any file but a sidecar | its JSON sidecars, at every level (inheritance) |
+| `data` | its companions, found by inheritance where the schema allows; the data files of its group (`asl` → `m0scan`; `phasediff` → `magnitude1`/`magnitude2`; bold or dwi → `sbref`); the `scans.tsv` of its session; the `sessions.tsv` of its subject; `participants.tsv` |
+| `companion`, or a `table` other than `participants.tsv` | the `sessions.tsv` of its subject. It does not add `scans.tsv`. |
+| any file | the `dataset` files, when that kind is asked for |
+
+**Invariants:**
+
+- For one path, the association equals `p.sidecars + p.companions` plus the table above.
+- A matched file is always listed.
+
+Table rows are never trimmed.
+
+Fieldmaps (`IntendedFor`, `B0FieldIdentifier`) are not associated for now. A separate issue tracks
+this.
+
+## 5. Filtered paths
+
+```python
+ds = BidsPath(url, filter=f)                        # constructor
+ds = BidsPath(url).with_filter(f, virtual=False, associated=…, folders=…, bidsignore=…)
+ds = BidsPath(url).with_filter(sub=1, kind="data")  # conditions as keywords
+ds.filter       # the BidsFilter in effect (with overrides), or None
+ds.virtual      # bool
+```
+
+**General rules:**
+
+- Every derived path inherits the filter, as it inherits `mode`: `/`, `parent`, `iterdir`,
+  `sidecars`, and so on.
+- `with_filter(g)` on a filtered path gives `f & g`. `with_filter(None)` removes the filter.
+- The filter is left out of equality and hashing. The repr shows it.
+- Names are judged from the dataset root: the nearest ancestor with a `dataset_description.json`,
+  else the path where `with_filter` was called.
+- The current `ds.filter(...) -> list` becomes `list(ds.rglob("*"))`.
+
+**What the filter affects:**
+
+| | `virtual=False` (selection) | `virtual=True` (virtual dataset) |
+|---|---|---|
+| **Listing:** `iterdir`, `glob`, `rglob`, `walk`, `copy` of a folder, `subjects()`, `sessions()` | filtered | filtered |
+| **Direct access:** `/`, `exists`, `stat`, `open`, `read_*` | the whole store | an unlisted file does not exist (`FileNotFoundError`) |
+| **BIDS navigation:** `sidecar(s)`, `companion(s)`, `fieldmaps` | the whole store | listed files only |
+| **Writes** | unchanged | writing a file that would not be listed raises `FilteredOutError` (a `PermissionError`); writing a file that would be listed is allowed |
+
+**Listings:**
+
+- **Folders:** a folder is listed unless `could_match` is `False` (the cheap rule), so it may turn
+  out empty. `rglob` and `copy` stay exact. `copy` creates only the folders of the files it copies.
+- **Without `associated`:** listings stream, and they prune with `could_match`.
+- **With `associated` or `virtual=True`:**
+  - One pass computes the selection under the dataset root. It prunes with `could_match`, and lists
+    a folder recursively once nothing more can be pruned below it, if the store can do so.
+  - The selection is cached on the filtered root and shared by the paths derived from it.
+  - Writes made through those paths update the cache. A new `with_filter(...)` gives a new cache.
+
+**`copy` of a filtered folder** (sync, and async on `AsyncBidsPath`):
+
+- It copies the files that `rglob("*")` lists, keeping their relative paths, across stores.
+- It copies directory recordings whole.
+- It copies concurrently.
+- It keeps the bagof-paths signature and the pathlib behaviour, so existing files are overwritten.
+
+## 6. `openneurofs` (separate repository)
+
+- **URL:** `openneuro://<dataset>[@<tag>|@draft]/<path>`.
+  - The tag sits at the dataset level only: `ds000117@1.0.6` acts as the bucket
+    (`bucketed=True`, `absolute=True`).
+  - With no tag, "latest" is resolved once, when the filesystem is created, and shows in the paths.
+  - `tag=` as a storage option is an alternative. It is an error if it disagrees with the URL.
+  - Staging is selected with `url=`.
+- **Filesystem:**
+  - fsspec `AsyncFileSystem` on aiohttp, registered through the `fsspec.specs` entry point.
+    Read-only.
+  - `_ls`: GraphQL `files(tree: <id>)`, with a cache from path to tree id.
+  - `_find`: `recursive: true` on a subtree.
+  - `_info`: size, type, urls, annexed, and the SHA256 from the annex key.
+  - `_cat_file`: through the versioned S3 URL, with byte ranges.
+- **Token:** `token=`, then `OPENNEURO_API_KEY`, then the keyring (`[auth]` extra).
+- **Packaging:** brainfilter exposes it as `brainfilter[openneuro]`. brainspresso depends on it
+  directly and keeps its S3 fallback for the latest snapshot.
+- **To confirm on the live API:** the exact GraphQL field names.
+
+## 7. Fate of the earlier work
+
+| item | fate |
+|---|---|
+| PRs #77, #78 | merge |
+| PR #80 / #73 | keep; rebase on `include`/`exclude` as conditions |
+| PR #81 / #74 | keep the string fast path and the string-keyed scopes; rebase on the new `select`; the early drop becomes `could_match` |
+| PR #79 / #72 | close; the rule moves into association (section 4) |
+| PR #76 / #65 | close; the root rule becomes the default (section 3) |
+| PR #75 / #64 | close; replaced by section 2 |
+| #70, #71 | close; replaced by `matches` and `could_match` |
+| #69 | park under #8 |
+| PR #82 | close; superseded by this document |
+
+## 8. Implementation plan
+
+One PR per phase. P1, P6 and P7 run in parallel with the rest. P2, then P3, then P4.
+
+| phase | content | tier |
+|---|---|---|
+| P1 | section 2 | Low-Effort Opus |
+| P2 | section 3 | High-Effort Opus |
+| P3 | section 4, with the invariant tests | High-Effort Opus, then Fable (review of the code only) |
+| P4 | section 5: filtered paths, `virtual=`, the cache, transactions | Fable (plan only), then High-Effort Opus |
+| P5 | pruning at every level, recursive listing where the store has one, rebase of #81 | High-Effort Opus |
+| P6 | `copy` of filtered folders | Low-Effort Opus |
+| P7 | the `openneurofs` repository | Low-Effort Opus |
+| P8 | brainspresso migration (balbasty/brainspresso#9) | High-Effort Opus |
