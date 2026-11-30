@@ -906,8 +906,10 @@ class TreeMixin:
         suffix, its entities are a subset of this file's (same labels), and
         it is in this file's directory or an ancestor up to the dataset
         root (BIDS inheritance): the nearest ancestor that holds a
-        `dataset_description.json`. If no ancestor holds one, only the
-        sidecars in this file's own directory count. Within one directory,
+        `dataset_description.json` or is a `derivatives/<pipeline>/` folder
+        (the root of a derivative dataset, with a description or without).
+        If no ancestor is one, only the sidecars in this file's own
+        directory count. Within one directory,
         a sidecar with more entities comes first. Inside a transaction, new
         sidecars count.
 

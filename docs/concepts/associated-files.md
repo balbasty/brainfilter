@@ -68,9 +68,10 @@ added, and so brings nothing.
 | From a file of kind … | come along |
 |---|---|
 | any kind but `sidecar` | its JSON sidecars, at every level up to its dataset root, by [inheritance](inheritance.md): what `path.sidecars` finds |
-| `data` | its companions, by inheritance where the schema allows it: what `path.companions` finds (events, physiological recordings, channels, gradient tables, the `scans.tsv` and `sessions.tsv` that apply, ...) |
+| `data` | the companions of its recording, by inheritance where the schema allows it: what `path.companions` finds (events, physiological recordings, channels, gradient tables, the `scans.tsv` and `sessions.tsv` that apply, ...) |
+| `data` | the other parts of its recording: the files with its name and another extension, of kind `data` (the `.vmrk` and `.eeg` of a BrainVision `.vhdr`, the `.fdt` of an EEGLAB `.set`) |
 | `data` | the images of its group, in its folder and with its entities: a `bold`, `cbv`, `phase` or `dwi` image brings its `sbref`, an `asl` series its `m0scan`, an `svs` or `mrsi` scan its `mrsref`, a `phasediff` fieldmap its `magnitude1` and `magnitude2` |
-| `data` | the `scans.tsv` of its session (or of its subject, without sessions), the `sessions.tsv` of its subject, and `participants.tsv` |
+| `data` | the `scans.tsv` of its session (or of its subject, without sessions), the `sessions.tsv` of its subject, in its dataset, and `participants.tsv` |
 | `companion`, or `table` but `participants.tsv` | the `sessions.tsv` of its subject, and no `scans.tsv` |
 | any kind | the `dataset` files: `dataset_description.json`, `README`, `CHANGES`, `LICENSE`, `CITATION.cff` |
 
@@ -95,20 +96,25 @@ sub-01/sub-01_sessions.tsv
 []
 ```
 
-For one data file, what comes along is its `sidecars` and its `companions`
-(see [Companions and fieldmaps](../tutorials/associated-files.md)), the rest
-of the table, and what those files bring in turn: the sidecars of its
-companions and tables, for instance.
+For one data file, what comes along is its `sidecars` and the `companions`
+of its recording (see
+[Companions and fieldmaps](../tutorials/associated-files.md)), the rest of
+the table, and what those files bring in turn: the sidecars of its
+companions and tables, for instance. A file inside a directory recording
+(`*_meg.ds/`, `*.ome.zarr/`) brings what the recording brings.
 
 ## Datasets within a dataset
 
 The listing root is a dataset root, and so is each folder of the listing
 that holds a `dataset_description.json`, and each `derivatives/<pipeline>/`
-folder. Sidecars and companions are found up to the nearest root, as for
-[inheritance](inheritance.md). `participants.tsv` and the dataset's files are
-those of the nearest root and of every root above it: a file of a
-derivative dataset brings the description of its pipeline and that of the
-raw dataset.
+folder, with a description or without, as for `path.sidecars`. Sidecars and
+companions are found up to the nearest root, as for
+[inheritance](inheritance.md), and the `scans.tsv` and `sessions.tsv` of a
+file are those of the subject and session folders of its nearest root.
+`participants.tsv` and the dataset's files are those of the nearest root
+and of every root above it: a file of a derivative dataset brings the
+description, `README` and `participants.tsv` of its pipeline, and those of
+the raw dataset.
 
 ## What is never added
 
@@ -119,7 +125,16 @@ along, whatever they describe. A file of kind `other` is never added either.
 And association only adds: every match stays in the selection, whatever
 kinds are asked for, and a filter's `exclude` does not apply to what comes
 along. So `BidsFilter(exclude="*.json")` drops `dataset_description.json`,
-and `associated={"dataset"}` brings it back.
+and `associated={"dataset"}` brings it back; to keep the sidecars out of a
+selection with association, leave `"sidecar"` out of `associated`.
+
+A sidecar that `.bidsignore` names still gives its values to a sidecar
+filter (`RepetitionTime=2`), as it describes the files below it, but it
+is not returned. `bidsignore=False` returns it. In the same way, only the
+recordings the listing considers tell whether a photo, a head shape or
+markers with an acquisition label needs that label: on a dataset whose
+`.bidsignore` names recordings, what comes along may then differ from what
+`path.companions` finds, which sees every recording of the store.
 
 Fieldmaps (`IntendedFor`, `B0FieldIdentifier`) do not come along yet: the
 `fieldmaps` of a path finds those of one image
@@ -141,3 +156,10 @@ When such a file comes along for want of a recording with its label, the
 walk lists the folders it left out below that file, until it finds one or
 has listed them all. So `ds.filter(f, associated=True)` is always what
 `f.select()` returns of the whole listing.
+
+This has a cost. A photo of the nasion (`sub-01/sub-01_acq-NAS_photo.jpg`)
+at the level of a subject, whose label no recording has, makes the walk list
+every session of that subject it left out, to find that none has it: with
+`BidsFilter(ses="1", associated=True)`, every session of every subject that
+has such a photo is listed. Leaving `"companion"` out of `associated`, or
+the photos out of the listing, avoids it.

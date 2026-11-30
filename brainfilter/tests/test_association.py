@@ -214,6 +214,118 @@ def test_a_directory_recording_has_its_acq_label_for_an_acq_tag(
     assert _rel(root.filter(f), root) == kept
 
 
+def test_a_derivatives_pipeline_folder_is_a_root_without_a_description(tmp_path):
+    # the raw dataset's T1w.json does not apply below derivatives/x/, for a
+    # filter as for `path.sidecars`
+    listing = ["dataset_description.json", "T1w.json", "derivatives/x/T1w.json",
+               "derivatives/x/sub-01/anat/sub-01_T1w.nii.gz"]
+    for rel in listing:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("{}")
+    root = BidsPath(str(tmp_path))
+    image = root / listing[-1]
+    assert _rel(image.sidecars, root) == ["derivatives/x/T1w.json"]
+    f = BidsFilter(suffix="T1w", extension=".nii.gz", associated="sidecar")
+    assert f.select(listing, folders="derivatives") == listing[2:]
+
+
+def test_the_tables_of_a_nested_dataset_are_its_own():
+    # a dataset rooted at a session has no subject folder of its own: its
+    # files bring the scans.tsv of their folder, not the subject's table
+    listing = [
+        "dataset_description.json", "sub-01/sub-01_sessions.tsv",
+        "sub-01/ses-1/dataset_description.json",
+        "sub-01/ses-1/sub-01_ses-1_scans.tsv",
+        "sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz",
+        "sub-01/ses-2/sub-01_ses-2_scans.tsv",
+        "sub-01/ses-2/anat/sub-01_ses-2_T1w.nii.gz",
+    ]
+    f = BidsFilter(ses="1", suffix="T1w", associated="table")
+    assert f.select(listing) == [
+        "sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz",
+        "sub-01/ses-1/sub-01_ses-1_scans.tsv",
+    ]
+    f = BidsFilter(ses="2", suffix="T1w", associated="table")
+    assert f.select(listing) == [
+        "sub-01/ses-2/anat/sub-01_ses-2_T1w.nii.gz",
+        "sub-01/ses-2/sub-01_ses-2_scans.tsv", "sub-01/sub-01_sessions.tsv",
+    ]
+
+
+MULTI = [
+    "dataset_description.json",
+    "sub-01/eeg/sub-01_task-x_eeg.vhdr", "sub-01/eeg/sub-01_task-x_eeg.vmrk",
+    "sub-01/eeg/sub-01_task-x_eeg.eeg", "sub-01/eeg/sub-01_task-x_eeg.json",
+    "sub-01/eeg/sub-01_task-y_eeg.eeg",          # another recording
+    "sub-01/eeg/sub-01_task-x_run-1_eeg.vmrk",   # another one too
+    "sub-01/eeg/sub-01_task-z_eeg.set", "sub-01/eeg/sub-01_task-z_eeg.fdt",
+]
+
+
+def test_a_recording_in_several_files_comes_whole():
+    vhdr = BidsFilter(extension=".vhdr")
+    assert vhdr.select(MULTI, associated=True) == sorted(MULTI[:5])
+    assert vhdr.select(MULTI, associated="data") == sorted(MULTI[1:4])
+    assert vhdr.select(MULTI, associated="sidecar") == sorted([
+        MULTI[1], MULTI[4],
+    ])
+    assert BidsFilter(extension=".set").select(MULTI, associated="data") == [
+        MULTI[-1], MULTI[-2],
+    ]
+
+
+# -- time: association grows with the number of files ------------------------------
+
+def _crowded_folder(n):
+    """One folder with `n` runs of an image, its sidecar and its events."""
+    stem = "sub-01/func/sub-01_task-x_run-{}_"
+    return ["dataset_description.json", *(
+        f"{stem.format(i)}{name}" for i in range(n)
+        for name in ("bold.nii.gz", "bold.json", "events.tsv")
+    )]
+
+
+def _crowded_root(n):
+    """`n` tasks, each with an image in a subject and a sidecar at the top."""
+    return ["dataset_description.json", *(
+        path for i in range(n) for path in (
+            f"task-t{i}_bold.json", f"sub-01/func/sub-01_task-t{i}_bold.nii.gz",
+        )
+    )]
+
+
+def _crowded_zarr(n):
+    """`n` images next to a directory recording of `n` chunks."""
+    zarr = "sub-01/micr/sub-01_sample-A_BF.ome.zarr"
+    return ["dataset_description.json", *(
+        f"sub-01/micr/sub-01_sample-A_run-{i}_BF.png" for i in range(n)
+    ), *(f"{zarr}/0/{i}" for i in range(n))]
+
+
+def _per_file(listing, f):
+    best = min(_timed(lambda: f.select(listing)) for _ in range(3))
+    return best / len(listing)
+
+
+def _timed(call):
+    start = time.perf_counter()
+    call()
+    return time.perf_counter() - start
+
+
+@pytest.mark.parametrize("crowded, f", [
+    (_crowded_folder, BidsFilter(suffix="bold", extension=".nii.gz")),
+    (_crowded_root, BidsFilter(extension=".nii.gz")),
+    (_crowded_zarr, BidsFilter(extension=".png")),
+], ids=["folder", "root", "zarr"])
+def test_association_takes_a_time_linear_in_the_files(crowded, f):
+    # ten times the files take about ten times as long, not a hundred
+    f = f & BidsFilter(associated=True)
+    assert len(f.select(crowded(200))) > 200
+    small, large = _per_file(crowded(200), f), _per_file(crowded(2000), f)
+    assert large < 3 * small, (small, large)
+
+
 # -- properties on random listings --------------------------------------------------
 
 def _random_kinds(rng):
