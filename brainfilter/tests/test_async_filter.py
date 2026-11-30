@@ -3,6 +3,7 @@ import pytest
 
 from brainfilter.bidspath import AsyncBidsPath, BidsPath
 from brainfilter.filter import BidsFilter
+from brainfilter.tests.conftest import awalk, walk
 from brainfilter.tests.test_filter import LISTING, SET_UP, _make
 
 pytestmark = pytest.mark.anyio
@@ -15,11 +16,11 @@ async def test_awalk_local(tmp_path):
     _make(tmp_path, LISTING)
     root = AsyncBidsPath(str(tmp_path))
     for f in FILTERS:
-        kept = await f.awalk(str(tmp_path))
+        kept = await awalk(f, str(tmp_path))
         assert all(isinstance(p, AsyncBidsPath) for p in kept)
         assert [p.relative_to(root).as_posix() for p in kept] == f.select(LISTING)
-        assert kept == f.walk(str(tmp_path))
-        assert await f.awalk(root) == kept
+        assert kept == walk(f, str(tmp_path))
+        assert await awalk(f, root) == kept
 
 
 @pytest.fixture
@@ -39,11 +40,11 @@ async def test_awalk_memory_native_async(memory_listing, async_memory):
     root = AsyncBidsPath(memory_listing)
     assert type(root.wrapped).__name__ == "AsyncFSPath"   # the native driver
     for f in FILTERS:
-        kept = await f.awalk(root)
+        kept = await awalk(f, root)
         assert all(isinstance(p, AsyncBidsPath) for p in kept)
         assert all(type(p.wrapped).__name__ == "AsyncFSPath" for p in kept)
         assert [p.relative_to(root).as_posix() for p in kept] == f.select(LISTING)
-        assert await f.awalk(memory_listing) == kept
+        assert await awalk(f, memory_listing) == kept
 
 
 async def test_awalk_companion_files(tmp_path):
@@ -53,7 +54,7 @@ async def test_awalk_companion_files(tmp_path):
               BidsFilter(suffix="pet"), BidsFilter(acq="crosstalk"),
               BidsFilter(suffix="photo"), BidsFilter(acq="b"),
               BidsFilter(task="noise", ses="1")):
-        kept = await f.awalk(root)
+        kept = await awalk(f, root)
         assert [p.relative_to(root).as_posix() for p in kept] == f.select(SET_UP)
 
 
@@ -62,7 +63,7 @@ async def test_awalk_results_read_asynchronously(tmp_path):
     (tmp_path / "participants.tsv").write_text("participant_id\nsub-01\n")
     (tmp_path / "sub-01" / "anat").mkdir(parents=True)
     (tmp_path / "sub-01" / "anat" / "sub-01_T1w.nii.gz").write_bytes(b"")
-    kept = {p.name: p for p in await BidsFilter().awalk(str(tmp_path))}
+    kept = {p.name: p for p in await awalk(BidsFilter(), str(tmp_path))}
     assert await kept["dataset_description.json"].get("Name") == "x"
     assert await kept["participants.tsv"].as_list() == [
         {"participant_id": "sub-01"}
@@ -128,7 +129,7 @@ async def test_awalk_native_async_prunes_and_lists_levels_at_once(
     listed, running = count_listings
     root = AsyncBidsPath(memory_listing)
     assert type(root.wrapped).__name__ == "AsyncFSPath"
-    kept = await BidsFilter().awalk(root)
+    kept = await awalk(BidsFilter(), root)
     assert [p.relative_to(root).as_posix() for p in kept] == (
         BidsFilter().select(LISTING)
     )
@@ -140,7 +141,7 @@ async def test_awalk_native_async_prunes_and_lists_levels_at_once(
     # the sync walk lists the same directories, on the synchronous store
     _sync_memory(monkeypatch)
     listed.clear()
-    assert BidsFilter().walk(memory_listing) == [
+    assert walk(BidsFilter(), memory_listing) == [
         BidsPath(memory_listing) / p.relative_to(root).as_posix() for p in kept
     ]
     assert sorted(set(listed)) == sorted(
@@ -151,7 +152,7 @@ async def test_awalk_native_async_prunes_and_lists_levels_at_once(
 async def test_awalk_lists_folders_asked_for(memory_listing, async_memory,
                                              count_listings):
     listed, _ = count_listings
-    kept = await BidsFilter(folders="derivatives").awalk(memory_listing)
+    kept = await awalk(BidsFilter(folders="derivatives"), memory_listing)
     assert "/brainfilter-walk/derivatives/surfaces/sub-01" in listed
     assert any(p.name == "x.gii" for p in kept)
 
@@ -164,12 +165,12 @@ async def test_walk_and_awalk_rebuild_a_root_of_the_other_family(
     native = AsyncBidsPath(memory_listing)
     assert type(native.wrapped).__name__ == "AsyncFSPath"
     # a synchronous root, listed on the native async driver
-    kept = await f.awalk(BidsPath(memory_listing))
+    kept = await awalk(f, BidsPath(memory_listing))
     assert all(type(p.wrapped).__name__ == "AsyncFSPath" for p in kept)
     assert [p.relative_to(native).as_posix() for p in kept] == expected
     # a native async root, listed synchronously
     _sync_memory(monkeypatch)
-    kept = f.walk(native)
+    kept = walk(f, native)
     assert all(isinstance(p, BidsPath) for p in kept)
     assert [p.relative_to(BidsPath(memory_listing)).as_posix() for p in kept] == (
         expected

@@ -13,6 +13,7 @@ import typing_extensions
 from brainfilter.bidspath import AsyncBidsPath, BidsPath
 from brainfilter.conditions import Glob, Not
 from brainfilter.filter import BidsFilter
+from brainfilter.tests.conftest import awalk, walk
 
 FILES = {
     "dataset_description.json": "{}",
@@ -20,14 +21,14 @@ FILES = {
         "participant_id\tgroup\nsub-01\ta\nsub-02\tb\nsub-001\ta\nsub-10\tb\n"
     ),
     "README": "x",
-    # describes sub-01's image only, so its fate depends on sub-01
+    # describes sub-01's image only, and is matched on its own name
     "T2w.json": "{}",
     "task-rest_bold.json": '{"RepetitionTime": 2}',
     "sub-01/sub-01_sessions.tsv": "session_id\nses-1\nses-2\n",
     "sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz": "x",
     "sub-01/ses-1/anat/sub-01_ses-1_T2w.nii.gz": "x",
     "sub-01/ses-2/func/sub-01_ses-2_task-rest_bold.nii.gz": "x",
-    # describes ses-2 only, so its fate depends on ses-2
+    # describes ses-2 only, and is matched on its own name
     "sub-01/sub-01_task-rest_bold.json": "{}",
     "sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz": "x",
     "sub-001/anat/sub-001_T1w.nii.gz": "x",
@@ -95,7 +96,7 @@ def _rel(paths, root):
 def no_pruning(monkeypatch):
     """Call to make every walk list every subject and session folder."""
     def disable():
-        monkeypatch.setattr(BidsFilter, "_may_hold", lambda self, *args: True)
+        monkeypatch.setattr(BidsFilter, "_could_match", lambda self, *args: True)
     return disable
 
 
@@ -110,12 +111,12 @@ def test_walk_prunes_without_changing_results(store, listed_dirs, no_pruning):
     pruned = {}
     for f in PRUNING + NOT_PRUNING:
         listed_dirs.clear()
-        pruned[id(f)] = (_rel(f.walk(root), root), len(listed_dirs))
+        pruned[id(f)] = (_rel(walk(f, root), root), len(listed_dirs))
     expected = {id(f): _expected(f) for f in PRUNING + NOT_PRUNING}
     no_pruning()
     for f in PRUNING + NOT_PRUNING:
         listed_dirs.clear()
-        kept = _rel(f.walk(root), root)
+        kept = _rel(walk(f, root), root)
         assert pruned[id(f)][0] == kept == expected[id(f)]
         if f in PRUNING:
             assert pruned[id(f)][1] < len(listed_dirs)
@@ -137,8 +138,9 @@ def test_a_file_takes_the_labels_of_its_folders():
     assert BidsFilter(ses=typing_extensions.Never).select(t1w) == []
     assert BidsFilter(ses="2").select(t1w) == t1w
     assert BidsFilter(ses="1").select(t1w) == []
-    assert BidsFilter().keep_data(t1w[0])
-    assert not BidsFilter(ses="1").keep_data(t1w[0])
+    assert BidsFilter().matches(t1w[0])
+    assert BidsFilter(ses="1").matches(t1w[0]) is False
+    assert BidsFilter(ses="1").could_match("sub-01/ses-2") is False
 
 
 def test_a_name_that_contradicts_its_folder_is_judged_on_the_name(store):
@@ -150,40 +152,37 @@ def test_a_name_that_contradicts_its_folder_is_judged_on_the_name(store):
     (root / odd).write_text("x")
     assert BidsFilter(sub="02").select([odd]) == [odd]
     assert BidsFilter(sub="01").select([odd]) == []
-    assert odd not in _rel(BidsFilter(sub="01").walk(ROOT), root)
-    assert odd not in _rel(BidsFilter(sub="02").walk(ROOT), root)
+    assert odd not in _rel(walk(BidsFilter(sub="01"), ROOT), root)
+    assert odd not in _rel(walk(BidsFilter(sub="02"), ROOT), root)
 
 
 def test_pruned_folders_are_not_listed(store, listed_dirs):
-    BidsFilter(sub="02", datatype="anat").walk(ROOT)
+    walk(BidsFilter(sub="02", datatype="anat"), ROOT)
     assert "/pruned/sub-02/ses-1/anat" in listed_dirs
     assert not any(d.startswith(("/pruned/sub-01", "/pruned/sub-10"))
                    for d in listed_dirs)
     listed_dirs.clear()
-    BidsFilter(ses="1", datatype="anat").walk(ROOT)
+    walk(BidsFilter(ses="1", datatype="anat"), ROOT)
     assert "/pruned/sub-10/ses-1" in listed_dirs
     assert not any("ses-2" in d for d in listed_dirs)
     listed_dirs.clear()
-    BidsFilter(participants={"group": "b"}, datatype="anat").walk(ROOT)
+    walk(BidsFilter(participants={"group": "b"}, datatype="anat"), ROOT)
     assert not any(d.startswith(("/pruned/sub-01", "/pruned/sub-001"))
                    for d in listed_dirs)
 
 
-def test_a_pruned_folder_is_listed_when_metadata_above_depends_on_it(
-    store, listed_dirs
-):
-    # T2w.json applies to an image of sub-01 only; with sub-01 left out,
-    # the walk looks into sub-01 to find it, and drops T2w.json as select
-    # does. Nothing below sub-02 needs this.
-    kept = _rel(BidsFilter(sub="02").walk(ROOT), BidsPath(ROOT))
+def test_a_pruned_folder_is_never_listed(store, listed_dirs):
+    # T2w.json applies to an image of sub-01 only, which does not matter:
+    # it is matched on its own name, and has no subject
+    kept = _rel(walk(BidsFilter(sub="02"), ROOT), BidsPath(ROOT))
     assert "T2w.json" not in kept
-    assert "/pruned/sub-01/ses-1/anat" in listed_dirs
-    # task-rest_bold.json too, and sub-01 settles both: sub-10 is not listed
-    assert "/pruned/sub-10" not in listed_dirs
-    listed_dirs.clear()
-    # a metadata file the other filters drop needs nothing listed
-    BidsFilter(sub="02", suffix="T1w").walk(ROOT)
-    assert not any(d.startswith("/pruned/sub-01") for d in listed_dirs)
+    assert "T2w.json" in _rel(walk(BidsFilter(suffix="T2w"), ROOT), BidsPath(ROOT))
+    for f in (BidsFilter(sub="02"), BidsFilter(sub="02", suffix="T1w"),
+              BidsFilter(sub="02") | BidsFilter(sub=Not(Glob("*")))):
+        listed_dirs.clear()
+        walk(f, ROOT)
+        assert not any(d.startswith(("/pruned/sub-01", "/pruned/sub-10"))
+                       for d in listed_dirs)
 
 
 @pytest.mark.anyio
@@ -195,11 +194,11 @@ async def test_awalk_prunes_without_changing_results(
     pruned = {}
     for f in PRUNING + NOT_PRUNING:
         listed_dirs.clear()
-        pruned[id(f)] = (_rel(await f.awalk(root), root), len(listed_dirs))
+        pruned[id(f)] = (_rel(await awalk(f, root), root), len(listed_dirs))
     no_pruning()
     for f in PRUNING + NOT_PRUNING:
         listed_dirs.clear()
-        kept = _rel(await f.awalk(root), root)
+        kept = _rel(await awalk(f, root), root)
         assert pruned[id(f)][0] == kept
         if f in PRUNING:
             assert pruned[id(f)][1] < len(listed_dirs)
@@ -213,10 +212,10 @@ async def test_awalk_matches_walk_when_pruning(store, async_memory, monkeypatch)
 
     from fsspec.implementations.memory import MemoryFileSystem
 
-    results = [_rel(await f.awalk(ROOT), AsyncBidsPath(ROOT)) for f in PRUNING]
+    results = [_rel(await awalk(f, ROOT), AsyncBidsPath(ROOT)) for f in PRUNING]
     registry = sys.modules["fsspec.registry"]._registry
     monkeypatch.setitem(registry, "memory", MemoryFileSystem)
-    assert results == [_rel(f.walk(ROOT), BidsPath(ROOT)) for f in PRUNING]
+    assert results == [_rel(walk(f, ROOT), BidsPath(ROOT)) for f in PRUNING]
 
 
 # A headshape of the subject named by its `acq` label: whether it applies to
@@ -230,6 +229,8 @@ TAGGED = {
 }
 
 
+@pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                   reason="association: #86")
 @pytest.mark.parametrize("acq", ["a", "b"])
 def test_a_pruned_folder_is_listed_when_an_acq_tag_depends_on_it(
     store, listed_dirs, acq
@@ -240,9 +241,9 @@ def test_a_pruned_folder_is_listed_when_an_acq_tag_depends_on_it(
     for rel, content in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(content)
-    f = BidsFilter(ses="2")
+    f = BidsFilter(ses="2", associated=True)
     listed_dirs.clear()
-    kept = _rel(f.walk("memory://tagged"), root)
+    kept = _rel(walk(f, "memory://tagged"), root)
     assert kept == _rel(f.select([root / r for r in files], root=root), root)
     # with acq-a in session 1, the headshape is that recording's alone
     assert ("sub-01/sub-01_acq-a_headshape.pos" in kept) is (acq == "b")

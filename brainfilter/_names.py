@@ -885,10 +885,11 @@ def path_kind(parts: Sequence[str]) -> str:
         return "other"
     parsed = parse_name(name)
     suffix, ext, entities = parsed.suffix, parsed.extension, parsed.entities
+    if top == "phenotype" and len(parts) == 2:
+        # a measurement tool's table, whatever its name (`NEO_FFI.tsv`)
+        return {".tsv": "table", ".json": "sidecar"}.get(ext, "other")
     if suffix is None:
         return "other"
-    if top == "phenotype" and len(parts) == 2:
-        return {".tsv": "table", ".json": "sidecar"}.get(ext, "other")
     if len(parts) > 1 and not top.startswith("sub-"):
         return "other"
     if ext == ".json":

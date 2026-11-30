@@ -191,25 +191,10 @@ after the recording (`acq-pre`, `acq-post`, as MNE-BIDS writes them). So
 such a file is matched by its label only when one of the recordings it
 would describe has the same label. When none has it, the label describes the
 file itself, and the file applies to every recording it matches on its
-other entities. Here no recording has `acq-NAS`, so the photo of the nasion
-comes along with both recordings, while the head shape labelled `acq-a`
-belongs to the recording of that acquisition alone.
-
-```pycon
->>> from brainfilter import BidsFilter
->>> listing = [
-...     "dataset_description.json",
-...     "sub-01/meg/sub-01_task-rest_acq-a_meg.fif",
-...     "sub-01/meg/sub-01_task-rest_acq-b_meg.fif",
-...     "sub-01/meg/sub-01_acq-NAS_photo.jpg",
-...     "sub-01/meg/sub-01_acq-a_headshape.pos",
-... ]
->>> for path in BidsFilter(acq="b").select(listing):
-...     print(path)
-dataset_description.json
-sub-01/meg/sub-01_acq-NAS_photo.jpg
-sub-01/meg/sub-01_task-rest_acq-b_meg.fif
-```
+other entities. So if a session holds a recording with `acq-a` and one with
+`acq-b`, a photo of the nasion labelled `acq-NAS` describes both recordings,
+while a head shape labelled `acq-a` describes the recording of that
+acquisition alone.
 
 A diffusion image has its gradient tables among its companions.
 
@@ -224,8 +209,8 @@ sub-01/sub-01_scans.tsv
 Only a recording has companions. A sidecar, a table, a photo or a directory
 has none, and its `companions` is an empty tuple. A MEG crosstalk file has
 none either, since it describes recordings rather than being one. A filter
-selects such a file when it names it, as the next section shows, but it
-brings only its own sidecars along, never the recordings it describes.
+selects such a file when its name matches, as the next section shows, and
+never selects the recordings it describes along with it.
 
 ```pycon
 >>> func["sub-01_task-rest_run-1_events.tsv"].companions
@@ -234,20 +219,30 @@ brings only its own sidecars along, never the recordings it describes.
 ()
 ```
 
-### The same files a filter keeps
+### Companions and filters
 
-A [`BidsFilter`](../api/filtering.md#brainfilter.BidsFilter) keeps the
-metadata of the data files it selects by the same rules, so a data file's
-`sidecars` and `companions` together are exactly the files that come along
-with it. Selecting the first run shows them, next to the dataset-level files
-that a filter always keeps.
+A [`BidsFilter`](../api/filtering.md#brainfilter.BidsFilter) is a pattern on
+names: it selects exactly the files whose names match, whatever their kind,
+and it does not add the companions or the sidecars of the files it selects.
+Selecting the first run shows the files whose names have `run-1` and the
+`bold` suffix: the image alone, since the sidecar of the runs names no run.
 
 ```pycon
 >>> for path in ds.filter(run=1, suffix="bold"):
 ...     print(path.relative_to(ds))
-dataset_description.json
-sub-01/func/sub-01_task-rest_bold.json
 sub-01/func/sub-01_task-rest_run-1_bold.nii.gz
+```
+
+Adding the files that belong with a selection, by the rules of this page,
+comes with the filter's `associated` option
+([#86](https://github.com/balbasty/brainfilter/issues/86)). Until then, the
+`sidecars` and `companions` of each selected file give them:
+
+```pycon
+>>> for path in ds.filter(run=1, suffix="bold"):
+...     for other in (*path.sidecars, *path.companions):
+...         print(other.relative_to(ds))
+sub-01/func/sub-01_task-rest_bold.json
 sub-01/func/sub-01_task-rest_run-1_events.tsv
 sub-01/func/sub-01_task-rest_run-1_physio.json
 sub-01/func/sub-01_task-rest_run-1_physio.tsv.gz
@@ -255,51 +250,44 @@ sub-01/sub-01_scans.tsv
 task-rest_events.json
 ```
 
-The files of a MEG set-up come along with the recordings they describe in
-the same way, so selecting the MEG recordings brings them along.
+A companion is a file in its own right, and a filter whose conditions its
+name meets selects it, without the recordings it describes. Asking for the
+MEG datatype selects the recording and every file of its set-up, since all
+of them are in the `meg` folder; asking for the crosstalk file by its
+acquisition label selects that file alone; and asking for the events
+selects the events of both runs, with the `events.json` at the root, whose
+suffix is `events` too.
 
 ```pycon
 >>> for path in ds.filter(datatype="meg"):
 ...     print(path.relative_to(ds))
-dataset_description.json
 sub-01/meg/sub-01_acq-calibration_meg.dat
 sub-01/meg/sub-01_acq-crosstalk_meg.fif
 sub-01/meg/sub-01_headshape.pos
 sub-01/meg/sub-01_photo.jpg
 sub-01/meg/sub-01_task-auditory_channels.tsv
 sub-01/meg/sub-01_task-auditory_meg.fif
-sub-01/sub-01_scans.tsv
-```
-
-A companion is also a file in its own right, and a filter that names it
-selects it, with its own sidecars and without the recordings it describes.
-Asking for the crosstalk file by its acquisition label keeps that file
-alone, and asking for the events keeps the events of both runs.
-
-```pycon
 >>> [path.name for path in ds.filter(acq="crosstalk")]
-['dataset_description.json', 'sub-01_acq-crosstalk_meg.fif']
+['sub-01_acq-crosstalk_meg.fif']
 >>> for path in ds.filter(suffix="events"):
 ...     print(path.relative_to(ds))
-dataset_description.json
 sub-01/func/sub-01_task-rest_run-1_events.tsv
 sub-01/func/sub-01_task-rest_run-2_events.tsv
 task-rest_events.json
 ```
 
-The `events.json` at the root comes along because it is the sidecar of both
-events files, while the runs they describe stay behind. The same holds for a
-blood recording, which a filter keeps with its PET scan and also selects by
-its own suffix, without the scan.
+The `kind` of a file tells companions from the rest: `kind="companion"`
+selects the events, the physiological recording, the gradient tables and
+the files of the MEG set-up, while a blood recording, a recording of its
+own, is `data`, and its JSON a `sidecar`.
 
 ```pycon
->>> for path in ds.filter(suffix="blood"):
+>>> for path in ds.filter(suffix="blood", kind="data"):
 ...     print(path.relative_to(ds))
-dataset_description.json
 sub-01/pet/sub-01_trc-FDG_recording-autosampler_blood.tsv
-sub-01/pet/sub-01_trc-FDG_recording-manual_blood.json
 sub-01/pet/sub-01_trc-FDG_recording-manual_blood.tsv
-sub-01/sub-01_scans.tsv
+>>> [path.name for path in ds.filter(kind="companion", datatype="dwi")]
+['sub-01_dwi.bval', 'sub-01_dwi.bvec']
 ```
 
 A single-band reference image (`_sbref`), an M0 scan of an ASL series

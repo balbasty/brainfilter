@@ -6,6 +6,7 @@ import pytest
 
 from brainfilter.bidspath import AsyncBidsPath, BidsPath
 from brainfilter.filter import BidsFilter
+from brainfilter.tests.conftest import awalk, walk
 
 BOLD = "sub-{s}/func/sub-{s}_task-rest_bold"
 
@@ -79,24 +80,23 @@ def test_a_new_sidecar_in_a_block_decides_the_selection(ds):
     f = BidsFilter(RepetitionTime=2)
     with ds:
         ds["sub-01"]["func"]["sub-01_task-rest_bold.json"] = {"RepetitionTime": 2}
-        kept = _rel(f.walk(ds), ds)
+        kept = _rel(walk(f, ds), ds)
         assert kept == [
-            "dataset_description.json", "participants.tsv",
             f"{BOLD.format(s='01')}.json", f"{BOLD.format(s='01')}.nii.gz",
         ]
         assert _rel(ds.filter(f), ds) == kept
-        assert all(p.mode == "w" for p in f.walk(ds))
+        assert all(p.mode == "w" for p in walk(f, ds))
     # Written now: the same walk finds it on the store.
-    assert _rel(f.walk(ds), ds) == kept
+    assert _rel(walk(f, ds), ds) == kept
 
 
 def test_an_edited_value_in_a_block_decides_the_selection(ds):
     _bold_json(ds).write({"RepetitionTime": 3})
     f = BidsFilter(RepetitionTime=2)
-    assert f"{BOLD.format(s='01')}.nii.gz" not in _rel(f.walk(ds), ds)
+    assert f"{BOLD.format(s='01')}.nii.gz" not in _rel(walk(f, ds), ds)
     with ds:
         _bold_json(ds)["RepetitionTime"] = 2
-        assert f"{BOLD.format(s='01')}.nii.gz" in _rel(f.walk(ds), ds)
+        assert f"{BOLD.format(s='01')}.nii.gz" in _rel(walk(f, ds), ds)
 
 
 def test_new_files_and_folders_in_a_block_are_listed_and_kept(ds):
@@ -104,10 +104,7 @@ def test_new_files_and_folders_in_a_block_are_listed_and_kept(ds):
     with ds:
         (ds / f"{beh}.tsv").write([{"response_time": 0.5}])
         (ds / f"{beh}.json").write({"TaskName": "stroop"})
-        assert _rel(ds.filter(sub="03"), ds) == [
-            "dataset_description.json", "participants.tsv",
-            f"{beh}.json", f"{beh}.tsv",
-        ]
+        assert _rel(ds.filter(sub="03"), ds) == [f"{beh}.json", f"{beh}.tsv"]
         assert _rel(ds.filter(suffix="beh"), ds)[-1] == f"{beh}.tsv"
         assert ds.subjects() == ["01", "02", "03"]
         assert ds["sub-03"].sessions() == []
@@ -140,8 +137,8 @@ def test_participants_edited_in_a_block_decide_the_selection(ds):
     f = BidsFilter(participants={"group": "patient"}, suffix="bold")
     with ds:
         ds["participants.tsv"]["group"][1] = "patient"
-        assert _rel(f.walk(ds), ds)[-1] == f"{BOLD.format(s='02')}.nii.gz"
-        assert f"{BOLD.format(s='01')}.nii.gz" not in _rel(f.walk(ds), ds)
+        assert _rel(walk(f, ds), ds)[-1] == f"{BOLD.format(s='02')}.nii.gz"
+        assert f"{BOLD.format(s='01')}.nii.gz" not in _rel(walk(f, ds), ds)
 
 
 def test_participants_made_in_a_block_are_read(where):
@@ -149,12 +146,12 @@ def test_participants_made_in_a_block_are_read(where):
     _write(root, {k: v for k, v in FILES.items() if k != "participants.tsv"})
     f = BidsFilter(participants={"group": "patient"}, suffix="bold")
     with pytest.raises(FileNotFoundError, match="participants.tsv"):
-        f.walk(root)
+        walk(f, root)
     with root:
         (root / "participants.tsv").write([
             {"participant_id": "sub-01", "group": "patient"},
         ])
-        assert _rel(f.walk(root), root)[-1] == f"{BOLD.format(s='01')}.nii.gz"
+        assert _rel(walk(f, root), root)[-1] == f"{BOLD.format(s='01')}.nii.gz"
 
 
 def test_another_thread_does_not_see_the_block(ds):
@@ -162,11 +159,11 @@ def test_another_thread_does_not_see_the_block(ds):
     seen = []
     with ds:
         _bold_json(ds).write({"RepetitionTime": 2})
-        thread = threading.Thread(target=lambda: seen.append(f.walk(ds)))
+        thread = threading.Thread(target=lambda: seen.append(walk(f, ds)))
         thread.start()
         thread.join()
-        assert len(f.walk(ds)) == 4
-    assert _rel(seen[0], ds) == ["dataset_description.json", "participants.tsv"]
+        assert len(walk(f, ds)) == 2
+    assert _rel(seen[0], ds) == []
 
 
 def test_a_discarded_block_leaves_nothing_to_list(ds):
@@ -174,11 +171,11 @@ def test_a_discarded_block_leaves_nothing_to_list(ds):
     with pytest.raises(ZeroDivisionError), ds:
         _bold_json(ds).write({"RepetitionTime": 2})
         (ds / "sub-03/anat/sub-03_T1w.json").write({})
-        kept = _rel(f.walk(ds), ds)
+        kept = _rel(walk(f, ds), ds)
         assert f"{BOLD.format(s='01')}.nii.gz" in kept
-        assert "sub-03/anat/sub-03_T1w.json" in kept
+        assert "sub-03/anat/sub-03_T1w.json" in _rel(ds.filter(), ds)
         1 / 0
-    assert _rel(f.walk(ds), ds) == ["dataset_description.json", "participants.tsv"]
+    assert _rel(walk(f, ds), ds) == []
     assert ds.subjects() == ["01", "02"]
     assert not (ds / "sub-03").exists()
 
@@ -216,7 +213,7 @@ def test_a_walk_in_a_block_keeps_what_select_keeps(ds, kwargs):
         listing = _block_listing(ds)
         assert "sub-03/beh/sub-03_task-x_beh.tsv" in _rel(listing, ds)
         f = BidsFilter(**kwargs)
-        assert _rel(f.walk(ds), ds) == _rel(f.select(listing, root=ds), ds)
+        assert _rel(walk(f, ds), ds) == _rel(f.select(listing, root=ds), ds)
 
 
 def _block_listing(ds):
@@ -237,13 +234,12 @@ async def test_async_a_new_sidecar_in_a_block_decides_the_selection(ads):
     f = BidsFilter(RepetitionTime=2)
     async with ads:
         await _bold_json(ads).write({"RepetitionTime": 2})
-        kept = _rel(await f.awalk(ads), ads)
+        kept = _rel(await awalk(f, ads), ads)
         assert kept == [
-            "dataset_description.json", "participants.tsv",
             f"{BOLD.format(s='01')}.json", f"{BOLD.format(s='01')}.nii.gz",
         ]
         assert _rel(await ads.filter(f), ads) == kept
-    assert _rel(await f.awalk(ads), ads) == kept
+    assert _rel(await awalk(f, ads), ads) == kept
 
 
 @pytest.mark.anyio
@@ -256,11 +252,11 @@ async def test_async_new_files_and_participants_in_a_block(ads):
             {"participant_id": "sub-03", "group": "patient"},
         ])
         assert _rel(await ads.filter(sub="03"), ads)[-1] == f"{beh}.tsv"
-        assert _rel(await f.awalk(ads), ads)[-1] == f"{beh}.tsv"
+        assert _rel(await awalk(f, ads), ads)[-1] == f"{beh}.tsv"
         assert await ads.subjects() == ["01", "02", "03"]
         assert await ads.sessions() == []
         assert BOLD.format(s="01") + ".nii.gz" not in _rel(
-            await f.awalk(ads), ads
+            await awalk(f, ads), ads
         )
 
 
@@ -270,11 +266,9 @@ async def test_async_a_discarded_block_leaves_nothing(ads):
     with pytest.raises(ZeroDivisionError):
         async with ads:
             await _bold_json(ads).write({"RepetitionTime": 2})
-            assert len(await f.awalk(ads)) == 4
+            assert len(await awalk(f, ads)) == 2
             1 / 0
-    assert _rel(await f.awalk(ads), ads) == [
-        "dataset_description.json", "participants.tsv",
-    ]
+    assert _rel(await awalk(f, ads), ads) == []
 
 
 @pytest.mark.anyio
@@ -289,5 +283,5 @@ async def test_async_awalk_in_a_block_is_the_committed_walk(ads, kwargs):
             {"RepetitionTime": 2}
         )
         await (ads / "participants.tsv").set("group", ["patient", "control"])
-        got = _rel(await f.awalk(ads), ads)
-    assert got == _rel(await f.awalk(ads), ads)
+        got = _rel(await awalk(f, ads), ads)
+    assert got == _rel(await awalk(f, ads), ads)

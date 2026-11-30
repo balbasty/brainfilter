@@ -12,8 +12,9 @@ files and tables.
 The library is meant for researchers and developers who work with datasets too
 large to copy before looking at them. It lets a script decide which subjects,
 sessions, tasks or recordings it needs by reading file names alone, and
-fetch only those. The files that describe a selected recording, such as its
-sidecars, `events.tsv` or `scans.tsv`, are kept with it automatically.
+fetch only those. A filter is a pattern on names, as a glob is, and it
+ranges over every kind of file: the images, their sidecars, the events and
+other companion files, the tables.
 Datasets can also be edited: sidecars and tables are written atomically and
 can be grouped into transactions. Checking a dataset against the BIDS
 specification is not something brainfilter does.
@@ -36,7 +37,7 @@ ds = BidsPath("s3://openneuro.org/ds000001", storage_options={"anon": True})
 ds["dataset_description.json"]["Name"]        # 'Balloon Analog Risk-taking Task'
 ds["participants.tsv"]["age"][:3]             # [26.0, 24.0, 27.0]
 
-kept = BidsFilter(sub=[1, 2], datatype="anat").walk(ds)
+kept = ds.filter(BidsFilter(sub=[1, 2], datatype="anat"))   # images and sidecars
 [p.name for p in kept if p.name.endswith(".nii.gz")]
 # ['sub-01_T1w.nii.gz', 'sub-01_inplaneT2.nii.gz',
 #  'sub-02_T1w.nii.gz', 'sub-02_inplaneT2.nii.gz']

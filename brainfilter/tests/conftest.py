@@ -92,3 +92,29 @@ def listed_dirs(monkeypatch):
 
     monkeypatch.setattr(MemoryFileSystem, "ls", ls)
     return listed
+
+
+def walk(f, root, **options):
+    """List a dataset with `BidsPath.filter`: the files `f` matches.
+
+    `options` (`associated=`, `folders=`, `bidsignore=`) are given to the
+    filter, as `select` takes them.
+    """
+    from brainfilter import BidsFilter
+    from brainfilter._family import in_family
+    from brainfilter.bidspath import BidsPath
+
+    if options:
+        f = f & BidsFilter(**options)
+    return in_family(root, BidsPath).filter(f)
+
+
+async def awalk(f, root, **options):
+    """List a dataset with `AsyncBidsPath.filter`: the files `f` matches."""
+    from brainfilter import BidsFilter
+    from brainfilter._family import in_family
+    from brainfilter.bidspath import AsyncBidsPath
+
+    if options:
+        f = f & BidsFilter(**options)
+    return await in_family(root, AsyncBidsPath).filter(f)
