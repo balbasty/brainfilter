@@ -934,6 +934,34 @@ class BidsFilter:
     def __invert__(self) -> BidsFilter:
         return _Combined("~", (self,))
 
+    def _with_options(
+        self, *, associated: object = None, folders: object = None,
+        bidsignore: object = None,
+    ) -> BidsFilter:
+        """Return this filter with other options (`None` keeps an option).
+
+        Each filter of a combination is given them, so every one agrees,
+        and the combination keeps its expression and its repr. The filter
+        itself is unchanged when no option is given.
+        """
+        given = {
+            key: value for key, value in (
+                ("associated", associated), ("folders", folders),
+                ("bidsignore", bidsignore),
+            ) if value is not None
+        }
+        if not given:
+            return self
+        return self._rebuilt(given, {})
+
+    def _rebuilt(
+        self, given: dict[str, object], done: dict[int, BidsFilter]
+    ) -> BidsFilter:
+        """`_with_options` of one filter of an expression, shared ones once."""
+        if id(self) not in done:
+            done[id(self)] = BidsFilter(**{**dict(self._args), **given})
+        return done[id(self)]
+
     @property
     def _reads_participants(self) -> bool:
         return any(leaf.participants for leaf in self._leaves)
@@ -1402,6 +1430,15 @@ class _Combined(BidsFilter):
 
     def __reduce__(self) -> tuple:
         return _combined, (self._op, self._operands)
+
+    def _rebuilt(
+        self, given: dict[str, object], done: dict[int, BidsFilter]
+    ) -> BidsFilter:
+        if id(self) not in done:
+            done[id(self)] = _combined(self._op, tuple(
+                operand._rebuilt(given, done) for operand in self._operands
+            ))
+        return done[id(self)]
 
     def __repr__(self) -> str:
         def shown(operand: BidsFilter) -> str:
