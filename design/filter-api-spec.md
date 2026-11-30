@@ -43,6 +43,14 @@ This section replaces a public `brainfilter.names` module.
   - `p.recording`: the directory recording that `p` lies in, or `p` itself;
   - `meta.applies_to(data)`: BIDS inheritance between two names.
 - **Kept:** `p.is_metadata`, which becomes `p.kind in {"sidecar", "companion"}`.
+- **Where the dataset root is (decided 2026-11-30):**
+  - A relative path is relative to the dataset root, by contract.
+  - On an absolute or store path, a `PureBidsPath` guesses the root: the parent of the first
+    `sub-<label>` folder, extended through an enclosing `derivatives/<pipeline>/`.
+  - With no `sub-` folder, the file is judged by its own name, as a top-level file.
+  - A concrete `BidsPath` uses the cached root detection instead (the nearest ancestor with a
+    `dataset_description.json`).
+- `*_blood.tsv`, `*_beh.tsv` and `*_motion.tsv` are `data`.
 
 ## 3. `BidsFilter`
 
@@ -57,6 +65,14 @@ This section replaces a public `brainfilter.names` module.
   image and `*_bold.json`.
 - An empty collection is no filter, and `Not` of an empty collection keeps nothing. This is
   documented (PR #77).
+- `exclude` protects no file. `exclude="*.json"` also drops `dataset_description.json`;
+  `associated={"dataset"}` brings it back.
+- **Sidecar-value conditions** (decided 2026-11-30):
+  - A file's values are those of the JSON sidecars that apply to it, the nearest first.
+  - A JSON file of kind `sidecar` or `companion` counts as its own nearest sidecar, so
+    `RepetitionTime=2` matches the JSON files that set or inherit that value.
+  - Other JSON files have no sidecar values and are never read as sidecars.
+- **`participants` conditions:** a file with no subject sees every column as missing.
 
 **Options.** These are defaults, which a filtered path or `select` may override:
 
@@ -70,7 +86,16 @@ This section replaces a public `brainfilter.names` module.
 |---|---|
 | `f.matches(name) -> bool \| None` | Takes a string or path relative to the dataset root. Returns `None` when a sidecar-value or `participants` condition cannot be answered from the name. Replaces `keep_data`. |
 | `f.could_match(prefix) -> bool` | Takes a folder, optionally followed by the start of a file name made of whole `key-label` pairs. `False` means nothing under it can match. `True` means maybe. Replaces `keep_subject` and the private `_holds`. |
-| `f.select(paths, root=None, *, associated=…, folders=…, bidsignore=…)` | Returns the paths whose names match, plus their associated files. The listing root is a dataset root, and a nested `dataset_description.json` roots the tree below it. `root=` is needed only to read sidecars or `participants.tsv`. Without `associated` and without content conditions, `f.select(L) == [p for p in L if f.matches(p)]`. |
+| `f.select(paths, root=None, *, associated=…, folders=…, bidsignore=…)` | Returns the paths whose names match, plus their associated files. The listing root is a dataset root, and a nested `dataset_description.json` roots the tree below it. `root=` is needed only to read sidecars or `participants.tsv`. The result is sorted and has no duplicates. Absolute or `scheme://` items without `root=` raise `ValueError`. Without `associated` and without content conditions, `f.select(L) == [p for p in sorted(L) if not f._ignores(p) and f.matches(p)]`. |
+
+**Ignored paths** (decided 2026-11-30):
+
+- `matches` is a pure test of the name.
+- Listings (`select`, walks, filtered paths) first drop the paths they ignore.
+- The private `f._ignores(name, *, folders=None)` is the part of that rule that needs only the
+  name: hidden files, and optional folders not requested with `folders=`.
+- `.bidsignore` is applied by listings only, because it needs the file's content.
+- `_ignores` may be made public later under the same name.
 
 **Removed:** `walk`, `awalk`, `__call__`, `keep_data`, `keep_subject`. A filter pickles (PR #77).
 
