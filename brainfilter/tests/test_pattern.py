@@ -531,6 +531,68 @@ async def test_an_async_walk_is_select_of_the_listing(memory_store, seed):
         assert [p.as_posix() for p in walked] == [p.as_posix() for p in expected]
 
 
+# `acq`-tagged files above session folders, which a walk may prune, and
+# recordings in those folders with the same `acq` label or another.
+TAGGED = [
+    "sub-01/sub-01_acq-a_headshape.pos",
+    "sub-01/sub-01_acq-a_photo.jpg",
+    "sub-01/sub-01_acq-a_photo.json",
+    "sub-02/sub-02_acq-b_headshape.pos",
+    "sub-1/sub-1_acq-a_markers.mrk",
+    "acq-a_headshape.pos",
+    "sub-01/ses-1/meg/sub-01_ses-1_task-rest_acq-a_meg.fif",
+    "sub-01/ses-2/meg/sub-01_ses-2_task-rest_acq-b_meg.fif",
+    "sub-01/ses-2/meg/sub-01_ses-2_task-x_meg.fif",
+    "sub-02/ses-1/meg/sub-02_ses-1_task-rest_meg.fif",
+    "sub-02/ses-2/meg/sub-02_ses-2_task-rest_acq-b_meg.fif",
+    "sub-1/ses-1/meg/sub-1_ses-1_task-x_acq-a_meg.fif",
+    "sub-1/ses-2/meg/sub-1_ses-2_task-x_meg.fif",
+]
+
+
+def _random_associated(rng):
+    return rng.choice([
+        True, True, {"companion"}, {"sidecar", "table"}, {"data", "dataset"},
+    ])
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_a_walk_with_association_is_select_of_the_listing(memory_store, seed):
+    rng = random.Random(seed)
+    listing = sorted({*_random_listing(seed), *rng.sample(TAGGED, 8)})
+    if rng.random() < .7:
+        listing = sorted({*listing, ".bidsignore"})
+    root = BidsPath(f"memory://assoc{seed}")
+    _write_dataset(root, listing, rng)
+    files = [p for p in root.rglob("*") if p.is_file()]
+    for _ in range(4):
+        f = _random_filter(rng, content=rng.random() < .5)
+        options = {"associated": _random_associated(rng)}
+        if rng.random() < .5:
+            options["folders"] = OPTIONAL_FOLDERS
+        walked = walk(f, root, **options)
+        assert walked == f.select(files, root=root, **options), (f, options)
+        matched = f.select(files, root=root, folders=options.get("folders"))
+        assert set(matched) <= set(walked)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("seed", range(3))
+async def test_an_async_walk_with_association_is_select_of_the_listing(
+    memory_store, seed,
+):
+    rng = random.Random(seed)
+    listing = sorted({*_random_listing(seed), *TAGGED, ".bidsignore"})
+    root = BidsPath(f"memory://aassoc{seed}")
+    _write_dataset(root, listing, rng)
+    files = [p for p in root.rglob("*") if p.is_file()]
+    for _ in range(8):
+        f = _random_filter(rng, content=True)
+        walked = await awalk(f, str(root), associated=True)
+        expected = f.select(files, root=root, associated=True)
+        assert [p.as_posix() for p in walked] == [p.as_posix() for p in expected]
+
+
 # -- directory recordings (PR #80) --------------------------------------------------
 
 ZARR = "sub-01/micr/sub-01_sample-A_BF.ome.zarr"
