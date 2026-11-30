@@ -1580,14 +1580,12 @@ def _below(prefix: str) -> _Name | _Below:
     rel = parts[_root_depth(parts, folder=True):]
     folders, start = rel, None
     if rel:
+        # The start of a file name: several pairs, or one followed by `_`;
+        # a single pair alone (`sub-01`, `ses-1`) is a folder.
         last = parse_name(rel[-1].rstrip("_"))
-        a_folder = _is_entity_directory(rel[0], "sub") and (
-            len(rel) == 1
-            or (len(rel) == 2 and _is_entity_directory(rel[1], "ses"))
-        )
         if (
             last.entities and last.suffix is None and not last.extension
-            and not a_folder
+            and (len(last.entities) > 1 or rel[-1].endswith("_"))
         ):
             folders, start = rel[:-1], last.entities
     entities: dict[str, frozenset] = {}
@@ -2879,14 +2877,25 @@ def _walk_tree(
 
 
 def _relative(path: object, root: object) -> str:
-    """Return `path` relative to `root` (if given), `/`-separated."""
+    """Return `path` relative to `root` (if given), `/`-separated.
+
+    A string that is not under `root` and is not absolute (no `/` first, no
+    `://`) is taken as relative to it already.
+    """
     if isinstance(path, str) and root is None:
         return PurePosixPath(path).as_posix()
     if root is not None:
         if isinstance(root, str):
             root = BidsPath(root)
         if isinstance(path, str):
-            path = BidsPath(path)
-        path = path.relative_to(root)  # type: ignore[attr-defined]
+            text = path
+            try:
+                path = BidsPath(text).relative_to(root)  # type: ignore
+            except ValueError:
+                if text.startswith("/") or "://" in text:
+                    raise
+                return PurePosixPath(text).as_posix()
+        else:
+            path = path.relative_to(root)  # type: ignore[attr-defined]
     as_posix = getattr(path, "as_posix", None)
     return PurePosixPath(as_posix() if as_posix else str(path)).as_posix()
