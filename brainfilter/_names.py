@@ -918,3 +918,27 @@ def recording_index(parts: Sequence[str]) -> int:
     """
     i = data_directory(parts)
     return len(parts) - 1 if i is None else i
+
+
+def guess_root(parts: Sequence[str]) -> tuple[str, ...]:
+    """Guess the parts of a path below its dataset root, lexically.
+
+    For a path whose root is unknown (an absolute or store path). The root
+    is the parent of the first `sub-<label>` directory, extended upward
+    through an enclosing `derivatives/<pipeline>/` pair (`path_kind` then
+    reads the path from the innermost pipeline). With no `sub-<label>`
+    directory, the name is read as a top-level name (`participants.tsv`,
+    `T1w.json`), or as `phenotype/<name>` in a `phenotype` folder. This is
+    a guess: a folder named `sub-<label>` above the dataset is mistaken
+    for its first subject.
+    """
+    parts = tuple(parts)
+    for i, part in enumerate(parts[:-1]):
+        parsed = parse_name(part)
+        if parsed.suffix is None and list(parsed.entities) == ["sub"]:
+            while i >= 2 and parts[i - 2] == "derivatives":
+                i -= 2
+            return parts[i:]
+    if len(parts) >= 2 and parts[-2] == "phenotype":
+        return parts[-2:]
+    return parts[-1:]

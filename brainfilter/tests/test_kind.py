@@ -216,3 +216,60 @@ def test_kind_agrees_with_the_filter(seed):
         cls = _classify(path, frozenset())[0]
         pair = (cls, PureBidsPath(path).kind)
         assert pair in AGREES | DIFFERS, (path, pair)
+
+
+ANCHORED = [
+    ("/data/ds/sub-01/anat/sub-01_T1w.nii.gz", "data"),
+    ("/data/ds/sub-01/anat/sub-01_T1w.json", "sidecar"),
+    ("/data/ds/sub-01/sub-01_sessions.tsv", "table"),
+    ("/data/ds/participants.tsv", "table"),
+    ("/data/ds/participants.json", "sidecar"),
+    ("/data/ds/dataset_description.json", "dataset"),
+    ("/data/ds/README.md", "dataset"),
+    ("/data/ds/task-rest_bold.json", "sidecar"),
+    ("/data/ds/phenotype/moca.tsv", "table"),
+    ("/data/ds/notes.txt", "other"),
+    ("/data/ds/derivatives/x/sub-01/anat/sub-01_desc-brain_mask.nii.gz",
+     "data"),
+    ("/data/ds/derivatives/a/derivatives/b/sub-01/anat/sub-01_T1w.json",
+     "sidecar"),
+    ("memory://ds/sub-01/anat/sub-01_T1w.nii.gz", "data"),
+    ("memory://ds/participants.tsv", "table"),
+    ("s3://bucket/ds/sub-01/dwi/sub-01_dwi.bval", "companion"),
+    ("s3://bucket/ds/participants.tsv", "table"),
+]
+
+
+@pytest.mark.parametrize("path, kind", ANCHORED)
+def test_kind_guesses_the_root_of_anchored_paths(path, kind):
+    assert PureBidsPath(path).kind == kind
+
+
+def test_relative_paths_guess_no_root():
+    assert PureBidsPath("sourcedata/sub-01/anat/sub-01_T1w.nii.gz").kind \
+        == "other"
+    assert PureBidsPath("ds/participants.tsv").kind == "other"
+
+
+@pytest.mark.parametrize("prefix", ["/data/ds", "memory://ds"])
+def test_anchored_directory_recording(prefix):
+    rec = f"{prefix}/sub-01/meg/sub-01_task-a_meg.ds"
+    p = PureBidsPath(f"{rec}/x.res4")
+    assert p.kind == "data" and p.suffix == "meg" and p.datatype == "meg"
+    assert p.entities == {"sub": "01", "task": "a"}
+    assert p.recording == PureBidsPath(rec)
+
+
+def test_concrete_path_on_a_dataset(tmp_path):
+    from brainfilter import BidsPath
+
+    (tmp_path / "dataset_description.json").write_text("{}")
+    anat = tmp_path / "sub-01" / "anat"
+    anat.mkdir(parents=True)
+    (anat / "sub-01_T1w.nii.gz").write_bytes(b"")
+    ds = BidsPath(tmp_path)
+    assert (ds / "sub-01/anat/sub-01_T1w.nii.gz").kind == "data"
+    assert (ds / "participants.tsv").kind == "table"
+    assert (ds / "dataset_description.json").kind == "dataset"
+    deriv = ds / "derivatives/x/sub-01/anat/sub-01_T1w.json"
+    assert deriv.kind == "sidecar"

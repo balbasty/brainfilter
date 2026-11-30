@@ -100,8 +100,9 @@ says nothing about it.
 `"sidecar"` (a `.json` that describes another file), `"table"`
 (`participants.tsv`, `*_scans.tsv`, ...), `"dataset"`
 (`dataset_description.json`, `README`, ...) or `"other"`. `is_metadata` is
-true for a sidecar or a companion. The path is read relative to its anchor, so
-write it relative to its dataset root; each `derivatives/<pipeline>/` folder
+true for a sidecar or a companion. A relative path is read as relative to its
+dataset root; for an absolute or store path, the root is guessed from the name
+alone (the parent of the first `sub-<label>` folder). Each `derivatives/<pipeline>/` folder
 is taken as the root of a derivative dataset, but other nested datasets, which
 only their `dataset_description.json` reveals, are not recognised. A file inside a directory recording
 (`sub-01_meg.ds/`, `*.ome.zarr/`) is data, has that recording's entities,
