@@ -197,11 +197,20 @@ def test_walk_honours_bidsignore(ds):
 def test_ignored_folders_are_not_listed(ds, listed_dirs):
     if ds.is_local():
         pytest.skip("counts the listings of the memory store")
-    walk(BidsFilter(), ds)
+    # a condition on the extension may rule out a folder below a subject,
+    # so the walk lists sub-01 one level at a time
+    f = BidsFilter(extension=".nii.gz")
+    walk(f, ds)
     assert "/ignored/sub-01/extra" not in listed_dirs
     listed_dirs.clear()
-    walk(BidsFilter(bidsignore=False), ds)
+    walk(f & BidsFilter(bidsignore=False), ds)
     assert "/ignored/sub-01/extra/deep" in listed_dirs
+    # nothing can be ruled out below a subject: one recursive listing of it,
+    # which holds the ignored folder too, whose files are not kept
+    listed_dirs.clear()
+    kept = _rel(walk(BidsFilter(), ds), ds)
+    assert ("find", "/ignored/sub-01") in listed_dirs.calls
+    assert "sub-01/extra/deep/file.nii.gz" not in kept
 
 
 def test_everything_ignored_but_the_dataset_level_files(tmp_path):

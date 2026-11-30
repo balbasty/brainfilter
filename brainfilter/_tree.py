@@ -755,11 +755,16 @@ class TreeMixin:
         `brainfilter.BidsFilter` from its keywords; `ds.filter(f)` uses a
         filter already made. The files are exactly those the filter
         matches: what `BidsFilter.select` keeps of the dataset's listing,
-        with the filter's options. The subject and session folders below
-        which the filter cannot match (`BidsFilter.could_match`) are not
-        listed, nor the folders `select` would not consider (hidden
-        folders, optional folders not in `folders`, those `.bidsignore`
-        names). Inside a transaction (`with ds:`), it sees the dataset as
+        with the filter's options. The folders below which the filter
+        cannot match (`BidsFilter.could_match`, at every level: subject,
+        session, datatype, directory recording) are not listed, nor the
+        folders `select` would not consider (hidden folders, optional
+        folders not in `folders`, those `.bidsignore` names). A datatype
+        folder is judged on its datatype, so a file in a folder nested in
+        another datatype folder, which is not valid BIDS, may be missed. On
+        a remote store, a folder below which nothing more can be ruled out
+        is listed in one recursive listing (one request on an object
+        store). Inside a transaction (`with ds:`), it sees the dataset as
         the block does.
         """
         from brainfilter.filter import _walk
@@ -1533,8 +1538,9 @@ class AsyncTreeMixin:
         """Return the files of this dataset that a filter keeps, sorted.
 
         The coroutine counterpart of `BidsPath.filter`: the dataset is
-        listed one level at a time, every folder of a level at once, and
-        the sidecars a sidecar filter reads are read at once too.
+        listed one level at a time, every folder of a level at once (and
+        the folders listed in one recursive listing with them), and the
+        sidecars a sidecar filter reads are read at once too.
         """
         from brainfilter.filter import _awalk
 

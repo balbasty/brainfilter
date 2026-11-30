@@ -1005,6 +1005,45 @@ class BidsFilter:
             answer = None
         return answer
 
+    def _outcomes_below(
+        self, below: _Name | _Below, subjects: set[str] | None = None,
+    ) -> frozenset:
+        """Return the answers `_judge_below` may give for a folder below a prefix.
+
+        `below` is what every name below the prefix has. An answer `True` or
+        `False` holds below the prefix too. An unknown one (`None`) can turn
+        `False` below only through a condition a folder below may tell: an
+        entity, the datatype, a suffix or an extension, `include` and
+        `exclude` (a directory recording is judged on its whole name), the
+        subject of `participants`, and a `kind=` that a directory recording
+        (of kind `data`) fails. The sidecar values are never told, and keep
+        the answer from turning `True`.
+        """
+        answer = self._judge_below(below, subjects)
+        if answer is not None or isinstance(below, _Name):
+            return frozenset({answer})
+        known = {"datatype": below.datatype, "kind": below.kind}
+        labels = below.entities.get("sub")
+        told = (
+            any(
+                _over(match, below.entities.get(key)) is None
+                for key, match in self.entities.items()
+            )
+            or any(
+                _over(match, known.get(part)) is None
+                and not (part == "kind" and match("data"))
+                for part, match in self.parts.items()
+            )
+            or self.include is not None or self.exclude is not None
+            or bool(self.participants) and (
+                subjects is None or labels is None or None in labels
+            )
+        )
+        outcomes = {None, False} if told else {None}
+        if not self.sidecar:
+            outcomes.add(True)
+        return frozenset(outcomes)
+
     def _by_name(
         self, name: ParsedPath, subjects: set[str] | None,
     ) -> bool | None:
@@ -1821,10 +1860,15 @@ def _walk(
     its string and storage options. The files have the mode of `root`
     (read-only for a string). It returns what `f.select` returns of the
     whole listing, with the same options, without listing the folders that
-    `select` would not consider, nor the subject and session folders below
-    which `f` cannot match (`could_match`, with `participants.tsv` read).
-    So a name that contradicts its folder (`sub-01/anat/sub-02_T1w.nii.gz`),
-    which is not valid BIDS, may be missed.
+    `select` would not consider, nor the folders below which `f` cannot
+    match, at every level (see `_descend`, with `participants.tsv` read).
+    So a name that contradicts its folder (`sub-01/anat/sub-02_T1w.nii.gz`)
+    and a file in a folder nested in a datatype folder
+    (`sub-01/anat/func/...`), which are not valid BIDS, may be missed. On
+    a store that is not local, a folder below which nothing more can be
+    ruled out (`_lists_whole`) is listed in one recursive listing
+    (`_listed_whole`): one request on an object store, where a level at a
+    time costs one per folder. A local store is listed a level at a time.
 
     Inside a transaction (`with ds:`), the walk sees the dataset as the
     block does: the files it holds that are not written yet are listed,
@@ -1837,6 +1881,7 @@ def _walk(
     found: dict[str, BidsPath] = {}
     state = _Walk()
     state.pending = pending_tree(root)
+    recursive = not root.is_local()
     for dirpath, dirnames, filenames in _walk_tree(root, state.pending):
         parts = PurePosixPath(dirpath.relative_to(root).as_posix()).parts
         if not parts and not state.started:
@@ -1850,9 +1895,16 @@ def _walk(
                 state.subjects = f._subject_sets(
                     f._participants(root, _PARTICIPANTS in names)
                 )
-        dirnames[:] = [
-            d for d in dirnames if _descend(f, settings, parts, d, state)
-        ]
+        kept = []
+        for d in dirnames:
+            if not _descend(f, settings, parts, d, state):
+                continue
+            if not (recursive and _lists_whole(f, parts, d, state)):
+                kept.append(d)
+                continue
+            for path in _listed_whole(dirpath / d):
+                found[path.relative_to(root).as_posix()] = path
+        dirnames[:] = kept
         for filename in filenames:
             path = dirpath / filename
             found[path.relative_to(root).as_posix()] = path
@@ -1874,10 +1926,11 @@ async def _awalk(
     `AsyncBidsPath` objects. A `BidsPath` or a pure path is listed through
     the `AsyncBidsPath` of its string and storage options, so a remote
     store with a natively async backend is listed on its coroutines. The
-    listing goes one level at a time, every directory of a level at once,
-    and lists no folder `_walk` would not; the sidecars a sidecar filter
-    reads are read at once too. Inside an `async with` block the walk sees
-    the files it holds, as `_walk` does.
+    listing goes one level at a time, every directory of a level at once
+    (with the recursive listings of the folders `_walk` lists whole), and
+    lists no folder `_walk` would not; the sidecars a sidecar filter reads
+    are read at once too. Inside an `async with` block the walk sees the
+    files it holds, as `_walk` does.
     """
     settings = f._settings(None, folders, bidsignore)
     root = in_family(root, AsyncBidsPath)
@@ -1889,13 +1942,21 @@ async def _awalk(
         parts = PurePosixPath(directory.relative_to(root).as_posix()).parts
         return _alist(directory, state.pending.get(parts))
 
-    level = [root]
-    while level:
-        listings = await _gather(listing, level)
-        if not state.started:
+    recursive = not root.is_local()
+    level: list[AsyncBidsPath] = [root]
+    whole: list[AsyncBidsPath] = []
+    while level or whole:
+        listings, trees = await asyncio.gather(
+            _gather(listing, level), _gather(_alisted_whole, whole),
+        )
+        for files in trees:
+            for child in files:
+                found[child.relative_to(root).as_posix()] = child
+        if level and not state.started:
             state.started = True
             await _aread_root(f, settings, root, listings[0], state)
         below: list[AsyncBidsPath] = []
+        whole = []
         for directory, children in zip(level, listings):
             parts = PurePosixPath(directory.relative_to(root).as_posix()).parts
             for child, is_dir, is_link in children:
@@ -1904,7 +1965,12 @@ async def _awalk(
                 elif not is_link and _descend(
                     f, settings, parts, child.name, state
                 ):
-                    below.append(child)
+                    if recursive and _lists_whole(
+                        f, parts, child.name, state
+                    ):
+                        whole.append(child)
+                    else:
+                        below.append(child)
         level = below
     selection = _Selection(f, found, settings.folders, state.ignore, state.subjects)
     reads = sorted(selection.reads)
@@ -1944,19 +2010,23 @@ def _descend(
 ) -> bool:
     """Whether a walk lists directory `name` of the directory `parts`.
 
-    `parts` is the relative path of the directory being listed (`()` at
-    the root). A folder `select` would consider no file of is left out: a
-    hidden folder, an optional top-level folder not in `settings.folders`
-    (see `_ignored`), and a folder `.bidsignore` names (but in
-    `phenotype/`, whose files are dataset-level files). So is a subject
-    folder, or a session folder in one, below which the filter cannot match
-    (`could_match`): BIDS names every file under `sub-<label>/` with that
-    label, so a name that contradicts its folder is not valid BIDS, and may
-    be missed. Without association, nothing else depends on the files of a
+    The one place a walk decides what it prunes. `parts` is the relative
+    path of the directory being listed (`()` at the root). A folder
+    `select` would consider no file of is left out: a hidden folder, an
+    optional top-level folder not in `settings.folders` (see `_ignored`),
+    and a folder `.bidsignore` names (but in `phenotype/`, whose files are
+    dataset-level files). So is a folder below which the filter cannot
+    match, at every level (`could_match` of `_pruning_prefix`): subject,
+    session, datatype, directory recording, and the folders of the
+    optional and unknown top-level folders. BIDS names every file under
+    `sub-<label>/` with that label, and gives every file of a datatype
+    folder that datatype, so a name that contradicts its folder, or a file
+    in a folder nested in a datatype folder, is not valid BIDS, and may be
+    missed. Without association, nothing else depends on the files of a
     folder left out, since a file's sidecars are in its own folder or
     above, so a pruned folder never needs listing again; the association of
-    #86 may (see `_Plan.unsure`). The folders left out are recorded in
-    `state.pruned`.
+    #86 may (see `_Plan.unsure`). The decision does not depend on
+    `associated`. The folders left out are recorded in `state.pruned`.
     """
     if parts and data_directory((*parts, name)) is not None:
         return True  # inside a data directory, every file is kept with it
@@ -1965,12 +2035,7 @@ def _descend(
     if not parts and name in OPTIONAL_FOLDERS and name not in settings.folders:
         return False
     rel = "/".join((*parts, name))
-    by_label = (
-        _is_entity_directory(name, "sub") if not parts
-        else len(parts) == 1 and _is_entity_directory(parts[0], "sub")
-        and _is_entity_directory(name, "ses")
-    )
-    if by_label and not f._could_match(rel, state.subjects):
+    if not f._could_match(_pruning_prefix(rel), state.subjects):
         state.pruned.append(rel)
         return False
     ignore = state.ignore
@@ -1981,6 +2046,110 @@ def _descend(
         state.pruned.append(rel)
         return False
     return True
+
+
+def _pruning_prefix(rel: str) -> str:
+    """Return the prefix whose `could_match` decides whether to list `rel`.
+
+    The folder itself, but for a datatype folder of a subject or session
+    (`sub-01/ses-1/anat`, in any dataset of `derivatives/`): the start of
+    the names BIDS gives the files in it (`sub-01/ses-1/anat/sub-01_ses-1_`),
+    which have its datatype. `could_match` of the folder itself allows for
+    a folder of another datatype nested in it, which is not valid BIDS.
+    """
+    parts = tuple(rel.split("/"))
+    own = parts[_root_depth(parts, folder=True):]
+    if (
+        len(own) in (2, 3) and own[-1] in DATATYPES
+        and _is_entity_directory(own[0], "sub")
+        and (len(own) == 2 or _is_entity_directory(own[1], "ses"))
+    ):
+        return f"{rel}/{'_'.join(own[:-1])}_"
+    return rel
+
+
+def _lists_whole(
+    f: BidsFilter, parts: tuple[str, ...], name: str, state: _Walk,
+) -> bool:
+    """Whether a walk lists folder `name` of `parts` in one recursive call.
+
+    When `_descend` lists it, and nothing below it can be pruned any more
+    (see `_prunes_below`), and no block open here holds a file below it
+    (those are merged one directory at a time). The store must also offer
+    a recursive listing (see `_listed_whole`).
+    """
+    here = (*parts, name)
+    if any(held[:len(here)] == here for held in state.pending):
+        return False
+    rel = "/".join(here)
+    return not _prunes_below(f, _pruning_prefix(rel), state.subjects)
+
+
+def _prunes_below(
+    f: BidsFilter, prefix: str, subjects: list[set[str] | None] | None,
+) -> bool:
+    """Whether a walk may prune a folder below `prefix` (see `_descend`).
+
+    `False` when `could_match` says the same of every folder below it as of
+    the prefix: each filter of the expression matches all of the names
+    below it or none, but for the conditions no folder tells (the sidecar
+    values, and a `kind=` that every directory recording passes). Any other
+    condition may rule out a folder below: a subject or session folder, a
+    datatype folder, a directory recording (by its whole name).
+    """
+    below = _below(prefix)
+    outcomes = [
+        leaf._outcomes_below(below, None if subjects is None else subjects[i])
+        for i, leaf in enumerate(f._leaves)
+    ]
+    return False in _possible(f._node, outcomes)
+
+
+def _possible(node: object, outcomes: list[frozenset]) -> set:
+    """Return the answers `_evaluate` may give, from those of each filter.
+
+    `outcomes[i]` is the set of answers `_leaves[i]` may give. Filters are
+    taken as independent, so the result may hold more than can happen.
+    """
+    if isinstance(node, int):
+        return set(outcomes[node])
+    op, children = node  # type: ignore[misc]
+    if op == "not":
+        return {
+            None if v is None else not v
+            for v in _possible(children[0], outcomes)
+        }
+    results: set = set()
+    for child in children:
+        found = _possible(child, outcomes)
+        results = found if not results else {
+            _evaluate((op, (0, 1)), [a, b]) for a in results for b in found
+        }
+    return results
+
+
+def _listed_whole(folder: BidsPath) -> list[BidsPath]:
+    """Return the files below `folder`, in one recursive listing.
+
+    bagof-paths' `rglob` makes it one request where the store has one (one
+    fsspec `find` on an object store, one walk on cloudpathlib), and lists
+    one directory at a time elsewhere. A symbolic link to a directory is
+    not followed, as in a walk. Each file holds what the listing said of
+    it, so telling the files from the folders asks the store nothing.
+    """
+    return [p for p in folder.rglob("*") if not p.pathinfo.is_dir()]
+
+
+async def _alisted_whole(folder: AsyncBidsPath) -> list[AsyncBidsPath]:
+    """Return the files below `folder`, in one recursive listing.
+
+    The coroutine counterpart of `_listed_whole`: one `_find` on a natively
+    async fsspec store, the synchronous view's listing in a worker thread
+    on another.
+    """
+    return [
+        p async for p in folder.rglob("*") if not await p.pathinfo.is_dir()
+    ]
 
 
 class _Walk:

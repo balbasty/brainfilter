@@ -206,7 +206,9 @@ worker joins the transaction. The rules are laid out in
 
 `await ds.filter(...)` is the asynchronous counterpart of `filter()`. It
 lists the dataset one level at a time, with all the directories of a level
-listed at once, and returns the files whose names match as `AsyncBidsPath`
+listed at once (on a remote store, a folder below which the filter can rule
+nothing out is listed in one recursive listing, with the others), and
+returns the files whose names match as `AsyncBidsPath`
 objects, with the mode of the dataset. It takes a `BidsFilter` too, as
 `await ds.filter(f)`, and `await ds.subjects()` and `await ds.sessions()`
 list the labels, the subjects' sessions all at once.

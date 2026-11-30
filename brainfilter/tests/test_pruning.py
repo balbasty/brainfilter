@@ -62,12 +62,12 @@ PRUNING = [
     BidsFilter(sub="10", ses="1"),
     BidsFilter(participants={"group": "a"}),
     BidsFilter(participants={"group": "b"}, ses="1"),
+    BidsFilter(datatype="anat"),
 ]
 NOT_PRUNING = [
     BidsFilter(),
     BidsFilter(sub=typing.Any),
     BidsFilter(ses=typing.Any),
-    BidsFilter(datatype="anat"),
     BidsFilter(participants={"group": {"a", "b"}}),
 ]
 

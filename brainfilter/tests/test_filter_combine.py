@@ -414,18 +414,33 @@ def test_or_lists_a_folder_either_side_may_keep(store, listed_dirs):
     assert _subjects_listed(listed_dirs) == {"sub-01", "sub-02", "sub-03"}
 
 
+def _covered(listed_dirs):
+    """The directories whose entries a walk fetched: those it listed, and
+    every directory below one it listed recursively."""
+    folders = {"/combine"} | {
+        "/combine/" + "/".join(rel.split("/")[:i])
+        for rel in FILES for i in range(1, rel.count("/") + 1)
+    }
+    covered = set()
+    for operation, directory in listed_dirs.calls:
+        covered.add(directory)
+        if operation == "find":
+            covered |= {d for d in folders if d.startswith(directory + "/")}
+    return covered
+
+
 def test_and_lists_no_more_than_its_best_side(store, listed_dirs):
     for f, g in [
         (F(sub="01"), F(ses="1")), (F(datatype="anat"), F(sub=Not("02"))),
         (F(participants={"group": "a"}), F(ses="2")),
         (F(sub="02") | F(sub="03"), ~F(sub="03")),
     ]:
-        counts = []
+        covered = []
         for h in (f & g, f, g):
             listed_dirs.clear()
             _kept(h, store)
-            counts.append(len(set(listed_dirs)))
-        assert counts[0] <= min(counts[1:])
+            covered.append(_covered(listed_dirs))
+        assert len(covered[0]) <= min(map(len, covered[1:]))
 
 
 def test_not_prunes_only_what_its_filter_keeps_whole(store, listed_dirs):

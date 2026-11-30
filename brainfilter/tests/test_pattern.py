@@ -16,6 +16,7 @@ from brainfilter._names import (
     data_directory,
     parse_name,
 )
+from brainfilter.filter import _pruning_prefix
 from brainfilter.tests.conftest import awalk, walk
 from brainfilter.tests.test_associated import _random_dataset
 
@@ -490,6 +491,37 @@ def _write_dataset(root, listing, rng):
         path.write_text(text)
 
 
+def _in_nested_folder(path):
+    """Whether a file lies in a folder nested in the datatype folder of a
+    subject or session (`sub-01/anat/func/...`, not valid BIDS), which a
+    walk may miss, as it prunes a datatype folder by its datatype."""
+    parts = path.split("/")
+    for i in range(1, len(parts) - 1):
+        folder = "/".join(parts[:i])
+        if _pruning_prefix(folder) != folder:      # a datatype folder
+            return i < len(parts) - 1 and data_directory(parts) != i
+    return False
+
+
+def _walked_as_selected(walked, selected, root):
+    """A walk keeps what `select` keeps of the whole listing, but for the
+    files in folders nested in a datatype folder."""
+    missed = [p for p in selected if p not in walked]
+    assert all(_in_nested_folder(p.relative_to(root).as_posix())
+               for p in missed), missed
+    assert walked == [p for p in selected if p not in missed]
+
+
+def test_in_nested_folder():
+    assert _in_nested_folder("sub-01/anat/func/sub-01_task-rest_bold.nii.gz")
+    assert _in_nested_folder("sub-01/ses-1/anat/extra/notes.txt")
+    assert _in_nested_folder("derivatives/x/sub-01/anat/extra/notes.txt")
+    for path in ("sub-01/anat/sub-01_T1w.nii.gz", f"{ZARR}/0/0.0",
+                 "sub-01/sub-01_scans.tsv", "sub-01/extra/func/x.txt",
+                 "models/sub-01/anat/func/x.txt"):
+        assert not _in_nested_folder(path), path
+
+
 @pytest.mark.parametrize("seed", range(40))
 def test_a_walk_is_select_of_the_listing(memory_store, seed):
     rng = random.Random(seed)
@@ -507,7 +539,7 @@ def test_a_walk_is_select_of_the_listing(memory_store, seed):
             options = {} if folders is None else {"folders": folders}
             walked = walk(f, root, **options)
             selected = f.select(files, root=root, **options)
-            assert walked == selected, f
+            _walked_as_selected(walked, selected, root)
             # between what the names alone keep and what they may keep
             names = {p: f.matches(p.relative_to(root).as_posix())
                      for p in everything[folders]}
@@ -528,7 +560,49 @@ async def test_an_async_walk_is_select_of_the_listing(memory_store, seed):
         f = _random_filter(rng, content=True)
         walked = await awalk(f, str(root))
         expected = f.select(files, root=root)
-        assert [p.as_posix() for p in walked] == [p.as_posix() for p in expected]
+        _walked_as_selected(
+            [BidsPath(p.as_posix()) for p in walked], expected, root
+        )
+
+
+@pytest.fixture
+def no_pruning(monkeypatch):
+    """Call to make every walk list every folder, one level at a time."""
+    import brainfilter.filter as filter_module
+
+    def disable():
+        monkeypatch.setattr(BidsFilter, "_could_match", lambda self, *a: True)
+        monkeypatch.setattr(filter_module, "_lists_whole", lambda *a: False)
+    return disable
+
+
+@pytest.mark.parametrize("store", ["memory", "local"])
+@pytest.mark.parametrize("seed", range(40))
+def test_pruning_changes_no_result(memory_store, tmp_path, no_pruning,
+                                   store, seed):
+    # On valid BIDS (no folder nested in a datatype folder), the walk that
+    # prunes at every level, and lists a folder recursively once nothing
+    # below it can be ruled out, keeps what a walk of every folder keeps.
+    rng = random.Random(seed)
+    listing = [p for p in _random_listing(seed) if not _in_nested_folder(p)]
+    if rng.random() < .7:
+        listing = sorted({*listing, ".bidsignore"})
+    root = BidsPath(
+        f"memory://pruned{seed}" if store == "memory" else str(tmp_path)
+    )
+    _write_dataset(root, listing, rng)
+    cases = [
+        (_random_filter(rng, content=True), rng.choice([None, OPTIONAL_FOLDERS]))
+        for _ in range(4)
+    ]
+    pruned = [walk(f, root, **_folders(o)) for f, o in cases]
+    no_pruning()
+    for (f, folders), kept in zip(cases, pruned):
+        assert kept == walk(f, root, **_folders(folders)), (f, folders)
+
+
+def _folders(folders):
+    return {} if folders is None else {"folders": folders}
 
 
 # -- directory recordings (PR #80) --------------------------------------------------

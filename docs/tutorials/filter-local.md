@@ -610,7 +610,11 @@ folders that were not requested, whatever they match.
 `sub-01/ses-1/anat`), or among the files of a folder whose names begin with
 whole `key-label` pairs (`sub-01/anat/sub-01_acq-mprage_`), may match:
 `False` means that nothing there can, which is how `ds.filter()` skips the
-subject and session folders it need not list.
+folders it need not list, at every level. A datatype folder is judged by the
+start of the names BIDS gives its files (`sub-01/func/sub-01_` for
+`sub-01/func`), so `ds.filter(datatype="anat")` never lists a `func` folder,
+and misses a file in a folder nested in a datatype folder, which is not
+valid BIDS.
 
 ```pycon
 >>> f = BidsFilter(sub=1, suffix="T1w")
