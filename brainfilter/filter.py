@@ -158,7 +158,7 @@ from brainfilter._names import (
     TOP_LEVEL_FILES,
     ParsedPath,
     acq_required,
-    applies_to,
+    applies_by_name,
     data_directory,
     index_value,
     is_acq_tagged,
@@ -1762,6 +1762,99 @@ def _supplies_values(parts: tuple[str, ...]) -> bool:
     return path_kind(parts) in _VALUE_KINDS
 
 
+class _RuledOut:
+    """Whether `select` can leave a path out without parsing its name.
+
+    A path is ruled out when it lies in a subject folder of the listing
+    root, or a session folder in one, below which the filter cannot match
+    (`could_match`, asked once per folder), and its name agrees with the
+    folder's labels, as far as a quick look at its text tells (see
+    `_labelled_as`): it does not match, then. A name that contradicts its
+    folder (`sub-01/anat/sub-02_T1w.nii.gz`, not valid BIDS) is judged as
+    any other, so that `select` stays exact.
+    """
+
+    def __init__(
+        self, f: BidsFilter, subjects: list[set[str] | None],
+    ) -> None:
+        self.f = f
+        self.subjects = subjects
+        # (subject folder, next part) -> the labels a name below must agree
+        # with to be ruled out, and how many parts they take; None when the
+        # folders rule nothing out
+        self.folders: dict[tuple[str, str], tuple[list, int] | None] = {}
+        self.verdicts: dict[str, bool] = {}   # folder -> may match below
+        # Only a filter on the labels (or on participants.tsv) rules a
+        # folder out, in practice: the others are not asked (a guess, which
+        # only saves time).
+        leaves = f._leaves
+        self.by_ses = any("ses" in leaf.entities for leaf in leaves)
+        self.by_sub = self.by_ses or any(
+            "sub" in leaf.entities or leaf.participants
+            or leaf._matches_nothing for leaf in leaves
+        )
+
+    def __call__(self, path: str) -> bool:
+        if not self.by_sub or not path.startswith("sub-"):
+            return False
+        parts = path.split("/", 2)
+        if len(parts) < 2:
+            return False
+        key = (parts[0], parts[1] if len(parts) > 2 else "")
+        if key not in self.folders:
+            self.folders[key] = self._labels(*key)
+        found = self.folders[key]
+        if found is None:
+            return False
+        labels, skip = found
+        return all(
+            _labelled_as(part, entity, label)
+            for part in "/".join(parts[skip:]).split("/")
+            for entity, label in labels
+        )
+
+    def _labels(self, sub: str, ses: str) -> tuple[list, int] | None:
+        """Return the labels to agree with below `sub/ses`, or `None`."""
+        if not _is_entity_directory(sub, "sub"):
+            return None
+        if not self._may_match(sub):
+            return [("sub", sub[4:])], 1
+        if not (self.by_ses and ses and _is_entity_directory(ses, "ses")):
+            return None
+        if self._may_match(f"{sub}/{ses}"):
+            return None
+        return [("sub", sub[4:]), ("ses", ses[4:])], 2
+
+    def _may_match(self, folder: str) -> bool:
+        verdict = self.verdicts.get(folder)
+        if verdict is None:
+            verdict = self.verdicts[folder] = self.f._could_match(
+                folder, self.subjects
+            )
+        return verdict
+
+
+def _labelled_as(name: str, key: str, label: str) -> bool:
+    """Whether a name has no `key` entity, or `key-<label>` exactly.
+
+    A quick test on the text, which may answer `False` for a name that has
+    the label (the entity twice in the name, or inside another label): the
+    caller then parses the name.
+    """
+    entity = key + "-"
+    count = name.count(entity)
+    if not count:
+        return True
+    if count > 1:
+        return False
+    start = name.index(entity)
+    if start and name[start - 1] != "_":
+        return False
+    start += len(entity)
+    end = start + len(label)
+    return name[start:end] == label and name[end:end + 1] in ("_", ".", "")
+
+
 class _Selection:
     """One selection among relative path strings, without association.
 
@@ -1795,8 +1888,9 @@ class _Selection:
         # The names that only their sidecars decide, with each filter's
         # answer, `None` where its sidecar filters must tell.
         self.open: dict[str, tuple[_Name, list[bool | None]]] = {}
+        ruled_out = _RuledOut(f, subjects)
         for path in listed:
-            if not _considered(path, folders, ignore):
+            if ruled_out(path) or not _considered(path, folders, ignore):
                 continue
             name = _name(path)
             answers = [
@@ -2621,7 +2715,8 @@ class _Scopes:
         if root is not None and root.parts:
             # Judged relative to the dataset root, as `path.sidecars` does.
             meta, data = _rerooted(meta, root), _rerooted(data, root)
-        return applies_to(meta, data, companions=companions, acq=acq)
+        # `meta` is in the data file's directory or above: compare names.
+        return applies_by_name(meta, data, companions, acq)
 
     def index(self, data: Iterable[ParsedPath]) -> dict:
         """Index data items by every directory inheritance reaches them from."""
