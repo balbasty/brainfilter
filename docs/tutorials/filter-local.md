@@ -224,6 +224,13 @@ sub-02/ses-1/func/sub-02_ses-1_task-nback_bold.nii.gz
 sub-02/ses-1/func/sub-02_ses-1_task-rest_bold.nii.gz
 ```
 
+An empty collection of values is no filter at all, as `None` is:
+`sub=[]`, `sub=set()` and `sub=()` keep every subject. So a set of subjects
+computed elsewhere that comes out empty selects the whole dataset, not none
+of it. To select no subject, say so with `Not(set())`, which keeps no data
+file (the dataset-level files are still kept), or check for an empty set
+before building the filter.
+
 ## Values in the sidecars
 
 The parameters of a recording live in its JSON sidecars, and a filter can

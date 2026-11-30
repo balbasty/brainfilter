@@ -75,6 +75,10 @@ class Not:
         self.value = value
         return self
 
+    def __reduce__(self) -> tuple:
+        # `__new__` takes the value: pickle and copy must hand it over.
+        return Not, (self.value,)
+
     def __repr__(self) -> str:
         return f"Not({self.value!r})"
 

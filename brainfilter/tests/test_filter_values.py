@@ -430,6 +430,37 @@ def test_an_empty_filter_still_keeps_everything():
     assert _images(BidsFilter(acq=[])) == set(range(len(PRESENCE)))
 
 
+@pytest.mark.parametrize("empty", [set(), [], (), frozenset(), {}.keys(),
+                                   iter([])])
+def test_an_empty_collection_is_no_filter(empty):
+    listing = ["dataset_description.json", *PRESENCE]
+    assert BidsFilter(sub=empty).select(listing) == BidsFilter().select(listing)
+
+
+def test_not_of_an_empty_collection_keeps_no_data_file():
+    listing = ["dataset_description.json", "participants.tsv", *PRESENCE,
+               "sub-01/anat/sub-01_T1w.json"]
+    for f in (BidsFilter(sub=Not(set())), BidsFilter(acq=Not([]))):
+        assert f.select(listing) == ["dataset_description.json",
+                                     "participants.tsv"]
+
+
+def test_an_empty_collection_walks_the_whole_dataset(tmp_path):
+    root = BidsPath(str(tmp_path / "ds"))
+    _write(root, DATASET)
+    assert _all(BidsFilter(sub=set()).walk(root), root) == (
+        _all(BidsFilter().walk(root), root)
+    )
+    assert _data(BidsFilter(sub=Not(set())).walk(root), root) == set()
+    assert _data(BidsFilter(Flag=Not(set())).walk(root), root) == set()
+
+
+def test_the_docstring_says_what_an_empty_collection_does():
+    doc = " ".join(BidsFilter.__doc__.split())
+    assert "An empty collection (`sub=set()`) is no filter" in doc
+    assert "`sub=Not(set())`" in doc
+
+
 # A sidecar that describes no data file of the listing.
 ORPHAN = ["sub-01/beh/sub-01_task-x_beh.json"]
 ORPHAN_LISTING = ["dataset_description.json", *ORPHAN]
