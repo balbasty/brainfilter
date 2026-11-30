@@ -71,7 +71,10 @@ sub-03/anat/sub-03_T1w.nii.gz
 `ds.filter()` listed the dataset folder by folder and applied the filter to
 the names it found, and no file was opened to do so. It did not even list
 the folders of the other subjects, since no file below them could match
-(`f.could_match("sub-04")` is `False`). The filter selects exactly the files
+(`f.could_match("sub-04")` is `False`), nor the datatype folders other than
+`anat`. A folder below which nothing more can be ruled out (with `sub=`
+alone, each kept subject) is listed in one recursive listing, which an
+object store answers in one request. The filter selects exactly the files
 whose names match, whatever their kind: in `ds000001`, which includes no
 sidecar for these images, the three images are all there is. On a dataset
 with sidecars beside the images, those would match too, as they did in the

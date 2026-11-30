@@ -77,6 +77,8 @@ def test_unknown_name_is_untyped():
 
 
 def test_lexical_surface_is_shared():
+    # a concrete path is a location: relative to the working directory, it
+    # is read as its absolute form
     p = AsyncBidsPath("ds/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz")
     assert isinstance(p, B.BidsPathMixin)
     assert p.entities == {"sub": "01", "ses": "1"}

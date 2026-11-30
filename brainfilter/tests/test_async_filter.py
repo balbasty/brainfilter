@@ -2,6 +2,7 @@
 import pytest
 
 from brainfilter.bidspath import AsyncBidsPath, BidsPath
+from brainfilter.conditions import Not
 from brainfilter.filter import BidsFilter
 from brainfilter.tests.conftest import awalk, walk
 from brainfilter.tests.test_filter import LISTING, SET_UP, _make
@@ -74,7 +75,8 @@ async def test_awalk_results_read_asynchronously(tmp_path):
 @pytest.fixture
 def count_listings(monkeypatch):
     """Record each directory the in-process memory store lists, and how many
-    listings were running at once at most."""
+    listings were running at once at most. A recursive listing (`find`) is
+    recorded as `<directory>/**`."""
     import threading
     import time
 
@@ -83,21 +85,27 @@ def count_listings(monkeypatch):
     listed = []
     running = [0, 0]   # now, most
     lock = threading.Lock()
-    real = MemoryFileSystem.ls
 
-    def ls(self, path, *args, **kwargs):
-        with lock:
-            listed.append(MemoryFileSystem._strip_protocol(path).rstrip("/"))
-            running[0] += 1
-            running[1] = max(running)
-        try:
-            time.sleep(0.02)   # long enough for siblings to overlap
-            return real(self, path, *args, **kwargs)
-        finally:
+    def counted(real, mark):
+        def listing(self, path, *args, **kwargs):
             with lock:
-                running[0] -= 1
+                listed.append(
+                    MemoryFileSystem._strip_protocol(path).rstrip("/") + mark
+                )
+                running[0] += 1
+                running[1] = max(running)
+            try:
+                time.sleep(0.02)   # long enough for siblings to overlap
+                return real(self, path, *args, **kwargs)
+            finally:
+                with lock:
+                    running[0] -= 1
+        return listing
 
-    monkeypatch.setattr(MemoryFileSystem, "ls", ls)
+    monkeypatch.setattr(MemoryFileSystem, "ls", counted(MemoryFileSystem.ls, ""))
+    monkeypatch.setattr(
+        MemoryFileSystem, "find", counted(MemoryFileSystem.find, "/**")
+    )
     return listed, running
 
 
@@ -129,11 +137,14 @@ async def test_awalk_native_async_prunes_and_lists_levels_at_once(
     listed, running = count_listings
     root = AsyncBidsPath(memory_listing)
     assert type(root.wrapped).__name__ == "AsyncFSPath"
-    kept = await awalk(BidsFilter(), root)
-    assert [p.relative_to(root).as_posix() for p in kept] == (
-        BidsFilter().select(LISTING)
-    )
     prefix = "/brainfilter-walk"
+    # Without recursive listings, the walk lists one level at a time.
+    import brainfilter.filter as filter_module
+
+    monkeypatch.setattr(filter_module, "_lists_whole", lambda *args: False)
+    f = BidsFilter(extension=Not(".foo"))
+    kept = await awalk(f, root)
+    assert [p.relative_to(root).as_posix() for p in kept] == f.select(LISTING)
     assert sorted(listed) == sorted(
         (prefix + "/" + d).rstrip("/") for d in WALKED
     )
@@ -141,7 +152,7 @@ async def test_awalk_native_async_prunes_and_lists_levels_at_once(
     # the sync walk lists the same directories, on the synchronous store
     _sync_memory(monkeypatch)
     listed.clear()
-    assert walk(BidsFilter(), memory_listing) == [
+    assert walk(f, memory_listing) == [
         BidsPath(memory_listing) / p.relative_to(root).as_posix() for p in kept
     ]
     assert sorted(set(listed)) == sorted(
@@ -149,11 +160,35 @@ async def test_awalk_native_async_prunes_and_lists_levels_at_once(
     )
 
 
+async def test_awalk_lists_each_top_level_folder_in_one_listing(
+    memory_listing, async_memory, count_listings
+):
+    from fsspec.implementations.memory import MemoryFileSystem
+
+    for rel in [f".git/objects/{a}/{b}" for a in "abcd" for b in "xyz"] + [
+        "derivatives/a/b/c/d.txt", "sourcedata/a/b/c.zip",
+    ]:
+        MemoryFileSystem().pipe_file(f"/brainfilter-walk/{rel}", b"")
+    listed, running = count_listings
+    root = AsyncBidsPath(memory_listing)
+    # nothing can be ruled out below a top-level folder: one recursive
+    # listing each, all at once, and none of the hidden or skipped folders
+    kept = await awalk(BidsFilter(), root)
+    assert [p.relative_to(root).as_posix() for p in kept] == (
+        BidsFilter().select(LISTING)
+    )
+    prefix = "/brainfilter-walk"
+    assert sorted(listed) == [prefix, *(
+        f"{prefix}/{d}/**" for d in ("phenotype", "sub-01", "sub-02")
+    )]
+    assert running[1] > 1
+
+
 async def test_awalk_lists_folders_asked_for(memory_listing, async_memory,
                                              count_listings):
     listed, _ = count_listings
     kept = await awalk(BidsFilter(folders="derivatives"), memory_listing)
-    assert "/brainfilter-walk/derivatives/surfaces/sub-01" in listed
+    assert "/brainfilter-walk/derivatives/**" in listed
     assert any(p.name == "x.gii" for p in kept)
 
 

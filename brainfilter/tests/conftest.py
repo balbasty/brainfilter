@@ -83,20 +83,52 @@ def fail_nth(monkeypatch):
     return arm
 
 
+class _Listed(list):
+    """The directories a store lists, in order; `calls` says how.
+
+    `calls` holds `("ls", directory)` for the listing of one directory and
+    `("find", directory)` for a recursive listing of everything below it.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[tuple[str, str]] = []
+
+    def clear(self) -> None:
+        super().clear()
+        self.calls.clear()
+
+    def record(self, operation: str, path: str) -> None:
+        from fsspec.implementations.memory import MemoryFileSystem
+
+        directory = MemoryFileSystem._strip_protocol(path).rstrip("/")
+        self.append(directory)
+        self.calls.append((operation, directory))
+
+
 @pytest.fixture
 def listed_dirs(monkeypatch):
-    """Record each directory the in-process memory store lists, in order."""
+    """Record each directory the in-process memory store lists, in order.
+
+    A recursive listing (`find`) is recorded as its directory, too; the
+    `calls` attribute tells the two apart.
+    """
     pytest.importorskip("fsspec")
     from fsspec.implementations.memory import MemoryFileSystem
 
-    listed = []
-    real = MemoryFileSystem.ls
+    listed = _Listed()
+    real_ls, real_find = MemoryFileSystem.ls, MemoryFileSystem.find
 
     def ls(self, path, *args, **kwargs):
-        listed.append(MemoryFileSystem._strip_protocol(path).rstrip("/"))
-        return real(self, path, *args, **kwargs)
+        listed.record("ls", path)
+        return real_ls(self, path, *args, **kwargs)
+
+    def find(self, path, *args, **kwargs):
+        listed.record("find", path)
+        return real_find(self, path, *args, **kwargs)
 
     monkeypatch.setattr(MemoryFileSystem, "ls", ls)
+    monkeypatch.setattr(MemoryFileSystem, "find", find)
     return listed
 
 

@@ -66,9 +66,12 @@ three classes above, and the specialised class is what you receive.
 BIDS packs a lot into a file name. In `sub-01_ses-1_T1w.nii.gz`, the
 *entities* are the `key-label` pairs (`sub-01`, `ses-1`), the *suffix* is the
 word before the extension (`T1w`), and the *extension* is everything from the
-first dot (`.nii.gz`). The *datatype* is the directory the file is in
-(`anat`, `func`, `dwi`, and so on). A path exposes each of them as an
-attribute, computed from the name whenever you ask.
+first dot (`.nii.gz`). The *datatype* is that of the datatype folder BIDS
+defines (`anat`, `func`, `dwi`, and so on), directly in a `sub-<label>/` or
+`sub-<label>/ses-<label>/` folder, which every file below it has, whatever
+lies between; a folder of a datatype name nested deeper
+(`sub-01/anat/func/`) is not a datatype folder. A path exposes each of them
+as an attribute, computed from the name whenever you ask.
 
 ```pycon
 >>> p = BidsPath("ds/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz")
@@ -100,9 +103,17 @@ says nothing about it.
 `"sidecar"` (a `.json` that describes another file), `"table"`
 (`participants.tsv`, `*_scans.tsv`, ...), `"dataset"`
 (`dataset_description.json`, `README`, ...) or `"other"`. `is_metadata` is
-true for a sidecar or a companion. A relative path is read as relative to its
-dataset root; for an absolute or store path, the root is guessed from the name
-alone (the parent of the first `sub-<label>` folder). Each `derivatives/<pipeline>/` folder
+true for a sidecar or a companion.
+
+Where the dataset starts decides `kind` and `datatype`. A relative
+`PureBidsPath` is a name relative to its dataset root, so
+`PureBidsPath("ds/sub-01/anat/sub-01_T1w.nii.gz")` is `"other"`, with no
+datatype. For an absolute or store path, the root is guessed from the name
+alone (the parent of the first `sub-<label>` folder). A concrete path
+(`BidsPath`, `AsyncBidsPath`) is a location rather than a name: written
+relative to the working directory, it is read as its absolute form, so
+`BidsPath("ds/sub-01/anat/sub-01_T1w.nii.gz")` is `"data"`, in `anat`. Each
+`derivatives/<pipeline>/` folder
 is taken as the root of a derivative dataset, but other nested datasets, which
 only their `dataset_description.json` reveals, are not recognised. A file inside a directory recording
 (`sub-01_meg.ds/`, `*.ome.zarr/`) is data, has that recording's entities,

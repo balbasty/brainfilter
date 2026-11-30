@@ -383,18 +383,33 @@ class BidsPathMixin:
         """Everything from the first dot of the name (`.nii.gz`), or `""`."""
         return parse_name(self.name).extension
 
+    # Whether the path is a location (a concrete path), rather than a name
+    # relative to a dataset root (a pure path).
+    _located: ClassVar[bool] = False
+
     def _bids_parts(self) -> tuple[str, ...] | None:
         """Return the parts of the path below its dataset root, or `None`.
 
-        A relative path is relative to its dataset root. Under an anchor
-        (an absolute or store path), the root is guessed (`guess_root`).
+        A relative pure path is relative to its dataset root. Under an
+        anchor (an absolute or store path), the root is guessed
+        (`guess_root`). A concrete path is a location: written relative to
+        the working directory, it is read from there, as its absolute form
+        (nothing is read but the working directory's name).
         """
         view = _view(self.wrapped)
         if view is None:
             return None
         parts = view.parts
         if not view.anchor:
-            return parts
+            if not self._located:
+                return parts
+            try:
+                here = _view(os.getcwd())
+            except OSError:     # no working directory: the path alone
+                here = None
+            if here is not None and here.anchor:
+                parts = (*here.parts[1:], *parts)
+            return guess_root(parts)
         if parts and parts[0] == view.anchor:
             parts = parts[1:]
         return guess_root(parts)
@@ -429,14 +444,23 @@ class BidsPathMixin:
 
     @property
     def datatype(self) -> str | None:
-        """The datatype directory the path is in (`anat`, `func`), or `None`.
+        """The datatype of the path (`anat`, `func`), or `None`.
 
-        A file inside a data file that is a directory (a CTF MEG
-        `sub-01_meg.ds/`, an OME-Zarr `sub-01_BF.ome.zarr/`) is in the
-        datatype directory of that data file.
+        The name of the datatype folder BIDS defines, directly in a
+        `sub-<label>/` or `sub-<label>/ses-<label>/` folder of the dataset
+        root (or of a `derivatives/<pipeline>/` folder), that the path is
+        below, at any depth: a file inside a data file that is a directory
+        (a CTF MEG `sub-01_meg.ds/`, an OME-Zarr `sub-01_BF.ome.zarr/`) has
+        it too. A folder of a datatype name elsewhere
+        (`sub-01/anat/func/`) is not a datatype folder. The dataset root is
+        found as for `kind`: a relative `PureBidsPath` is relative to it
+        (`PureBidsPath("ds/sub-01/anat/x.nii.gz").datatype` is `None`),
+        while a concrete path written relative to the working directory is
+        read as its absolute form (`BidsPath("ds/sub-01/anat/x.nii.gz")`
+        is `anat`).
         """
-        view = _view(self.wrapped)
-        return None if view is None else datatype_of(view.parts)
+        parts = self._bids_parts()
+        return None if parts is None else datatype_of(parts)
 
     @property
     def kind(self) -> str:
@@ -461,21 +485,23 @@ class BidsPathMixin:
           `derivatives/`, unknown names).
 
         !!! note "Where the dataset starts"
-            A relative path is read as relative to its dataset root
-            (`sub-01/anat/sub-01_T1w.nii.gz`), and no root is guessed
-            inside it (`sourcedata/sub-01/...` is `"other"`). For an
-            absolute or store path (`/data/ds/...`, `memory://ds/...`),
-            the root is guessed from the name alone, without reading
-            anything: the parent of the first `sub-<label>` folder, or
-            else the file's own folder (`phenotype/` included). Each
+            A relative `PureBidsPath` is a name relative to its dataset
+            root (`sub-01/anat/sub-01_T1w.nii.gz`), and no root is guessed
+            inside it (`sourcedata/sub-01/...` and `ds/sub-01/...` are
+            `"other"`). For an absolute or store path (`/data/ds/...`,
+            `memory://ds/...`), the root is guessed from the name alone,
+            without reading anything: the parent of the first
+            `sub-<label>` folder, or else the file's own folder
+            (`phenotype/` included). A concrete path (`BidsPath`,
+            `AsyncBidsPath`) is a location, so one written relative to the
+            working directory (`BidsPath("ds/sub-01/anat/...")`) is read
+            as its absolute form, and its root guessed. Each
             `derivatives/<pipeline>/` folder is taken as the root of a
             derivative dataset, nested ones included, and the path is
             classified from the innermost one. Other nested datasets,
             which only a `dataset_description.json` reveals, are not
-            recognised from a relative path; below them
-            (`ds/sub-01/...`), top-level files and data files are
-            `"other"`. A `dataset_description.json` is
-            `"dataset"` wherever it is.
+            recognised. A `dataset_description.json` is `"dataset"`
+            wherever it is.
         """
         parts = self._bids_parts()
         return "other" if parts is None else path_kind(parts)
@@ -940,6 +966,8 @@ class BidsPath(TreeMixin, BidsPathMixin, Path):
     the block ends. See `brainfilter.Transaction`.
     """
 
+    _located: ClassVar[bool] = True
+
     # `_sidecar_memo`: the sidecars a table found last time (see `_tree`).
     __slots__ = ("_mode", "_sidecar_memo")
 
@@ -1343,6 +1371,8 @@ class AsyncBidsPath(AsyncTreeMixin, BidsPathMixin, AsyncPath):
     ...), and iteration is `async for`. Writes are kept until the end of
     `async with dataset:`.
     """
+
+    _located: ClassVar[bool] = True
 
     # `_sidecar_memo`: the sidecars a table found last time (see `_tree`).
     __slots__ = ("_mode", "_sidecar_memo")

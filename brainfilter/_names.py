@@ -516,8 +516,9 @@ def data_directory(parts: Sequence[str]) -> int | None:
     OME-Zarr `sub-01_BF.ome.zarr/`): every file inside belongs to that one
     data file. It is the first part above the last whose name is a BIDS
     file name with an extension in `DIRECTORY_EXTENSIONS`, or with no
-    extension at all directly in a datatype directory (a MEG directory such
-    as `sub-01_task-x_meg/`). `None` when no part is one.
+    extension at all directly in a datatype folder (a MEG directory such
+    as `sub-01_task-x_meg/`; see `datatype_index`). `None` when no part is
+    one.
     """
     for i, part in enumerate(parts[:-1]):
         if "_" not in part and "." not in part:
@@ -529,22 +530,65 @@ def data_directory(parts: Sequence[str]) -> int | None:
             continue
         if parsed.extension in DIRECTORY_EXTENSIONS:
             return i
-        if not parsed.extension and i and parts[i - 1] in DATATYPES:
+        if not parsed.extension and i and i - 1 == datatype_index(parts):
             return i
     return None
 
 
-def datatype_of(parts: Sequence[str]) -> str | None:
-    """Return the datatype directory a path is in, from its parts, or `None`.
+def _label_folder(part: str, key: str) -> bool:
+    """Whether `part` is a `<key>-<label>` folder name (`sub-01`, `ses-1`)."""
+    return (
+        part.startswith(key) and len(part) > len(key)
+        and "_" not in part and "." not in part
+    )
 
-    A file inside a directory-shaped data file (see `data_directory`) is in
-    the datatype directory of that data file.
+
+def _root_offset(parts: Sequence[str]) -> int:
+    """Return how many leading parts are above the dataset root.
+
+    None for a relative path, which is relative to its dataset root. For an
+    absolute or store path (`/data/ds/...`, `memory:/ds/...`), the root is
+    guessed (see `guess_root`).
     """
-    i = data_directory(parts)
-    parent = (len(parts) if i is None else i + 1) - 2
-    if parent >= 0 and parts[parent] in DATATYPES:
-        return parts[parent]
-    return None
+    if parts and (parts[0].startswith("/") or parts[0].endswith(":")):
+        return len(parts) - len(guess_root(parts[1:]))
+    return 0
+
+
+def datatype_index(parts: Sequence[str]) -> int | None:
+    """Return the index of the datatype folder a path is in, or `None`.
+
+    The datatype folder is the one BIDS defines: a folder named after a
+    datatype (`anat`, `func`, ...; see `DATATYPES`) directly in a
+    `sub-<label>/` or `sub-<label>/ses-<label>/` folder of the dataset
+    root, or of a `derivatives/<pipeline>/` folder (the innermost one).
+    Every file below it has its datatype, a file of a directory recording
+    in it and a file in a folder nested in it included: a folder of a
+    datatype name elsewhere (`sub-01/anat/func/`) is not a datatype folder.
+    `parts` are relative to the dataset root, or anchored (an absolute or
+    store path), and then the root is guessed (see `guess_root`).
+    """
+    n = len(parts) - 1          # the last part is the file
+    i = _root_offset(parts)
+    while n - i > 2 and parts[i] == "derivatives":
+        i += 2
+    if i >= n or not _label_folder(parts[i], "sub-"):
+        return None
+    i += 1
+    if i < n and _label_folder(parts[i], "ses-"):
+        i += 1
+    return i if i < n and parts[i] in DATATYPES else None
+
+
+def datatype_of(parts: Sequence[str]) -> str | None:
+    """Return the datatype a path has, from its parts, or `None`.
+
+    The name of its datatype folder (see `datatype_index`): the folder BIDS
+    defines at `sub-<label>/` or `sub-<label>/ses-<label>/` depth, whatever
+    is below it (a directory recording, or a folder nested in it).
+    """
+    i = datatype_index(parts)
+    return None if i is None else parts[i]
 
 
 class ParsedPath(NamedTuple):
@@ -746,11 +790,9 @@ def _parse_parts(
     else:
         item, name, below = "/".join(parts[:i + 1]), parts[i], i
     parsed = parse_name(name)
-    parent = below - 1
-    datatype = parts[parent] if parent >= 0 and parts[parent] in DATATYPES else None
     return ParsedPath(
         path, _directory("/".join(parts[:below])), parsed.entities,
-        parsed.suffix, parsed.extension, datatype, item,
+        parsed.suffix, parsed.extension, datatype_of(parts), item,
     )
 
 

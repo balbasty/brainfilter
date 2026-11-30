@@ -1,0 +1,318 @@
+"""How many listing requests a filtered walk makes (#88).
+
+The store is an fsspec memory filesystem that counts its `ls` (one
+directory) and `find` (everything below a directory, in one request, as
+on an object store or OpenNeuro), used through bagof-paths, synchronously
+and asynchronously (natively, and in a worker thread). A walk prunes with
+`could_match` at every level, and lists a folder in one `find` once
+nothing below it can be ruled out.
+"""
+import sys
+
+import pytest
+
+from brainfilter.bidspath import AsyncBidsPath, BidsPath
+from brainfilter.conditions import Not
+from brainfilter.filter import BidsFilter
+from brainfilter.tests.conftest import awalk, walk
+
+fsspec = pytest.importorskip("fsspec")
+pytest.importorskip("upath")
+from fsspec.implementations.asyn_wrapper import (  # noqa: E402
+    AsyncFileSystemWrapper,
+)
+from fsspec.implementations.memory import MemoryFileSystem  # noqa: E402
+
+PROTOCOL = "countmem"
+
+
+class CountingMemory(MemoryFileSystem):
+    """An in-process store that records its listing requests."""
+
+    protocol = PROTOCOL
+    store: dict = {}
+    pseudo_dirs = [""]
+    calls: list[tuple[str, str]] = []
+
+    @classmethod
+    def _strip_protocol(cls, path):
+        if isinstance(path, str) and path.startswith(PROTOCOL + "://"):
+            path = path[len(PROTOCOL) + 3:]
+        return super()._strip_protocol(path)
+
+    def ls(self, path, detail=True, **kwargs):
+        self.calls.append(("ls", self._strip_protocol(path).rstrip("/")))
+        return super().ls(path, detail=detail, **kwargs)
+
+    def find(self, path, *args, **kwargs):
+        self.calls.append(("find", self._strip_protocol(path).rstrip("/")))
+        return super().find(path, *args, **kwargs)
+
+
+class AsyncCountingMemory(AsyncFileSystemWrapper):
+    """The same store, natively async for bagof-paths' `AsyncPath`."""
+
+    protocol = PROTOCOL
+    async_impl = True
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(CountingMemory(), asynchronous=True)
+
+    @classmethod
+    def _strip_protocol(cls, path):
+        return CountingMemory._strip_protocol(path)
+
+
+N = 8
+FILES = ["dataset_description.json", "participants.tsv", "README",
+         "task-rest_bold.json"]
+for _s in range(1, N + 1):
+    _sub = f"sub-{_s:02d}"
+    _sessions = [("", _sub)] if _s <= 6 else [
+        (f"ses-{t}/", f"{_sub}_ses-{t}") for t in (1, 2)
+    ]
+    for _ses, _pre in _sessions:
+        FILES += [
+            f"{_sub}/{_ses}anat/{_pre}_T1w.nii.gz",
+            f"{_sub}/{_ses}anat/{_pre}_T1w.json",
+            f"{_sub}/{_ses}func/{_pre}_task-rest_bold.nii.gz",
+            f"{_sub}/{_ses}func/{_pre}_task-rest_events.tsv",
+        ]
+FILES += [
+    "sub-08/ses-2/meg/sub-08_ses-2_task-rest_meg.ds/a.meg4",
+    "sub-08/ses-2/meg/sub-08_ses-2_task-rest_meg.ds/b.res4",
+    "derivatives/prep/dataset_description.json",
+    "derivatives/prep/sub-01/anat/sub-01_desc-x_T1w.nii.gz",
+    "derivatives/prep/sub-02/func/sub-02_task-rest_desc-x_bold.nii.gz",
+    "sourcedata/sub-01/raw/scan.zip",
+    "code/run.py",
+    ".git/objects/ab/cdef",
+]
+ROOT = "/ds"
+URL = f"{PROTOCOL}://{ROOT.lstrip('/')}"
+
+
+@pytest.fixture
+def store(monkeypatch):
+    from upath.registry import register_implementation
+
+    register_implementation(
+        PROTOCOL, "upath.implementations.memory.MemoryPath", clobber=True
+    )
+    registry = sys.modules["fsspec.registry"]._registry
+    monkeypatch.setitem(registry, PROTOCOL, CountingMemory)
+    CountingMemory.store.clear()
+    CountingMemory.pseudo_dirs[:] = [""]
+    root = BidsPath(URL, mode="w")
+    for rel in FILES:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(
+            "participant_id\n" + "\n".join(
+                f"sub-{s:02d}" for s in range(1, N + 1)
+            ) if rel == "participants.tsv" else "{}"
+        )
+    CountingMemory.calls.clear()
+    yield CountingMemory.calls
+    CountingMemory.store.clear()
+    CountingMemory.pseudo_dirs[:] = [""]
+
+
+@pytest.fixture(params=["sync", "async", "async-native"])
+def listed(request, store, monkeypatch):
+    """List with a walk; return the kept paths, relative, and the requests."""
+    if request.param == "async-native":
+        registry = sys.modules["fsspec.registry"]._registry
+        monkeypatch.setitem(registry, PROTOCOL, AsyncCountingMemory)
+
+    def run(f):
+        store.clear()
+        if request.param == "sync":
+            root = BidsPath(URL)
+            kept = walk(f, root)
+        else:
+            root = AsyncBidsPath(URL)
+            native = type(root.wrapped).__name__ == "AsyncFSPath"
+            assert native is (request.param == "async-native")
+            kept = _run(awalk(f, root))
+        calls = list(store)
+        rel = [p.relative_to(root).as_posix() for p in kept]
+        # what select keeps of the whole listing, read synchronously
+        registry = sys.modules["fsspec.registry"]._registry
+        native, registry[PROTOCOL] = registry[PROTOCOL], CountingMemory
+        try:
+            whole = BidsPath(URL)
+            expected = f.select([whole / r for r in FILES], root=whole)
+        finally:
+            registry[PROTOCOL] = native
+        assert rel == [p.relative_to(whole).as_posix() for p in expected], f
+        return rel, calls
+
+    return run
+
+
+def _run(coroutine):
+    import asyncio
+
+    return asyncio.run(coroutine)
+
+
+def _under(calls, folder):
+    """The requests that list `folder` or something in it."""
+    return [
+        (op, d) for op, d in calls
+        if d == f"{ROOT}/{folder}" or d.startswith(f"{ROOT}/{folder}/")
+    ]
+
+
+@pytest.mark.parametrize("subjects", [
+    ["99"], ["01"], ["03", "05"], ["02", "07", "08"],
+    [f"{s:02d}" for s in range(1, N + 1)],
+])
+def test_subjects_cost_one_request_each(listed, subjects):
+    # the root, then one recursive listing per kept subject (with sessions
+    # or without), whatever it holds
+    kept, calls = listed(BidsFilter(sub=subjects))
+    found = [s for s in subjects if s != "99"]
+    assert sorted(calls) == sorted([
+        ("ls", ROOT), *(("find", f"{ROOT}/sub-{s}") for s in found),
+    ])
+    assert len(calls) == 1 + len(found)
+    assert bool(kept) is bool(found)
+
+
+def test_a_combination_of_subjects_costs_the_same(listed):
+    f = BidsFilter(sub="02") | (BidsFilter(sub=Not("01")) & BidsFilter(sub="08"))
+    _, calls = listed(f)
+    assert sorted(calls) == [
+        ("find", f"{ROOT}/sub-02"), ("find", f"{ROOT}/sub-08"), ("ls", ROOT),
+    ]
+
+
+def test_a_datatype_never_lists_the_others(listed):
+    _, calls = listed(BidsFilter(datatype="anat"))
+    assert not [d for _, d in calls if "/func" in d or "/meg" in d]
+    # the subjects (and sessions) a level at a time; anat in one request
+    assert not [d for op, d in calls if op == "find" and "anat" not in d]
+    anat = {d for op, d in calls if op == "find"}
+    assert anat == {
+        f"{ROOT}/sub-{s:02d}/anat" for s in range(1, 7)
+    } | {f"{ROOT}/sub-{s:02d}/ses-{t}/anat" for s in (7, 8) for t in (1, 2)}
+    # sub-07/ses-2 and sub-08/ses-2 hold no anat folder, which a listing
+    # of the session tells
+    assert len(calls) == 1 + N + 4 + len(anat)
+
+
+def test_a_datatype_and_subjects(listed):
+    _, calls = listed(BidsFilter(sub=["01", "08"], datatype="func"))
+    assert sorted(calls) == sorted([
+        ("ls", ROOT), ("ls", f"{ROOT}/sub-01"), ("ls", f"{ROOT}/sub-08"),
+        ("ls", f"{ROOT}/sub-08/ses-1"), ("ls", f"{ROOT}/sub-08/ses-2"),
+        ("find", f"{ROOT}/sub-01/func"), ("find", f"{ROOT}/sub-08/ses-1/func"),
+        ("find", f"{ROOT}/sub-08/ses-2/func"),
+    ])
+
+
+@pytest.mark.parametrize("f", [
+    BidsFilter(sub="08", suffix="meg"), BidsFilter(sub="08", suffix="bold"),
+    BidsFilter(sub="08", extension=".json"), BidsFilter(sub="08", task="rest"),
+    BidsFilter(sub="08", kind="data"), BidsFilter(sub="08", kind="sidecar"),
+    BidsFilter(sub="08", include="*.tsv"), BidsFilter(sub="08", exclude="*.ds"),
+    BidsFilter(sub="08") & ~BidsFilter(suffix="T1w"),
+])
+def test_a_condition_on_file_names_lists_a_subject_whole(listed, f):
+    # no listing is saved by a condition on the names of files (a directory
+    # recording, which one could rule out, comes with the recursive listing)
+    _, calls = listed(f)
+    assert sorted(calls) == [("find", f"{ROOT}/sub-08"), ("ls", ROOT)]
+
+
+def test_a_suffix_costs_one_request_per_subject(listed):
+    _, calls = listed(BidsFilter(suffix="T1w"))
+    assert sorted(calls) == sorted([
+        ("ls", ROOT), *(("find", f"{ROOT}/sub-{s:02d}") for s in range(1, N + 1)),
+    ])
+
+
+def test_a_session_lists_the_subjects_a_level_at_a_time(listed):
+    # the session folders that fail are pruned, and so are the datatype
+    # folders of the subjects without sessions, whose names have none
+    _, calls = listed(BidsFilter(ses="2", suffix="bold"))
+    assert sorted(calls) == sorted([
+        ("ls", ROOT), *(("ls", f"{ROOT}/sub-{s:02d}") for s in range(1, N + 1)),
+        ("find", f"{ROOT}/sub-07/ses-2"), ("find", f"{ROOT}/sub-08/ses-2"),
+    ])
+    assert len(calls) == 11
+
+
+def test_a_session_in_a_subject_without_sessions_is_not_valid_bids(store):
+    # select judges such a name exactly; a walk, which prunes the datatype
+    # folders of a subject without sessions, misses it (as it misses a name
+    # that contradicts its subject folder)
+    odd = "sub-01/anat/sub-01_ses-2_T1w.nii.gz"
+    (BidsPath(URL, mode="w") / odd).write_text("x")
+    f = BidsFilter(ses="2")
+    assert f.matches(odd) and f.select([odd]) == [odd]
+    assert not f.could_match("sub-01/anat")
+    kept = [p.relative_to(BidsPath(URL)).as_posix() for p in walk(f, URL)]
+    assert odd not in kept
+
+
+def test_sidecar_values_do_not_stop_a_recursive_listing(listed):
+    _, calls = listed(BidsFilter(sub="03", RepetitionTime=2))
+    assert sorted(calls) == [("find", f"{ROOT}/sub-03"), ("ls", ROOT)]
+
+
+@pytest.mark.parametrize("f", [
+    BidsFilter(), BidsFilter(sub="01"), BidsFilter(suffix="T1w"),
+    BidsFilter(datatype="anat"), BidsFilter(kind="other"),
+])
+def test_an_optional_folder_not_asked_for_is_never_listed(listed, f):
+    _, calls = listed(f)
+    for folder in ("derivatives", "sourcedata", "code", ".git"):
+        assert not _under(calls, folder), (f, folder)
+    # the root itself is never listed recursively
+    assert ("find", ROOT) not in calls
+
+
+def test_an_optional_folder_asked_for_is_listed(listed):
+    _, calls = listed(BidsFilter(folders={"derivatives"}))
+    assert ("find", f"{ROOT}/derivatives") in calls
+    assert not _under(calls, "sourcedata") and not _under(calls, "code")
+    # a derivative dataset is pruned as the raw one is
+    _, calls = listed(BidsFilter(sub="02", folders={"derivatives"}))
+    assert ("find", f"{ROOT}/derivatives/prep/sub-02") in calls
+    assert not _under(calls, "derivatives/prep/sub-01")
+
+
+def test_without_a_recursive_listing_the_walk_goes_a_level_at_a_time(
+    store, monkeypatch
+):
+    import brainfilter.filter as filter_module
+
+    monkeypatch.setattr(filter_module, "_lists_whole", lambda *args: False)
+    f = BidsFilter(sub="01")
+    kept = walk(f, BidsPath(URL))
+    assert [p.relative_to(BidsPath(URL)).as_posix() for p in kept] == (
+        f.select(FILES)
+    )
+    assert sorted(store) == [
+        ("ls", ROOT), ("ls", f"{ROOT}/sub-01"), ("ls", f"{ROOT}/sub-01/anat"),
+        ("ls", f"{ROOT}/sub-01/func"),
+    ]
+
+
+def test_a_local_store_is_listed_a_level_at_a_time(tmp_path, monkeypatch):
+    import brainfilter.filter as filter_module
+
+    called = []
+    monkeypatch.setattr(
+        filter_module, "_listed_whole", lambda folder: called.append(folder)
+    )
+    root = BidsPath(str(tmp_path), mode="w")
+    for rel in FILES:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("{}")
+    f = BidsFilter(sub="01")
+    kept = walk(f, root.with_mode("r"))
+    assert [p.relative_to(root).as_posix() for p in kept] == f.select(FILES)
+    assert not called

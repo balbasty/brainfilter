@@ -10,10 +10,10 @@ import pytest
 
 from brainfilter import BidsFilter, BidsPath, Glob, Missing, Not, Present, PureBidsPath
 from brainfilter._names import (
-    DATATYPES,
     KINDS,
     OPTIONAL_FOLDERS,
     data_directory,
+    datatype_index,
     parse_name,
 )
 from brainfilter.tests.conftest import awalk, walk
@@ -199,12 +199,30 @@ def test_the_derivatives_folders_are_dataset_roots():
     (BidsFilter(ses="1"), "sub-02", True),
     (BidsFilter(ses=Missing), "sub-02/ses-2", False),
     (BidsFilter(ses=Missing), "sub-02/anat", True),
-    # a folder may hold folders of other datatypes (`anat/func/...`)
-    (BidsFilter(datatype="anat"), "sub-01/ses-1/func", True),
-    (BidsFilter(datatype="func"), "sub-01/anat", True),
+    # a datatype folder of a subject without sessions: no name has a session
+    (BidsFilter(ses="1"), "sub-02/anat", False),
+    (BidsFilter(ses="1"), "sub-02/anat/sub-02_ses-1_", False),
+    (BidsFilter(ses=Present), "derivatives/x/sub-02/func", False),
+    (BidsFilter(ses=Not("1")), "sub-02/anat", True),
+    (BidsFilter(ses="1"), "sub-02/extra", True),
+    # every file below a datatype folder has its datatype, in a folder of
+    # another datatype name nested in it too (`anat/func/...`)
+    (BidsFilter(datatype="anat"), "sub-01/ses-1/func", False),
+    (BidsFilter(datatype="func"), "sub-01/anat", False),
+    (BidsFilter(datatype="func"), "sub-01/anat/func", False),
+    (BidsFilter(datatype="anat"), "sub-01/anat/func", True),
     (BidsFilter(datatype="anat"), "sub-01/ses-1/func/sub-01_ses-1_", False),
     (BidsFilter(datatype="anat"), "sub-01/ses-1/anat", True),
+    (BidsFilter(datatype=Missing), "sub-01/ses-1/anat", False),
     (BidsFilter(datatype=Missing), "sub-01/ses-1/anat/sub-01_ses-1", False),
+    (BidsFilter(datatype="anat"), "derivatives/x/sub-01/func", False),
+    (BidsFilter(datatype="anat"), "derivatives/x/sub-01/ses-1", True),
+    # a datatype folder is at the subject or session depth only
+    (BidsFilter(datatype=Missing), "sub-01/extra/anat", True),
+    (BidsFilter(datatype="anat"), "sub-01/extra", False),
+    (BidsFilter(datatype="anat"), "code/sub-01/anat", False),
+    (BidsFilter(datatype="anat"), "sub-01/ses-1", True),
+    (BidsFilter(datatype="anat"), "derivatives", True),
     # a partial name: whole key-label pairs
     (BidsFilter(acq="b"), "sub-01/anat/sub-01_acq-a", False),
     (BidsFilter(acq="b"), "sub-01/anat/sub-01_acq-b", True),
@@ -243,9 +261,9 @@ def test_the_derivatives_folders_are_dataset_roots():
     (~BidsFilter(sub="01"), "sub-01", False),
     (~BidsFilter(sub="01"), "sub-01/ses-1/anat", False),
     (~BidsFilter(sub="01", datatype="anat"), "sub-01", True),
-    # (a folder inside a datatype folder has none)
-    (~BidsFilter(sub="01", datatype="anat"), "sub-01/ses-1/anat", True),
+    (~BidsFilter(sub="01", datatype="anat"), "sub-01/ses-1/anat", False),
     (~BidsFilter(sub="01", datatype="anat"), "sub-01/ses-1/anat/sub-01_", False),
+    (~BidsFilter(sub="01", datatype="anat"), "sub-01/ses-1/func", True),
     # a single pair is a folder, whatever its place
     (BidsFilter(sub=Missing), "sourcedata/sub-01", True),
     (BidsFilter(sub=Missing), "sourcedata/sub-01_", True),
@@ -386,7 +404,7 @@ def _prefixes(listing):
             pairs = [f"{k}-{v}" for k, v in entities.items()]
             for n in range(1, len(pairs) + 1):
                 starts.add((folder, "_".join(pairs[:n]) + "_"))
-                if n > 1 and i and parts[i - 1] in DATATYPES:
+                if n > 1 and i and datatype_index((*parts[:i], "_")) == i - 1:
                     starts.add((folder, "_".join(pairs[:n])))
     return folders - {""}, starts
 
@@ -529,6 +547,46 @@ async def test_an_async_walk_is_select_of_the_listing(memory_store, seed):
         walked = await awalk(f, str(root))
         expected = f.select(files, root=root)
         assert [p.as_posix() for p in walked] == [p.as_posix() for p in expected]
+
+
+@pytest.fixture
+def no_pruning(monkeypatch):
+    """Call to make every walk list every folder, one level at a time."""
+    import brainfilter.filter as filter_module
+
+    def disable():
+        monkeypatch.setattr(BidsFilter, "_could_match", lambda self, *a: True)
+        monkeypatch.setattr(filter_module, "_lists_whole", lambda *a: False)
+    return disable
+
+
+@pytest.mark.parametrize("store", ["memory", "local"])
+@pytest.mark.parametrize("seed", range(40))
+def test_pruning_changes_no_result(memory_store, tmp_path, no_pruning,
+                                   store, seed):
+    # The walk that prunes at every level, and lists a folder recursively
+    # once nothing below it can be ruled out, keeps what a walk of every
+    # folder keeps, folders nested in a datatype folder included.
+    rng = random.Random(seed)
+    listing = _random_listing(seed)
+    if rng.random() < .7:
+        listing = sorted({*listing, ".bidsignore"})
+    root = BidsPath(
+        f"memory://pruned{seed}" if store == "memory" else str(tmp_path)
+    )
+    _write_dataset(root, listing, rng)
+    cases = [
+        (_random_filter(rng, content=True), rng.choice([None, OPTIONAL_FOLDERS]))
+        for _ in range(4)
+    ]
+    pruned = [walk(f, root, **_folders(o)) for f, o in cases]
+    no_pruning()
+    for (f, folders), kept in zip(cases, pruned):
+        assert kept == walk(f, root, **_folders(folders)), (f, folders)
+
+
+def _folders(folders):
+    return {} if folders is None else {"folders": folders}
 
 
 # `acq`-tagged files above session folders, which a walk may prune, and
