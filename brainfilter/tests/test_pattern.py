@@ -199,6 +199,12 @@ def test_the_derivatives_folders_are_dataset_roots():
     (BidsFilter(ses="1"), "sub-02", True),
     (BidsFilter(ses=Missing), "sub-02/ses-2", False),
     (BidsFilter(ses=Missing), "sub-02/anat", True),
+    # a datatype folder of a subject without sessions: no name has a session
+    (BidsFilter(ses="1"), "sub-02/anat", False),
+    (BidsFilter(ses="1"), "sub-02/anat/sub-02_ses-1_", False),
+    (BidsFilter(ses=Present), "derivatives/x/sub-02/func", False),
+    (BidsFilter(ses=Not("1")), "sub-02/anat", True),
+    (BidsFilter(ses="1"), "sub-02/extra", True),
     # every file below a datatype folder has its datatype, in a folder of
     # another datatype name nested in it too (`anat/func/...`)
     (BidsFilter(datatype="anat"), "sub-01/ses-1/func", False),

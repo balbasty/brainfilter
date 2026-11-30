@@ -234,15 +234,27 @@ def test_a_suffix_costs_one_request_per_subject(listed):
 
 
 def test_a_session_lists_the_subjects_a_level_at_a_time(listed):
-    # the session folders that fail are pruned; a datatype folder directly
-    # in a subject folder may hold names with any session, and is listed
+    # the session folders that fail are pruned, and so are the datatype
+    # folders of the subjects without sessions, whose names have none
     _, calls = listed(BidsFilter(ses="2", suffix="bold"))
     assert sorted(calls) == sorted([
         ("ls", ROOT), *(("ls", f"{ROOT}/sub-{s:02d}") for s in range(1, N + 1)),
-        *(("find", f"{ROOT}/sub-{s:02d}/{d}") for s in range(1, 7)
-          for d in ("anat", "func")),
         ("find", f"{ROOT}/sub-07/ses-2"), ("find", f"{ROOT}/sub-08/ses-2"),
     ])
+    assert len(calls) == 11
+
+
+def test_a_session_in_a_subject_without_sessions_is_not_valid_bids(store):
+    # select judges such a name exactly; a walk, which prunes the datatype
+    # folders of a subject without sessions, misses it (as it misses a name
+    # that contradicts its subject folder)
+    odd = "sub-01/anat/sub-01_ses-2_T1w.nii.gz"
+    (BidsPath(URL, mode="w") / odd).write_text("x")
+    f = BidsFilter(ses="2")
+    assert f.matches(odd) and f.select([odd]) == [odd]
+    assert not f.could_match("sub-01/anat")
+    kept = [p.relative_to(BidsPath(URL)).as_posix() for p in walk(f, URL)]
+    assert odd not in kept
 
 
 def test_sidecar_values_do_not_stop_a_recursive_listing(listed):

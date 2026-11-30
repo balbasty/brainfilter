@@ -1123,9 +1123,12 @@ class BidsFilter:
         folder.
 
         The labels of the `sub-<label>/` and `ses-<label>/` folders are
-        those of every file below them, as BIDS requires: a name that
-        contradicts its folder (`sub-01/anat/sub-02_T1w.nii.gz`) is not
-        valid BIDS, and may match below a folder for which this is `False`.
+        those of every file below them, as BIDS requires, and the files of
+        a datatype folder directly in a subject folder (a subject without
+        sessions) have no session: a name that contradicts its folders
+        (`sub-01/anat/sub-02_T1w.nii.gz`, `sub-01/anat/sub-01_ses-1_T1w.nii.gz`)
+        is not valid BIDS, and may match below a folder for which this is
+        `False`.
 
         Examples
         --------
@@ -1675,6 +1678,10 @@ def _below(prefix: str) -> _Name | _Below:
             entities["ses"] = frozenset(
                 {parse_name(folders[1]).entities["ses"]}
             )
+        elif len(folders) > 1 and folders[1] in DATATYPES:
+            # a datatype folder of a subject without sessions: in valid
+            # BIDS, no name below it has a session
+            entities["ses"] = frozenset({None})
     elif folders and (
         folders[0].startswith(".") or folders[0] in _OTHER_FOLDERS or not (
             folders[0].startswith("sub-")
@@ -1973,9 +1980,10 @@ def _walk(
     whole listing, with the same options, without listing the folders that
     `select` would not consider, nor the folders below which `f` cannot
     match, at every level (see `_descend`, with `participants.tsv` read).
-    So a name that contradicts its folder (`sub-01/anat/sub-02_T1w.nii.gz`)
-    and a file in a folder nested in a datatype folder
-    (`sub-01/anat/func/...`), which are not valid BIDS, may be missed. On
+    So a name that contradicts its folders (`sub-01/anat/sub-02_T1w.nii.gz`,
+    or a session in a subject without sessions,
+    `sub-01/anat/sub-01_ses-1_T1w.nii.gz`), which is not valid BIDS, may be
+    missed. On
     a store that is not local, a folder below which nothing more can be
     ruled out (`_lists_whole`) is listed in one recursive listing
     (`_listed_whole`): one request on an object store, where a level at a
@@ -2247,8 +2255,9 @@ def _descend(
     match (`could_match`), at every level: subject, session, datatype,
     directory recording, and the folders of the optional and unknown
     top-level folders, unless `prune` is false. BIDS names every file under
-    `sub-<label>/` with that label, so a name that contradicts its folder
-    is not valid BIDS, and may be missed. The decision does not depend on
+    `sub-<label>/` with that label, and with no session in a subject
+    without sessions, so a name that contradicts its folders is not valid
+    BIDS, and may be missed. The decision does not depend on
     `associated`. Those folders are recorded in `state.pruned`. Nothing the
     selection adds by association is in them, since a file brings files of
     its own folders and above; but whether an `acq`-tagged file comes along

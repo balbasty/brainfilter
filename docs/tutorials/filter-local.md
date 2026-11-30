@@ -666,7 +666,12 @@ the datatype folder BIDS defines, directly in a `sub-<label>/` or
 `sub-<label>/ses-<label>/` folder, whatever lies between it and the file: a
 folder of a datatype name nested deeper (`sub-01/anat/func/`) is not a
 datatype folder, and its files are `anat`. So `ds.filter(datatype="anat")`
-never lists a `func` folder.
+never lists a `func` folder. In the same way, the files of a subject without
+sessions have no session, and `ds.filter(ses="2")` does not list its
+datatype folders: a name that contradicts its folders
+(`sub-01/anat/sub-02_T1w.nii.gz`, `sub-01/anat/sub-01_ses-2_T1w.nii.gz`) is
+not valid BIDS, and `ds.filter()` may miss it, while `select` judges it on
+its name.
 
 ```pycon
 >>> f = BidsFilter(sub=1, suffix="T1w")

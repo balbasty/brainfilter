@@ -63,11 +63,12 @@ PRUNING = [
     BidsFilter(participants={"group": "a"}),
     BidsFilter(participants={"group": "b"}, ses="1"),
     BidsFilter(datatype="anat"),
+    # sub-001 has no sessions: its datatype folders have no session
+    BidsFilter(ses=typing.Any),
 ]
 NOT_PRUNING = [
     BidsFilter(),
     BidsFilter(sub=typing.Any),
-    BidsFilter(ses=typing.Any),
     BidsFilter(participants={"group": {"a", "b"}}),
 ]
 
