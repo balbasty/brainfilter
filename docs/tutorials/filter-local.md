@@ -343,7 +343,9 @@ sub-02/ses-1/func/sub-02_ses-1_task-rest_bold.nii.gz
 
 These are conditions like the others: a file is kept when its path matches
 `include` and does not match `exclude`, whatever its kind, and no file is
-protected (`exclude="*.json"` drops `dataset_description.json` too). A
+protected (`exclude="*.json"` drops `dataset_description.json` too), and
+`Not` turns the patterns around (`include=Not("*.json")` is
+`exclude="*.json"`). A
 recording stored as a folder, such as a CTF `*_meg.ds`, is matched on the
 path of that folder, so it is kept or dropped whole: `exclude="*.meg4"`
 removes nothing from it, and `exclude="*_meg.ds"` removes all of it.
@@ -445,8 +447,9 @@ give different values are an error.
 
 BIDS datasets often hold more than raw recordings. `derivatives`, `sourcedata`,
 `code` and `stimuli` are left out unless they are requested, which keeps a
-default selection to the raw data. Other top-level folders and hidden files,
-such as `.datalad`, are never listed.
+default selection to the raw data. Hidden files and folders, such as
+`.datalad`, are never listed. Other top-level folders are listed like any
+other, and their files are matched on their names as any file is.
 
 ```pycon
 >>> files = ds.filter(BidsFilter(sub=1, include="derivatives/*", folders="derivatives"))
@@ -600,12 +603,14 @@ read when it is a path object or when `root` is given.
 
 Two methods ask a filter about names without any listing. `f.matches(name)`
 says whether a name relative to the dataset root matches: `True`, `False`, or
-`None` when only a sidecar value or the participants table can tell.
+`None` when only a sidecar value or the participants table can tell. It tests
+the name alone: a listing first ignores the hidden files and the optional
+folders that were not requested, whatever they match.
 `f.could_match(prefix)` says whether anything below a folder (`sub-01`,
-`sub-01/ses-1/anat`), or below the start of a file name made of whole
-`key-label` pairs (`sub-01/anat/sub-01_acq-mprage`), may match: `False`
-means that nothing there can, which is how `ds.filter()` skips the subject
-and session folders it need not list.
+`sub-01/ses-1/anat`), or among the files of a folder whose names begin with
+whole `key-label` pairs (`sub-01/anat/sub-01_acq-mprage_`), may match:
+`False` means that nothing there can, which is how `ds.filter()` skips the
+subject and session folders it need not list.
 
 ```pycon
 >>> f = BidsFilter(sub=1, suffix="T1w")

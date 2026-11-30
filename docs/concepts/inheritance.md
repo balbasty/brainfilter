@@ -230,7 +230,9 @@ sidecar holds, found by the rules on this page: the nearest sidecar that has
 the field wins, so a value written once at the top of the dataset counts for
 every file below it that does not override it. A JSON sidecar is its own
 nearest sidecar, so `RepetitionTime=2.0` matches the sidecars that hold the
-value as well as the recordings they describe. The sidecars are those of the
+value as well as the recordings they describe. A JSON file that is no
+sidecar (in `code/` or `stimuli/`, say) has no sidecar values, and is never
+read for them. The sidecars are those of the
 listing the filter works on, found as `sidecars` finds them, up to the
 dataset root. For a filter, the folder that was listed is always a dataset
 root, and so is each folder of the listing that holds a
