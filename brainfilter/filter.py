@@ -1768,7 +1768,7 @@ class _Selection:
         self.associated = associated
         self.unsure: set[str] = set()
         # The names considered, for the association.
-        self.names: dict[str, _Name] = {}
+        self.names = _Names()
         # The names that only their sidecars decide, with each filter's
         # answer, `None` where its sidecar filters must tell.
         self.open: dict[str, tuple[_Name, list[bool | None]]] = {}
@@ -1777,15 +1777,19 @@ class _Selection:
                 continue
             name = _name(path)
             if associated:
-                self.names[path] = name
+                self.names.add(path)
             answers = [
                 leaf._judge(name, s) for leaf, s in zip(self.leaves, subjects)
             ]
             verdict = _evaluate(self.node, answers)
             if verdict:
                 self.kept.append(path)
+                if associated:
+                    self.names.add(path, name)
             elif verdict is None:
                 self.open[path] = (name, answers)
+                if associated:
+                    self.names.add(path, name)
         self.chains: dict[str, tuple[str, ...]] = {}
         if self.open:
             # Every JSON sidecar of the listing (or JSON companion), one
@@ -2216,6 +2220,10 @@ def _scans_table(subject: str, session: str | None) -> str:
 # is not compared (see `applies_to`). They are left out of `_key`.
 _LOOSE_ENTITIES = frozenset({"space", "recording", "acq"})
 
+# The most files that may be added a directory holds for `_Association` to
+# compare them all with a file, without indexing them.
+_FEW = 32
+
 
 def _key(entities: Mapping[str, str]) -> frozenset:
     """Return the entities a file applying to another must share with it.
@@ -2228,6 +2236,39 @@ def _key(entities: Mapping[str, str]) -> frozenset:
         (k, index_value(v) if k in INDEX_ENTITIES else v)
         for k, v in entities.items() if k not in _LOOSE_ENTITIES
     )
+
+
+class _Names:
+    """The names a selection considers, by relative path, read when asked for.
+
+    A mapping of the paths given with `add` to their `_Name`; one given
+    without its name is read (`_name`) the first time it is asked for, so a
+    large listing keeps the names association needs alone.
+    """
+
+    def __init__(self) -> None:
+        self._names: dict[str, _Name | None] = {}
+
+    def add(self, path: str, name: _Name | None = None) -> None:
+        self._names[path] = name
+
+    def __getitem__(self, path: str) -> _Name:
+        name = self._names[path]
+        if name is None:
+            name = self._names[path] = _name(path)
+        return name
+
+    def get(self, path: str) -> _Name | None:
+        return self[path] if path in self._names else None
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._names)
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+    def __contains__(self, path: object) -> bool:
+        return path in self._names
 
 
 class _Association:
@@ -2259,10 +2300,11 @@ class _Association:
     file that is not added brings nothing. Nothing is read: the names
     decide.
 
-    The files that may be added are indexed by directory and by `_key`, so
-    that a file is compared with those that may apply to it alone, and an
-    added file leaves the index: the time grows with the number of files,
-    not with its square in a crowded directory. A file inside a directory
+    The files that may be added are indexed by directory and, in a crowded
+    directory, by `_key` (see `_candidates`), so that a file is compared
+    with those that may apply to it alone, and an added file leaves the index:
+    the time grows with the number of files, not with its square in a
+    crowded directory. A file inside a directory
     recording is never added (nothing is associated with it), so it is not
     indexed.
 
@@ -2274,15 +2316,21 @@ class _Association:
     """
 
     def __init__(
-        self, names: Mapping[str, _Name], scopes: _Scopes, kinds: frozenset[str],
+        self, names: _Names, scopes: _Scopes, kinds: frozenset[str],
     ) -> None:
         self.names = names
         self.scopes = scopes
         self.kinds = kinds
         self.unsure: set[str] = set()
-        # directory -> `_key` -> the files that may still be added, by path
+        # directory -> the files that may still be added, by path; for a
+        # crowded directory once a file looked into it, directory -> `_key`
+        # -> those files, by path (see `_candidates`)
+        self._unkeyed: dict[str, dict[str, None]] = {}
         self._index: dict[str, dict[frozenset, dict[str, _Name]]] = {}
         self._keys: dict[str, frozenset] = {}
+        self._asked: set[str] = set()       # see `_named`
+        # directory -> its subject and session folders (`_subject_folders`)
+        self._folders: dict[str, tuple[str | None, str | None]] = {}
         self._required: dict[str, bool] = {}
         self._recordings: dict[str, list[ParsedPath]] | None = None
         self._datasets: dict[str, list[_Name]] | None = None
@@ -2291,12 +2339,9 @@ class _Association:
         """Return the matched paths and the files associated with them."""
         result = set(matched)
         pending = 0
-        for path, name in self.names.items():
-            if path not in result and path == name.item:
-                key = self._keys[path] = _key(name.parsed.entities)
-                self._index.setdefault(name.folder, {}).setdefault(
-                    key, {}
-                )[path] = name
+        for path in self.names:
+            if path not in result:
+                self._unkeyed.setdefault(path.rpartition("/")[0], {})[path] = None
                 pending += 1
         queue = sorted(result, reverse=True)
         done: set[str] = set()
@@ -2322,23 +2367,47 @@ class _Association:
         A file is out of the index when it is matched, added already, of a
         kind not asked for, or inside a directory recording.
         """
+        unkeyed = self._unkeyed.get(m.folder)
+        if unkeyed is not None:
+            if m.path not in unkeyed:
+                return False
+            del unkeyed[m.path]
+            return True
         key = self._keys.get(m.path)
         if key is None:
             return False
         bucket = self._index[m.folder][key]
         return bucket.pop(m.path, None) is not None
 
-    def _candidates(
-        self, directory: str, key: frozenset,
-    ) -> Iterator[_Name]:
-        """Yield the files of `directory` whose `_key` is a subset of `key`.
+    def _candidates(self, directory: str, d: ParsedPath) -> list[_Name]:
+        """Return the files of `directory` that may apply to `d`.
 
-        It looks up each subset of `key`, or tests each `_key` of the
-        directory, whichever is fewer.
+        Those whose `_key` is a subset of that of `d`. A directory with a few
+        files that may be added gives them all, untested; a crowded one is
+        indexed by `_key` the first time it is looked into, and gives the
+        files of each subset of `d`'s key, or of each of its keys that is
+        one, whichever are fewer. So the directories no file looks into, and
+        those with few files, cost nothing more.
         """
+        unkeyed = self._unkeyed.get(directory)
+        names = self.names
+        if unkeyed is not None:
+            if len(unkeyed) <= _FEW:
+                return [
+                    m for m in map(names.__getitem__, unkeyed)
+                    if m.path == m.item
+                ]
+            del self._unkeyed[directory]
+            keyed = self._index[directory] = {}
+            for path in unkeyed:
+                m = names[path]
+                if m.path == m.item:    # not a file of a directory recording
+                    key = self._keys[path] = _key(m.parsed.entities)
+                    keyed.setdefault(key, {})[path] = m
         keys = self._index.get(directory)
         if not keys:
-            return
+            return []
+        key = _key(d.entities)
         if len(keys) <= 1 << len(key):
             subsets = [k for k in keys if k <= key]
         else:
@@ -2347,10 +2416,9 @@ class _Association:
                 frozenset(chosen) for n in range(len(items) + 1)
                 for chosen in itertools.combinations(items, n)
             ]
-        for subset in subsets:
-            bucket = keys.get(subset)
-            if bucket:
-                yield from list(bucket.values())
+        return [
+            m for subset in subsets for m in keys.get(subset, {}).values()
+        ]
 
     def _related(self, x: _Name) -> Iterator[tuple[_Name, bool]]:
         """Yield the files `x` brings, with whether `acq_required` decided it.
@@ -2361,27 +2429,33 @@ class _Association:
         kind = x.kind
         scopes = self.scopes
         dirs, root = scopes.scope(x.folder)
-        key = _key(d.entities)
-        if kind != "sidecar":
-            for directory in dirs:
-                for m in self._candidates(directory, key):
-                    mp = m.parsed
-                    if (
-                        mp.suffix == d.suffix and mp.extension == ".json"
-                        and mp.suffix is not None and mp.item != d.item
-                        and scopes.applies_to(mp, d, companions=False)
-                        and m.kind in _VALUE_KINDS
-                    ):
-                        yield m, False
-        if kind == "data":
-            if d.has_companions:
-                yield from self._companions(d, dirs, key)
-            if x.path == d.item:
-                yield from self._group(x, key)
+        companions = kind == "data" and d.has_companions
+        # the files of the directories inheritance reaches that may apply
+        candidates = [
+            m for directory in dirs for m in self._candidates(directory, d)
+        ] if kind != "sidecar" else []
+        for m in candidates:
+            mp = m.parsed
+            if (
+                mp.suffix == d.suffix and mp.extension == ".json"
+                and mp.suffix is not None and mp.item != d.item
+                and scopes.applies_to(mp, d, companions=False)
+                and m.kind in _VALUE_KINDS
+            ):
+                yield m, False
+        if companions:
+            yield from self._companions(d, candidates)
+        if kind == "data" and x.path == d.item:
+            yield from self._group(x)
         if kind in ("data", "companion") or (
             kind == "table" and x.parts[-1] != _PARTICIPANTS
         ):
-            subject, session = _subject_folders(x.path, root or "")
+            folders = self._folders.get(x.folder)
+            if folders is None:
+                folders = self._folders[x.folder] = _subject_folders(
+                    x.item, root or "",
+                )
+            subject, session = folders
             if subject is not None:
                 if kind == "data":
                     yield from self._named(_scans_table(subject, session))
@@ -2393,52 +2467,58 @@ class _Association:
         if "dataset" in self.kinds:
             datasets = self._dataset_files()
             for root in roots:
-                for m in datasets.get(root, ()):
+                # once yielded, a file is added or never will be
+                for m in datasets.pop(root, ()):
                     yield m, False
 
     def _named(self, path: str) -> Iterator[tuple[_Name, bool]]:
-        """Yield the file of the listing at `path`, if any."""
-        m = self.names.get(path)
-        if m is not None:
-            yield m, False
+        """Yield the file of the listing at `path`, if any, the first time.
+
+        Once yielded, it is added or never will be.
+        """
+        if path not in self._asked:
+            self._asked.add(path)
+            m = self.names.get(path)
+            if m is not None:
+                yield m, False
 
     def _companions(
-        self, d: ParsedPath, dirs: tuple[str, ...], key: frozenset,
+        self, d: ParsedPath, candidates: list[_Name],
     ) -> Iterator[tuple[_Name, bool]]:
         """Yield the companions of recording `d`, as `path.companions` finds them.
 
-        The files of the directories inheritance reaches that apply to it
+        The files of the directories inheritance reaches (`candidates`, the
+        files of those directories whose `_key` may apply) that apply to it
         (`applies_to`, companions included) and are metadata that is not one
         of its JSON sidecars, companion recordings or companion files. An
         `acq`-tagged one that applies to it but for its `acq` label does when
         `acq_required` says the label is not needed.
         """
         scopes = self.scopes
-        for directory in dirs:
-            for m in self._candidates(directory, key):
-                mp = m.parsed
-                suffix, extension = mp.suffix, mp.extension
-                if suffix is None or mp.item == d.item or (
-                    suffix != d.suffix and suffix not in COMPANION_SUFFIXES
-                ):
-                    continue
-                if is_metadata(suffix, extension):
-                    if extension == ".json" and suffix == d.suffix:
-                        continue        # a sidecar
-                elif not (
-                    is_companion_recording(suffix, extension)
-                    or is_companion_file(suffix, extension, mp.entities)
-                ):
-                    continue
-                if scopes.applies_to(mp, d):
-                    yield m, False
-                elif (
-                    is_acq_tagged(mp) and scopes.applies_to(mp, d, acq=False)
-                    and not self._acq_required(mp)
-                ):
-                    yield m, True
+        for m in candidates:
+            mp = m.parsed
+            suffix, extension = mp.suffix, mp.extension
+            if suffix is None or mp.item == d.item or (
+                suffix != d.suffix and suffix not in COMPANION_SUFFIXES
+            ):
+                continue
+            if is_metadata(suffix, extension):
+                if extension == ".json" and suffix == d.suffix:
+                    continue        # a sidecar
+            elif not (
+                is_companion_recording(suffix, extension)
+                or is_companion_file(suffix, extension, mp.entities)
+            ):
+                continue
+            if scopes.applies_to(mp, d):
+                yield m, False
+            elif (
+                is_acq_tagged(mp) and scopes.applies_to(mp, d, acq=False)
+                and not self._acq_required(mp)
+            ):
+                yield m, True
 
-    def _group(self, x: _Name, key: frozenset) -> Iterator[tuple[_Name, bool]]:
+    def _group(self, x: _Name) -> Iterator[tuple[_Name, bool]]:
         """Yield the other data files of the recording or group of `x`.
 
         The files of its directory with the same entities (index entities
@@ -2449,9 +2529,8 @@ class _Association:
         """
         d = x.parsed
         images = _GROUPS.get(d.suffix, ())  # type: ignore[arg-type]
-        bucket = self._index.get(x.folder, {}).get(key)
         own = d.entities
-        for m in list(bucket.values()) if bucket else ():
+        for m in self._candidates(x.folder, d):
             mp = m.parsed
             if mp.entities.keys() != own.keys() or not all(
                 same_label(k, v, own[k]) for k, v in mp.entities.items()
@@ -2474,8 +2553,9 @@ class _Association:
         if m.path not in self._required:
             if self._recordings is None:
                 # one file of each recording, a directory recording included
+                names = map(self.names.__getitem__, self.names)
                 recordings = {
-                    name.item: name.parsed for name in self.names.values()
+                    name.item: name.parsed for name in names
                     if name.parsed.has_companions and name.kind == "data"
                 }
                 self._recordings = self.scopes.index(recordings.values())
@@ -2488,13 +2568,12 @@ class _Association:
         """Return the files of kind `dataset`, by directory."""
         if self._datasets is None:
             self._datasets = {}
-            for name in self.names.values():
-                last = name.parts[-1]
-                if (
-                    (last in DATASET_FILES or last.startswith("README"))
-                    and name.kind == "dataset"
-                ):
-                    self._datasets.setdefault(name.folder, []).append(name)
+            for path in self.names:
+                last = path.rpartition("/")[2]
+                if last in DATASET_FILES or last.startswith("README"):
+                    name = self.names[path]
+                    if name.kind == "dataset":
+                        self._datasets.setdefault(name.folder, []).append(name)
         return self._datasets
 
 
