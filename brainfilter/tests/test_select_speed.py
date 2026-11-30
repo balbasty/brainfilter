@@ -254,3 +254,47 @@ def test_no_folder_is_set_aside_with_association():
         "dataset_description.json",
         "sub-01/ses-2/meg/sub-01_ses-2_task-x_meg.fif",
     ]
+
+
+# -- writes of a virtual filtered path (#87) -----------------------------------------
+
+def test_would_list_makes_a_selection_once_per_change(tmp_path, monkeypatch):
+    # a file only association may list costs a selection of the whole
+    # dataset; asked again before anything changes, it costs nothing
+    import brainfilter.filter as filter_module
+    from brainfilter import BidsPath
+
+    root = BidsPath(str(tmp_path), mode="w")
+    (root / "dataset_description.json").write_text("{}")
+    for s in range(200):
+        for name in (f"sub-{s:03d}/anat/sub-{s:03d}_T1w.nii.gz",
+                     f"sub-{s:03d}/func/sub-{s:03d}_task-x_bold.nii.gz"):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text("x")
+    ds = root.with_filter(suffix="T1w", associated={"sidecar"}, virtual=True)
+    made = []
+    real = filter_module._Selection
+
+    class Counted(real):
+        def __init__(self, *args, **kwargs):
+            made.append(1)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(filter_module, "_Selection", Counted)
+    filt = ds._filt
+    sidecar = ds / "sub-005/anat/sub-005_T1w.json"
+    assert filt.would_list(sidecar)
+    first = len(made)               # the cache, and the file's selection
+    start = time.perf_counter()
+    for _ in range(100):
+        assert filt.would_list(sidecar)
+        assert not filt.would_list(ds / "sub-005/func/sub-005_task-x_bold.json")
+    assert time.perf_counter() - start < 1.0
+    assert len(made) == first + 1   # the other file's, once
+    # a name the filter keeps needs no selection
+    assert filt.would_list(ds / "sub-005/anat/sub-005_acq-x_T1w.nii.gz")
+    assert len(made) == first + 1
+    # after a change, it is made again
+    (ds / "sub-006/anat/sub-006_T1w.json").write({})
+    assert filt.would_list(sidecar)
+    assert len(made) > first + 1

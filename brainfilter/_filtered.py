@@ -79,6 +79,10 @@ class _Filtered:
         self.refresh = False
         # Where the root is, to tell the changes below it (`changed`).
         self.place: tuple | None = None
+        # What `would_list` found, at a version: `(version, {rel: bool})`.
+        self.memo: tuple[int, dict[str, bool]] = (-1, {})
+        # Whether the paths are of the async family.
+        self._async = _is_async(anchor)
         # How many changes were noted (see `transaction.changed`).
         self.version = 0
         # `lock` guards the fields; a build of the cache holds `build_lock`
@@ -496,6 +500,184 @@ class _Filtered:
             return
         self._stale(False)
 
+    # -- virtual paths -------------------------------------------------------
+    def listed(self, path: object) -> str | bool | None:
+        """Return what a virtual listing shows `path` as: `"file"`, `"dir"`, `False`.
+
+        A path in the root's tree is there when its listing shows it (see
+        `view`, with the files a block open here holds); a folder on the
+        way to the root, and the root itself, when the store has it
+        (`None`: ask the store); any other path is not.
+        """
+        known = self.prepare()
+        where, at = self.locator(path)(())
+        if where == "out":
+            return False
+        if where == "above" or not at:
+            return None
+        return _shows(self.view(self.state(), known), at)
+
+    async def alisted(self, path: object) -> str | bool | None:
+        """Return what a virtual listing shows `path` as (see `listed`)."""
+        known = await self.aprepare()
+        where, at = self.locator(path)(())
+        if where == "out":
+            return False
+        if where == "above" or not at:
+            return None
+        return _shows(await self.aview(await self.astate(), known), at)
+
+    def folder(self, path: object) -> bool:
+        """Whether a virtual listing shows `path` as a folder."""
+        known = self.prepare()
+        where, at = self.locator(path)(())
+        if where != "in" or not at:
+            return where != "out"
+        return at in self.view(self.state(), known).dirs
+
+    async def afolder(self, path: object) -> bool:
+        """Whether a virtual listing shows `path` as a folder (see `folder`)."""
+        known = await self.aprepare()
+        where, at = self.locator(path)(())
+        if where != "in" or not at:
+            return where != "out"
+        return at in (await self.aview(await self.astate(), known)).dirs
+
+    def child_names(self, directory: object) -> set[str]:
+        """Return the names a virtual listing shows in `directory`."""
+        from brainfilter.filter import _children
+
+        known = self.prepare()
+        bare = _bare_of(directory)
+        where, at = self.locator(bare)(())
+        state = self.state()
+        if where == "in" and not self.visible(at, state):
+            return set()
+        try:
+            children = _children(
+                self, bare, where, at, state, known, self.view(state, known)
+            )
+        except OSError:
+            return set()
+        return {child.name for child, _, _ in children}
+
+    async def achild_names(self, directory: object) -> set[str]:
+        """Return the names a virtual listing shows in `directory` (async)."""
+        from brainfilter.filter import _achildren
+
+        known = await self.aprepare()
+        bare = _bare_of(directory)
+        where, at = self.locator(bare)(())
+        state = await self.astate()
+        if where == "in" and not self.visible(at, state):
+            return set()
+        view = await self.aview(state, known)
+        try:
+            children = await _achildren(self, bare, where, at, state, known, view)
+        except OSError:
+            return set()
+        return {child.name for child, _, _ in children}
+
+    def would_list(self, path: object, is_dir: bool | None = None) -> bool:
+        """Whether a virtual listing would show `path`, were it written.
+
+        A folder (`is_dir`, or one the listing shows) by the cheap rule of
+        `could_match` (see `visible`). A file the listing shows, or whose
+        name the filter keeps; else, when association or a sidecar decides,
+        if the selection made again with it keeps it (a new JSON file with
+        no content), which is remembered until the next change. The folders
+        above the root, and the root, are there. On the async family (the
+        sync `staged()`), nothing is read: see `_would_list_now`.
+        """
+        if self._async:
+            return self._would_list_now(path, is_dir)
+        from brainfilter.filter import _would_keep
+
+        known = self.prepare()
+        where, at = self.locator(path)(())
+        if where != "in" or not at:
+            return where != "out"
+        state = self.state()
+        view = self.view(state, known)
+        answer = self._would(view, state, at, is_dir)
+        if answer is None:
+            answer = self._remember(
+                view, at, _would_keep(self, view, "/".join(at), state)
+            )
+        return answer
+
+    async def awould_list(
+        self, path: object, is_dir: bool | None = None,
+    ) -> bool:
+        """Whether a virtual listing would show `path` (see `would_list`)."""
+        from brainfilter.filter import _awould_keep
+
+        known = await self.aprepare()
+        where, at = self.locator(path)(())
+        if where != "in" or not at:
+            return where != "out"
+        state = await self.astate()
+        view = await self.aview(state, known)
+        answer = self._would(view, state, at, is_dir)
+        if answer is None:
+            answer = self._remember(
+                view, at, await _awould_keep(self, view, "/".join(at), state)
+            )
+        return answer
+
+    def _would(
+        self, view: _Cache, state: _Walk, at: tuple[str, ...],
+        is_dir: bool | None,
+    ) -> bool | None:
+        """`would_list` from what is known; `None` when the selection tells."""
+        from brainfilter.filter import _verdict
+
+        if is_dir or (is_dir is None and at in view.dirs):
+            return self.visible(at, state)
+        rel = "/".join(at)
+        if rel in view.kept:
+            return True
+        verdict = _verdict(self.filter, self.settings, rel, state)
+        if verdict is not None and (verdict or not self.settings.associated):
+            return verdict
+        with self.lock:
+            memo = self.memo
+            if view is self.cache and memo[0] == self.version and rel in memo[1]:
+                return memo[1][rel]
+        return None
+
+    def _remember(self, view: _Cache, at: tuple[str, ...], answer: bool) -> bool:
+        """Remember what the selection said of a file, until the next change."""
+        with self.lock:
+            if view is self.cache:
+                if self.memo[0] != self.version:
+                    self.memo = (self.version, {})
+                self.memo[1]["/".join(at)] = answer
+        return answer
+
+    def _would_list_now(self, path: object, is_dir: bool | None) -> bool:
+        """`would_list` without reading anything (the sync check of an async path).
+
+        From the cache if there is one, else from the name alone: a file
+        whose name the filter may keep (or any file, with association), a
+        folder by the cheap rule.
+        """
+        root = self.root if self.root is not None else self.anchor
+        at = _below(path, root)
+        if at is None:
+            return _below(root, path) is not None
+        if not at:
+            return True
+        rel = "/".join(at)
+        cache = self.cache
+        if cache is not None and (at in cache.dirs or rel in cache.kept):
+            return True
+        if is_dir:
+            return self.filter.could_match(rel)
+        return bool(self.settings.associated) or (
+            self.filter.matches(rel) is not False
+        )
+
     def _stale(self, refresh: bool) -> None:
         with self.lock:
             self.version += 1
@@ -536,6 +718,26 @@ _FILE_MEMBERS = frozenset({
 _NO_CHANGE = frozenset({"chmod", "lchmod"})
 # The members that change their destination alone.
 _TARGET_ONLY = frozenset({"copy", "copy_into", "download_to", "link_to"})
+
+
+def _is_async(path: object) -> bool:
+    """Whether a path is of the async family (`AsyncBidsPath`)."""
+    from bagof.paths import AsyncPath
+
+    return isinstance(path, AsyncPath)
+
+
+def _bare_of(path: Any) -> Any:  # noqa: ANN401
+    """Return a path without its filter."""
+    bare = getattr(path, "_bare", None)
+    return path if bare is None else bare()
+
+
+def _shows(view: _Cache, at: tuple[str, ...]) -> str | bool:
+    """Return what a selection's listing shows the path at `at` as, or `False`."""
+    if at in view.dirs:
+        return "dir"
+    return "file" if "/".join(at) in view.kept else False
 
 
 def _held(state: _Walk, name: str) -> bool:
@@ -582,8 +784,15 @@ def _same(base: type) -> Callable[[Callable], Callable]:
     return same
 
 
-def _again(path: Any, filt: _Filtered) -> Any:  # noqa: ANN401
-    """Give a path a member returned (fresh from bagof-paths) the filter."""
+def _again(path: Any, filt: _Filtered, target: object = None) -> Any:  # noqa: ANN401
+    """Give the path a member returned (fresh from bagof-paths) a filter.
+
+    The filter of `target` (the destination given, `None` if it has none)
+    when it is a BIDS path, else the path's own: the path is the
+    destination.
+    """
+    if isinstance(target, FilterStateMixin):
+        filt = _filt(target)  # type: ignore[assignment]
     if isinstance(path, FilterStateMixin):
         path._filt = filt
     return path
@@ -602,6 +811,24 @@ def _no_tree(path: object, member: str, is_dir: bool) -> None:
                 "copy the files its rglob('*') lists"
             ),
         )
+
+
+def _writes(mode: object) -> bool:
+    """Whether an `open()` mode writes."""
+    from brainfilter._mode import _WRITING
+
+    return isinstance(mode, str) and bool(_WRITING & set(mode))
+
+
+def _tree_out(path: object, member: str) -> Exception:
+    from brainfilter._mode import FilteredOutError
+
+    return FilteredOutError(
+        f"cannot {member} the folder {str(path)!r}: the path is virtual, "
+        "and the folder may hold files its filter does not list, which "
+        f"would be {member}d with it; {member} it through a path that is "
+        "not virtual (path.with_filter(f), or path.with_filter(None))"
+    )
 
 
 def _not_found(path: object) -> FileNotFoundError:
@@ -939,6 +1166,103 @@ class FilteredMixin(FilterStateMixin):
             stack.extend(_below_row(rel, row[1], children))
         yield from reversed(rows)
 
+    # -- virtual reads ---------------------------------------------------------
+    # A path a virtual listing does not show does not exist; one it shows
+    # is what the listing says, a file a block holds included.
+    def _shown(self) -> str | bool | None:
+        filt = _filt(self)
+        if filt is None or not filt.virtual:
+            return None
+        return filt.listed(self)
+
+    def _absent(self) -> bool:
+        return self._shown() is False
+
+    def exists(self, *, follow_symlinks: bool = True) -> bool:
+        """Whether the path exists; in virtual mode, whether it is listed."""
+        shown = self._shown()
+        if shown is not None:
+            return bool(shown)
+        return super().exists(follow_symlinks=follow_symlinks)  # type: ignore[misc]
+
+    def is_file(self, *, follow_symlinks: bool = True) -> bool:
+        """Whether the path is a file; in virtual mode, a file it lists."""
+        shown = self._shown()
+        if shown is not None:
+            return shown == "file"
+        return super().is_file(follow_symlinks=follow_symlinks)  # type: ignore[misc]
+
+    def is_dir(self, *, follow_symlinks: bool = True) -> bool:
+        """Whether the path is a folder; in virtual mode, a folder it lists."""
+        shown = self._shown()
+        if shown is not None:
+            return shown == "dir"
+        return super().is_dir(follow_symlinks=follow_symlinks)  # type: ignore[misc]
+
+    def is_symlink(self) -> bool:
+        """Whether the path is a link; in virtual mode, `False` unless listed."""
+        if self._absent():
+            return False
+        return super().is_symlink()  # type: ignore[misc]
+
+    def stat(self, *, follow_symlinks: bool = True) -> os.stat_result:
+        """`stat` the path; in virtual mode, `FileNotFoundError` unless listed."""
+        if self._absent():
+            raise _not_found(self)
+        return super().stat(follow_symlinks=follow_symlinks)  # type: ignore[misc]
+
+    def lstat(self) -> os.stat_result:
+        """`lstat` the path; in virtual mode, `FileNotFoundError` unless listed."""
+        if self._absent():
+            raise _not_found(self)
+        return super().lstat()  # type: ignore[misc]
+
+    @_same(_Path)
+    def open(
+        self,
+        mode: str = "r",
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+        *,
+        atomic: bool = False,
+    ) -> Any:  # noqa: ANN401
+        """Open the file; in virtual mode, reading one not listed raises.
+
+        `FileNotFoundError`. Writing is checked by `guard_members`.
+        """
+        if not _writes(mode) and self._absent():
+            raise _not_found(self)
+        return super().open(  # type: ignore[misc]
+            mode, buffering, encoding, errors, newline, atomic=atomic
+        )
+
+    def read_bytes(self) -> bytes:
+        """Read the file; in virtual mode, `FileNotFoundError` unless listed."""
+        if self._absent():
+            raise _not_found(self)
+        return super().read_bytes()  # type: ignore[misc]
+
+    def read_text(
+        self,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> str:
+        """Read the file; in virtual mode, `FileNotFoundError` unless listed."""
+        if self._absent():
+            raise _not_found(self)
+        return super().read_text(  # type: ignore[misc]
+            encoding=encoding, errors=errors, newline=newline
+        )
+
+    def _whole(self, member: str, recursive: bool = True) -> None:
+        """Refuse, in virtual mode, a member acting on a whole listed folder."""
+        filt = _filt(self)
+        if recursive and filt is not None and filt.virtual and filt.folder(self):
+            raise _tree_out(self, member)
+
     # -- members acting on a whole tree --------------------------------------
     # Each keeps bagof-paths' exact signature, which `guard_members` wraps.
     @_same(_Path)
@@ -946,6 +1270,7 @@ class FilteredMixin(FilterStateMixin):
         """Remove the directory, as `bagof.paths.Path.rmdir`, without the filter."""
         if _filt(self) is None:
             return super().rmdir(recursive=recursive)  # type: ignore[misc]
+        self._whole("remove", recursive)
         return super(FilteredMixin, self._bare()).rmdir(  # type: ignore[misc]
             recursive=recursive
         )
@@ -956,8 +1281,9 @@ class FilteredMixin(FilterStateMixin):
         filt = _filt(self)
         if filt is None:
             return super().rename(target)  # type: ignore[misc]
+        self._whole("rename")
         bare = super(FilteredMixin, self._bare())
-        return _again(bare.rename(target), filt)  # type: ignore[misc]
+        return _again(bare.rename(target), filt, target)  # type: ignore[misc]
 
     @_same(_Path)
     def replace(self, target: Any) -> Self:  # noqa: ANN401
@@ -965,8 +1291,9 @@ class FilteredMixin(FilterStateMixin):
         filt = _filt(self)
         if filt is None:
             return super().replace(target)  # type: ignore[misc]
+        self._whole("rename")
         bare = super(FilteredMixin, self._bare())
-        return _again(bare.replace(target), filt)  # type: ignore[misc]
+        return _again(bare.replace(target), filt, target)  # type: ignore[misc]
 
     @_same(_Path)
     def move(self, target: Any) -> Self:  # noqa: ANN401
@@ -974,8 +1301,9 @@ class FilteredMixin(FilterStateMixin):
         filt = _filt(self)
         if filt is None:
             return super().move(target)  # type: ignore[misc]
+        self._whole("move")
         bare = super(FilteredMixin, self._bare())
-        return _again(bare.move(target), filt)  # type: ignore[misc]
+        return _again(bare.move(target), filt, target)  # type: ignore[misc]
 
     @_same(_Path)
     def move_into(self, target_dir: Any) -> Self:  # noqa: ANN401
@@ -983,8 +1311,9 @@ class FilteredMixin(FilterStateMixin):
         filt = _filt(self)
         if filt is None:
             return super().move_into(target_dir)  # type: ignore[misc]
+        self._whole("move")
         bare = super(FilteredMixin, self._bare())
-        return _again(bare.move_into(target_dir), filt)  # type: ignore[misc]
+        return _again(bare.move_into(target_dir), filt, target_dir)  # type: ignore[misc]
 
     @_same(_Path)
     def copy(
@@ -1005,12 +1334,14 @@ class FilteredMixin(FilterStateMixin):
                 target, follow_symlinks=follow_symlinks,
                 preserve_metadata=preserve_metadata,
             )
+        if self._absent():
+            raise _not_found(self)
         bare = self._bare()
         _no_tree(bare, "copy", bare.is_dir())
         return _again(super(FilteredMixin, bare).copy(  # type: ignore[misc]
             target, follow_symlinks=follow_symlinks,
             preserve_metadata=preserve_metadata,
-        ), filt)
+        ), filt, target)
 
     @_same(_Path)
     def copy_into(
@@ -1027,18 +1358,22 @@ class FilteredMixin(FilterStateMixin):
                 target_dir, follow_symlinks=follow_symlinks,
                 preserve_metadata=preserve_metadata,
             )
+        if self._absent():
+            raise _not_found(self)
         bare = self._bare()
         _no_tree(bare, "copy_into", bare.is_dir())
         return _again(super(FilteredMixin, bare).copy_into(  # type: ignore[misc]
             target_dir, follow_symlinks=follow_symlinks,
             preserve_metadata=preserve_metadata,
-        ), filt)
+        ), filt, target_dir)
 
     @_same(_Path)
     def download_to(self, destination: Any) -> Any:  # noqa: ANN401
         """Download the file, as `bagof.paths.Path.download_to`."""
         if _filt(self) is None:
             return super().download_to(destination)  # type: ignore[misc]
+        if self._absent():
+            raise _not_found(self)
         bare = self._bare()
         _no_tree(bare, "download_to", bare.is_dir())
         return super(FilteredMixin, bare).download_to(  # type: ignore[misc]
@@ -1199,6 +1534,108 @@ class AsyncFilteredMixin(FilterStateMixin):
         for row in reversed(rows):
             yield row
 
+    # -- virtual reads ---------------------------------------------------------
+    async def _shown(self) -> str | bool | None:
+        filt = _filt(self)
+        if filt is None or not filt.virtual:
+            return None
+        return await filt.alisted(self)
+
+    async def _absent(self) -> bool:
+        return await self._shown() is False
+
+    async def exists(self, *, follow_symlinks: bool = True) -> bool:
+        """Whether the path exists; in virtual mode, whether it is listed."""
+        shown = await self._shown()
+        if shown is not None:
+            return bool(shown)
+        return await super().exists(  # type: ignore[misc]
+            follow_symlinks=follow_symlinks
+        )
+
+    async def is_file(self, *, follow_symlinks: bool = True) -> bool:
+        """Whether the path is a file; in virtual mode, a file it lists."""
+        shown = await self._shown()
+        if shown is not None:
+            return shown == "file"
+        return await super().is_file(  # type: ignore[misc]
+            follow_symlinks=follow_symlinks
+        )
+
+    async def is_dir(self, *, follow_symlinks: bool = True) -> bool:
+        """Whether the path is a folder; in virtual mode, a folder it lists."""
+        shown = await self._shown()
+        if shown is not None:
+            return shown == "dir"
+        return await super().is_dir(  # type: ignore[misc]
+            follow_symlinks=follow_symlinks
+        )
+
+    async def is_symlink(self) -> bool:
+        """Whether the path is a link; in virtual mode, `False` unless listed."""
+        if await self._absent():
+            return False
+        return await super().is_symlink()  # type: ignore[misc]
+
+    async def stat(self, *, follow_symlinks: bool = True) -> os.stat_result:
+        """`stat` the path; in virtual mode, `FileNotFoundError` unless listed."""
+        if await self._absent():
+            raise _not_found(self)
+        return await super().stat(  # type: ignore[misc]
+            follow_symlinks=follow_symlinks
+        )
+
+    async def lstat(self) -> os.stat_result:
+        """`lstat` the path; in virtual mode, `FileNotFoundError` unless listed."""
+        if await self._absent():
+            raise _not_found(self)
+        return await super().lstat()  # type: ignore[misc]
+
+    @_same(_AsyncPath)
+    async def open(
+        self,
+        mode: str = "r",
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+        *,
+        atomic: bool = False,
+    ) -> Any:  # noqa: ANN401
+        """Open the file; in virtual mode, reading one not listed raises."""
+        if not _writes(mode) and await self._absent():
+            raise _not_found(self)
+        return await super().open(  # type: ignore[misc]
+            mode, buffering, encoding, errors, newline, atomic=atomic
+        )
+
+    async def read_bytes(self) -> bytes:
+        """Read the file; in virtual mode, `FileNotFoundError` unless listed."""
+        if await self._absent():
+            raise _not_found(self)
+        return await super().read_bytes()  # type: ignore[misc]
+
+    async def read_text(
+        self,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> str:
+        """Read the file; in virtual mode, `FileNotFoundError` unless listed."""
+        if await self._absent():
+            raise _not_found(self)
+        return await super().read_text(  # type: ignore[misc]
+            encoding=encoding, errors=errors, newline=newline
+        )
+
+    async def _whole(self, member: str, recursive: bool = True) -> None:
+        """Refuse, in virtual mode, a member acting on a whole listed folder."""
+        filt = _filt(self)
+        if recursive and filt is not None and filt.virtual and (
+            await filt.afolder(self)
+        ):
+            raise _tree_out(self, member)
+
     # -- members acting on a whole tree --------------------------------------
     # Each keeps bagof-paths' exact signature, which `guard_members` wraps.
     @_same(_AsyncPath)
@@ -1206,6 +1643,7 @@ class AsyncFilteredMixin(FilterStateMixin):
         """Remove the directory, as `bagof.paths.AsyncPath.rmdir`, unfiltered."""
         if _filt(self) is None:
             return await super().rmdir(recursive=recursive)  # type: ignore[misc]
+        await self._whole("remove", recursive)
         return await super(AsyncFilteredMixin, self._bare()).rmdir(  # type: ignore[misc]
             recursive=recursive
         )
@@ -1216,8 +1654,9 @@ class AsyncFilteredMixin(FilterStateMixin):
         filt = _filt(self)
         if filt is None:
             return await super().rename(target)  # type: ignore[misc]
+        await self._whole("rename")
         bare = super(AsyncFilteredMixin, self._bare())
-        return _again(await bare.rename(target), filt)  # type: ignore[misc]
+        return _again(await bare.rename(target), filt, target)  # type: ignore[misc]
 
     @_same(_AsyncPath)
     async def replace(self, target: Any) -> Self:  # noqa: ANN401
@@ -1225,8 +1664,9 @@ class AsyncFilteredMixin(FilterStateMixin):
         filt = _filt(self)
         if filt is None:
             return await super().replace(target)  # type: ignore[misc]
+        await self._whole("rename")
         bare = super(AsyncFilteredMixin, self._bare())
-        return _again(await bare.replace(target), filt)  # type: ignore[misc]
+        return _again(await bare.replace(target), filt, target)  # type: ignore[misc]
 
     @_same(_AsyncPath)
     async def move(self, target: Any) -> Self:  # noqa: ANN401
@@ -1234,8 +1674,9 @@ class AsyncFilteredMixin(FilterStateMixin):
         filt = _filt(self)
         if filt is None:
             return await super().move(target)  # type: ignore[misc]
+        await self._whole("move")
         bare = super(AsyncFilteredMixin, self._bare())
-        return _again(await bare.move(target), filt)  # type: ignore[misc]
+        return _again(await bare.move(target), filt, target)  # type: ignore[misc]
 
     @_same(_AsyncPath)
     async def move_into(self, target_dir: Any) -> Self:  # noqa: ANN401
@@ -1243,8 +1684,9 @@ class AsyncFilteredMixin(FilterStateMixin):
         filt = _filt(self)
         if filt is None:
             return await super().move_into(target_dir)  # type: ignore[misc]
+        await self._whole("move")
         bare = super(AsyncFilteredMixin, self._bare())
-        return _again(await bare.move_into(target_dir), filt)  # type: ignore[misc]
+        return _again(await bare.move_into(target_dir), filt, target_dir)  # type: ignore[misc]
 
     @_same(_AsyncPath)
     async def copy(
@@ -1261,12 +1703,14 @@ class AsyncFilteredMixin(FilterStateMixin):
                 target, follow_symlinks=follow_symlinks,
                 preserve_metadata=preserve_metadata,
             )
+        if await self._absent():
+            raise _not_found(self)
         bare = self._bare()
         _no_tree(bare, "copy", await bare.is_dir())
         return _again(await super(AsyncFilteredMixin, bare).copy(  # type: ignore[misc]
             target, follow_symlinks=follow_symlinks,
             preserve_metadata=preserve_metadata,
-        ), filt)
+        ), filt, target)
 
     @_same(_AsyncPath)
     async def copy_into(
@@ -1283,18 +1727,22 @@ class AsyncFilteredMixin(FilterStateMixin):
                 target_dir, follow_symlinks=follow_symlinks,
                 preserve_metadata=preserve_metadata,
             )
+        if await self._absent():
+            raise _not_found(self)
         bare = self._bare()
         _no_tree(bare, "copy_into", await bare.is_dir())
         return _again(await super(AsyncFilteredMixin, bare).copy_into(  # type: ignore[misc]
             target_dir, follow_symlinks=follow_symlinks,
             preserve_metadata=preserve_metadata,
-        ), filt)
+        ), filt, target_dir)
 
     @_same(_AsyncPath)
     async def download_to(self, destination: Any) -> Any:  # noqa: ANN401
         """Download the file, as `bagof.paths.AsyncPath.download_to`."""
         if _filt(self) is None:
             return await super().download_to(destination)  # type: ignore[misc]
+        if await self._absent():
+            raise _not_found(self)
         bare = self._bare()
         _no_tree(bare, "download_to", await bare.is_dir())
         return await super(AsyncFilteredMixin, bare).download_to(  # type: ignore[misc]

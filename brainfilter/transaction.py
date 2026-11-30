@@ -1327,9 +1327,11 @@ class _TransactionBase:
         """Return the path to write `path` through: of this family, writable.
 
         A file may have been held through a path of the other family, or a
-        read-only one; the transaction was opened on a writable path.
+        read-only one; the transaction was opened on a writable path. It is
+        written without a filter: a virtual path's file was checked when it
+        was given content.
         """
-        return in_family(path, self._family).with_mode("w")
+        return in_family(path, self._family)._bare().with_mode("w")
 
     def _failed(
         self, plan: list, index: int, error: Exception
@@ -1362,8 +1364,15 @@ def _doing(tx: _TransactionBase) -> str:
     return "being committed" if tx._state == _COMMITTING else "open"
 
 
+def _unfiltered(path: Any) -> Any:  # noqa: ANN401
+    """Return a path without its filter: a write through was checked already."""
+    bare = getattr(path, "_bare", None)
+    return path if bare is None else bare()
+
+
 def write_file(path: BidsPath, data: bytes) -> None:
     """Replace the file at `path` with `data`, in one step."""
+    path = _unfiltered(path)
     try:
         parent = path.parent
         if not parent.exists():
@@ -1378,6 +1387,7 @@ def write_file(path: BidsPath, data: bytes) -> None:
 
 async def awrite_file(path: AsyncBidsPath, data: bytes) -> None:
     """Replace the file at `path` with `data`, in one step (a coroutine)."""
+    path = _unfiltered(path)
     try:
         parent = path.parent
         if not await parent.exists():

@@ -23,8 +23,9 @@ from typing import Any
 from brainfilter._family import in_family
 from brainfilter.transaction import changed, refuse_raw_write
 
-__all__ = ["MODES", "ReadOnlyError", "check_mode", "guard_members",
-           "is_read_only", "require_writable"]
+__all__ = ["MODES", "FilteredOutError", "ReadOnlyError", "arequire_listable",
+           "check_mode", "guard_members", "is_read_only", "require_listable",
+           "require_writable"]
 
 MODES = ("r", "w")
 
@@ -59,6 +60,9 @@ _MEMBERS: dict[str, tuple[str, bool, str | None]] = {
 # The characters of an `open()` mode that write.
 _WRITING = frozenset("wax+")
 
+# The members whose path is a folder.
+_FOLDERS = frozenset({"mkdir", "rmdir"})
+
 # What a member does to its destination, said in the error of a raw write
 # that a transaction refuses.
 _ONTO = {
@@ -82,6 +86,19 @@ class ReadOnlyError(PermissionError):
 
     Paths are read-only by default. Build a writable one with
     `BidsPath(url, mode="w")`, or get one with `path.with_mode("w")`.
+    """
+
+
+class FilteredOutError(PermissionError):
+    """A write was asked of a file that a virtual filtered path does not list.
+
+    In virtual mode (`path.with_filter(f, virtual=True)`), a file the
+    filter does not list does not exist, and writing one that it would not
+    list is refused, so that the virtual dataset keeps what the filter
+    selects. Writing a file it would list (a new data file the filter
+    matches, a sidecar `associated=` brings) is allowed. Write it through a
+    path that is not virtual (`path.with_filter(f)`, or without a filter)
+    to write it anyway.
     """
 
 
@@ -111,6 +128,39 @@ def require_writable(path: object, verb: str) -> None:
             "writable path with path.with_mode('w'), or build it with "
             "mode='w'"
         )
+
+
+def require_listable(path: object, verb: str, is_dir: bool | None = None) -> None:
+    """Raise `FilteredOutError` if a virtual path would not list `path`.
+
+    A path without a filter, or with a filter that is not virtual, is not
+    checked. `is_dir` says whether `path` is a folder (`None`: as the
+    listing knows it), which a listing shows by the cheap rule of
+    `BidsFilter.could_match`. `verb` says what failed.
+    """
+    filt = getattr(path, "_filt", None)
+    if filt is not None and filt.virtual and not filt.would_list(path, is_dir):
+        raise _filtered_out(path, verb)
+
+
+async def arequire_listable(
+    path: object, verb: str, is_dir: bool | None = None,
+) -> None:
+    """Raise `FilteredOutError` if a virtual path would not list `path` (async)."""
+    filt = getattr(path, "_filt", None)
+    if filt is not None and filt.virtual and not (
+        await filt.awould_list(path, is_dir)
+    ):
+        raise _filtered_out(path, verb)
+
+
+def _filtered_out(path: object, verb: str) -> FilteredOutError:
+    return FilteredOutError(
+        f"cannot {verb} {str(path)!r}: the path is virtual, and its filter "
+        "would not list it; write it through a path that is not virtual "
+        "(path.with_filter(f), or path.with_filter(None)), or change the "
+        "filter"
+    )
 
 
 def _inherited(owner: type, name: str) -> Callable | None:
@@ -152,6 +202,23 @@ def _guard(owner: type, name: str, real: Callable) -> Callable:
             for written in _destinations(name, path, destination):
                 refuse_raw_write(written, name, _ONTO[name])
 
+    # In virtual mode, the paths a member writes must be ones the filter
+    # would list: the path itself, and a destination that is virtual.
+    def listable(path: object, args: tuple, kwargs: dict) -> list:
+        if name == "open" and not writes(args, kwargs):
+            return []
+        checked = []
+        if own:
+            checked.append((path, True if name in _FOLDERS else None))
+        if target is not None:
+            destination = argument(args, kwargs, target)
+            if destination is not None:
+                checked.extend(
+                    (written, None)
+                    for written in _destinations(name, path, destination)
+                )
+        return checked
+
     # A member that writes, once called (or refused part way), may have
     # changed what a listing gives: what was remembered from one is
     # dropped (see `transaction.changed`). `open` for reading does not.
@@ -174,6 +241,8 @@ def _guard(owner: type, name: str, real: Callable) -> Callable:
     if inspect.iscoroutinefunction(real):
         async def member(self: Any, *args, **kwargs) -> Any:  # noqa: ANN401
             check(self, args, kwargs)
+            for written, is_dir in listable(self, args, kwargs):
+                await arequire_listable(written, verb, is_dir)
             try:
                 result = await getattr(super(owner, self), name)(*args, **kwargs)
             except BaseException:
@@ -184,6 +253,8 @@ def _guard(owner: type, name: str, real: Callable) -> Callable:
     else:
         def member(self: Any, *args, **kwargs) -> Any:  # noqa: ANN401
             check(self, args, kwargs)
+            for written, is_dir in listable(self, args, kwargs):
+                require_listable(written, verb, is_dir)
             try:
                 result = getattr(super(owner, self), name)(*args, **kwargs)
             except BaseException:
@@ -221,8 +292,10 @@ def guard_members(cls: type) -> type:
     """Guard the members of `cls` that change the filesystem (a decorator).
 
     Each refuses, with `ReadOnlyError`, to write to or remove a read-only
-    path, and to write onto a read-only destination; and, with
-    `RuntimeError`, a write that an open transaction would lose (see
+    path, and to write onto a read-only destination; with
+    `FilteredOutError`, to write a path (or onto a destination) that a
+    virtual filtered path would not list; and, with `RuntimeError`, a
+    write that an open transaction would lose (see
     `transaction.refuse_raw_write`). A member the base class does not have
     is left out.
     """

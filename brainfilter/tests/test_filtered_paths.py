@@ -4,7 +4,6 @@ The state of a filtered path (`filter`, `virtual`, `with_filter`), how it
 propagates to derived paths, and, on a dataset, the filtered listings,
 sync, async in a worker thread and natively async.
 """
-import asyncio
 import copy
 import inspect
 import pickle
@@ -17,6 +16,13 @@ from brainfilter.bidspath import (
     AsyncBidsParticipantsFile,
     BidsParticipantsFile,
     BidsSidecarFile,
+)
+from brainfilter.tests.conftest import (
+    DATASET,
+    URL,
+    files,
+    rel,
+    run,
 )
 
 FAMILIES = [BidsPath, AsyncBidsPath]
@@ -195,109 +201,6 @@ def test_a_path_of_the_other_family_keeps_the_filter(cls, other):
 
 
 # -- listings --------------------------------------------------------------------
-
-DATASET = {
-    "dataset_description.json": '{"Name": "x", "BIDSVersion": "1.10.0"}',
-    "participants.tsv": "participant_id\tgroup\nsub-01\ta\nsub-02\tb\nsub-03\ta\n",
-    "README": "x",
-    "task-rest_bold.json": '{"RepetitionTime": 2}',
-    "sub-01/anat/sub-01_T1w.nii.gz": "x",
-    "sub-01/anat/sub-01_T1w.json": '{"EchoTime": 1}',
-    "sub-01/func/sub-01_task-rest_bold.nii.gz": "x",
-    "sub-01/func/sub-01_task-rest_events.tsv": "onset\n",
-    "sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz": "x",
-    "sub-02/ses-2/func/sub-02_ses-2_task-rest_bold.nii.gz": "x",
-    "sub-02/ses-2/func/sub-02_ses-2_task-rest_bold.json": '{"RepetitionTime": 3}',
-    "sub-03/anat/sub-03_T1w.nii.gz": "x",
-    "sub-03/meg/sub-03_task-rest_meg.ds/a.meg4": "x",
-    "sub-03/meg/sub-03_task-rest_meg.ds/b.res4": "x",
-    "derivatives/prep/sub-01/anat/sub-01_desc-x_T1w.nii.gz": "x",
-    "derivatives/prep/sub-02/anat/sub-02_desc-x_T1w.nii.gz": "x",
-    "code/run.py": "x",
-    ".git/HEAD": "x",
-}
-URL = "memory://filtered"
-
-
-def _write(root, files):
-    root = BidsPath(str(root), mode="w") if isinstance(root, str) else (
-        in_family(root, BidsPath).with_mode("w")
-    )
-    for rel, content in files.items():
-        path = root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
-
-
-BARE = {"sub-01/anat/sub-01_T1w.nii.gz": "x", "sub-02/anat/sub-02_T1w.nii.gz": "x"}
-
-
-@pytest.fixture
-def local_copy(tmp_path_factory):
-    """The dataset on a local disk, to read what `select` needs."""
-    root = tmp_path_factory.mktemp("filtered")
-    _write(str(root), DATASET)
-    return BidsPath(str(root))
-
-
-@pytest.fixture
-def memory_store():
-    pytest.importorskip("upath")
-    from fsspec.implementations.memory import MemoryFileSystem
-
-    MemoryFileSystem.store.clear()
-    MemoryFileSystem.pseudo_dirs[:] = [""]
-    _write(URL, DATASET)
-    _write("memory://bare", BARE)     # no dataset_description.json
-    yield URL
-    MemoryFileSystem.store.clear()
-    MemoryFileSystem.pseudo_dirs[:] = [""]
-
-
-_LOOP = []
-
-
-@pytest.fixture(params=["sync", "async", "async-native"])
-def family(request, memory_store):
-    """The family a test lists with: sync, async (a thread), native async.
-
-    The async calls of a test run on one event loop (see `run`).
-    """
-    if request.param == "async-native":
-        request.getfixturevalue("async_memory")
-        assert type(AsyncBidsPath(URL).wrapped).__name__ == "AsyncFSPath"
-    loop = asyncio.new_event_loop()
-    _LOOP.append(loop)
-    yield BidsPath if request.param == "sync" else AsyncBidsPath
-    _LOOP.remove(loop)
-    loop.close()
-
-
-def run(value):
-    """The result of a call, sync or async: a list for an iterator."""
-    if hasattr(value, "__aiter__"):
-        async def collect():
-            return [item async for item in value]
-        return _LOOP[-1].run_until_complete(collect())
-    if inspect.isawaitable(value):
-        async def wait():
-            return await value
-        return _LOOP[-1].run_until_complete(wait())
-    if hasattr(value, "__next__"):
-        return list(value)
-    return value
-
-
-def rel(paths, root=URL):
-    """The paths, relative to `root`, sorted."""
-    top = BidsPath(root)
-    return sorted(in_family(p, BidsPath).relative_to(top).as_posix() for p in paths)
-
-
-def files(paths, root=URL):
-    """The files among the paths, relative to `root`, sorted."""
-    return [r for r in rel(paths, root) if r in DATASET]
-
 
 def test_iterdir_shows_what_the_filter_may_keep(family):
     ds = family(URL).with_filter(datatype="anat")
@@ -498,7 +401,7 @@ def test_a_listing_in_a_block_sees_its_files(family):
     assert inside == (["sub-04", "sub-04/anat", new], ["04"])
 
 
-def test_the_check_catches_a_filtered_path_listed_by_bagof(memory_store):
+def test_the_check_catches_a_filtered_path_listed_by_bagof(filtered_store):
     from bagof.paths import Path
 
     ds = BidsPath(URL).with_filter(sub="01")
@@ -571,7 +474,7 @@ def test_an_external_change_is_not_seen_until_a_new_filter(family):
     assert "sub-03/anat/sub-03_T1w.json" in rel(run(again.rglob("*")))
 
 
-def test_a_write_from_another_thread_is_seen(memory_store):
+def test_a_write_from_another_thread_is_seen(filtered_store):
     import threading
 
     ds = BidsPath(URL, mode="w").with_filter(suffix="T1w", associated=True)
@@ -625,7 +528,7 @@ def test_a_block_is_shown_on_top_of_the_cache(family):
     assert rel(run(ds.rglob("*"))) == before
 
 
-def test_a_cache_is_shared_by_derived_paths_not_by_a_new_filter(memory_store):
+def test_a_cache_is_shared_by_derived_paths_not_by_a_new_filter(filtered_store):
     ds = BidsPath(URL).with_filter(suffix="T1w", associated=True)
     list((ds / "sub-01").iterdir())
     assert ds._filt.cache is not None

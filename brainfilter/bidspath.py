@@ -61,7 +61,12 @@ from brainfilter._filtered import (
     FilteredMixin,
     FilterStateMixin,
 )
-from brainfilter._mode import ReadOnlyError, check_mode, guard_members
+from brainfilter._mode import (
+    FilteredOutError,
+    ReadOnlyError,
+    check_mode,
+    guard_members,
+)
 from brainfilter._names import (
     DATATYPES,
     METADATA_EXTENSIONS,
@@ -152,6 +157,7 @@ __all__ = [
     "BidsSidecarFile",
     "BidsTSVFile",
     "BidsTableSidecarFile",
+    "FilteredOutError",
     "PureBidsAslFile",
     "PureBidsBoldFile",
     "PureBidsCodeDirectory",

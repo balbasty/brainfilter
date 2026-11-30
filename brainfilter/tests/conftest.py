@@ -1,7 +1,12 @@
+import asyncio
 import functools
+import inspect
 import sys
 
 import pytest
+
+from brainfilter._family import in_family as _in_family
+from brainfilter.bidspath import AsyncBidsPath, BidsPath
 
 
 def pytest_configure(config):
@@ -177,3 +182,109 @@ async def awalk(f, root, **options):
 
     filtered = in_family(root, AsyncBidsPath).with_filter(f, **options)
     return await filtered._alisted_files()
+
+
+# -- the dataset of the filtered-path tests (#87) ------------------------------------
+
+DATASET = {
+    "dataset_description.json": '{"Name": "x", "BIDSVersion": "1.10.0"}',
+    "participants.tsv": "participant_id\tgroup\nsub-01\ta\nsub-02\tb\nsub-03\ta\n",
+    "README": "x",
+    "task-rest_bold.json": '{"RepetitionTime": 2}',
+    "sub-01/anat/sub-01_T1w.nii.gz": "x",
+    "sub-01/anat/sub-01_T1w.json": '{"EchoTime": 1}',
+    "sub-01/func/sub-01_task-rest_bold.nii.gz": "x",
+    "sub-01/func/sub-01_task-rest_events.tsv": "onset\n",
+    "sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz": "x",
+    "sub-02/ses-2/func/sub-02_ses-2_task-rest_bold.nii.gz": "x",
+    "sub-02/ses-2/func/sub-02_ses-2_task-rest_bold.json": '{"RepetitionTime": 3}',
+    "sub-03/anat/sub-03_T1w.nii.gz": "x",
+    "sub-03/meg/sub-03_task-rest_meg.ds/a.meg4": "x",
+    "sub-03/meg/sub-03_task-rest_meg.ds/b.res4": "x",
+    "derivatives/prep/sub-01/anat/sub-01_desc-x_T1w.nii.gz": "x",
+    "derivatives/prep/sub-02/anat/sub-02_desc-x_T1w.nii.gz": "x",
+    "code/run.py": "x",
+    ".git/HEAD": "x",
+}
+URL = "memory://filtered"
+
+
+def write_files(root, files):
+    root = BidsPath(str(root), mode="w") if isinstance(root, str) else (
+        _in_family(root, BidsPath).with_mode("w")
+    )
+    for rel, content in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+
+BARE = {"sub-01/anat/sub-01_T1w.nii.gz": "x", "sub-02/anat/sub-02_T1w.nii.gz": "x"}
+
+
+@pytest.fixture
+def local_copy(tmp_path_factory):
+    """The dataset on a local disk, to read what `select` needs."""
+    root = tmp_path_factory.mktemp("filtered")
+    write_files(str(root), DATASET)
+    return BidsPath(str(root))
+
+
+@pytest.fixture
+def filtered_store():
+    """The dataset of the filtered-path tests, at `URL` in memory (#87)."""
+    pytest.importorskip("upath")
+    from fsspec.implementations.memory import MemoryFileSystem
+
+    MemoryFileSystem.store.clear()
+    MemoryFileSystem.pseudo_dirs[:] = [""]
+    write_files(URL, DATASET)
+    write_files("memory://bare", BARE)     # no dataset_description.json
+    yield URL
+    MemoryFileSystem.store.clear()
+    MemoryFileSystem.pseudo_dirs[:] = [""]
+
+
+_LOOP = []
+
+
+@pytest.fixture(params=["sync", "async", "async-native"])
+def family(request, filtered_store):
+    """The family a test lists with: sync, async (a thread), native async.
+
+    The async calls of a test run on one event loop (see `run`).
+    """
+    if request.param == "async-native":
+        request.getfixturevalue("async_memory")
+        assert type(AsyncBidsPath(URL).wrapped).__name__ == "AsyncFSPath"
+    loop = asyncio.new_event_loop()
+    _LOOP.append(loop)
+    yield BidsPath if request.param == "sync" else AsyncBidsPath
+    _LOOP.remove(loop)
+    loop.close()
+
+
+def run(value):
+    """The result of a call, sync or async: a list for an iterator."""
+    if hasattr(value, "__aiter__"):
+        async def collect():
+            return [item async for item in value]
+        return _LOOP[-1].run_until_complete(collect())
+    if inspect.isawaitable(value):
+        async def wait():
+            return await value
+        return _LOOP[-1].run_until_complete(wait())
+    if hasattr(value, "__next__"):
+        return list(value)
+    return value
+
+
+def rel(paths, root=URL):
+    """The paths, relative to `root`, sorted."""
+    top = BidsPath(root)
+    return sorted(_in_family(p, BidsPath).relative_to(top).as_posix() for p in paths)
+
+
+def files(paths, root=URL):
+    """The files among the paths, relative to `root`, sorted."""
+    return [r for r in rel(paths, root) if r in DATASET]

@@ -19,6 +19,7 @@ PUBLIC = [
     "BidsNameError",
     "BidsPath",
     "BidsFilter",
+    "FilteredOutError",
     "Glob",
     "Missing",
     "Not",

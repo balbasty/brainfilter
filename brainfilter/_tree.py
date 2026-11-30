@@ -74,7 +74,11 @@ from brainfilter._associated import (
     search_sidecars,
 )
 from brainfilter._content import Table, json_object
-from brainfilter._mode import require_writable
+from brainfilter._mode import (
+    arequire_listable,
+    require_listable,
+    require_writable,
+)
 from brainfilter.transaction import (
     AsyncTransaction,
     Transaction,
@@ -463,18 +467,30 @@ def _bare(path: Any) -> Any:  # noqa: ANN401
     return path if bare is None else bare()
 
 
+def _virtual(path: Any) -> bool:  # noqa: ANN401
+    """Whether a path has a virtual filter (see `BidsPath.with_filter`)."""
+    filt = getattr(path, "_filt", None)
+    return filt is not None and filt.virtual
+
+
 def _shown(directory: Any, names: set[str]) -> set[str]:  # noqa: ANN401
     """Keep the names a search sees in `directory`: in virtual mode, those listed.
 
     Outside virtual mode, navigation sees the whole store (see
     `BidsPath.with_filter`).
     """
-    return names
+    filt = getattr(directory, "_filt", None)
+    if filt is None or not filt.virtual:
+        return names
+    return names & filt.child_names(directory)
 
 
 async def _ashown(directory: Any, names: set[str]) -> set[str]:  # noqa: ANN401
     """Keep the names a search sees in `directory` (see `_shown`), async."""
-    return names
+    filt = getattr(directory, "_filt", None)
+    if filt is None or not filt.virtual:
+        return names
+    return names & await filt.achild_names(directory)
 
 
 def _known_description(directory: object) -> bool | None:
@@ -844,7 +860,11 @@ class TreeMixin:
         if not _is_child_name(name):
             raise KeyError(name)
         child = self / name
-        if name not in pending_names(self) and not child.exists():
+        if _virtual(self):
+            # the files of a block it lists are listed: it alone tells
+            if not child.exists():
+                raise KeyError(name)
+        elif name not in pending_names(self) and not child.exists():
             raise KeyError(name)
         return child
 
@@ -1207,6 +1227,7 @@ class _ContentMixin:
         nothing.
         """
         require_writable(self, _WRITE)
+        require_listable(self, _WRITE)
         tx = active_for(self, write=True)
         if tx is not None:
             entry = self._tx_entry(create=True, tx=tx)
@@ -1600,7 +1621,10 @@ class AsyncTreeMixin:
         if not _is_child_name(name):
             raise KeyError(name)
         child = self / name
-        if name not in pending_names(self) and not await child.exists():
+        if _virtual(self):
+            if not await child.exists():
+                raise KeyError(name)
+        elif name not in pending_names(self) and not await child.exists():
             raise KeyError(name)
         return child
 
@@ -1846,6 +1870,7 @@ class _AsyncContentMixin:
 
     async def _change(self, change: Callable[[_Entry], None]) -> None:
         require_writable(self, _WRITE)
+        await arequire_listable(self, _WRITE)
         tx = active_for(self, write=True)
         if tx is not None:
             entry = await self._tx_entry(create=True, tx=tx)

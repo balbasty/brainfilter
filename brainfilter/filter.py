@@ -2448,6 +2448,53 @@ def _with_pending(filt: _Filtered, cache: _Cache, state: _Walk) -> _Cache:
     return new
 
 
+def _would_keep(
+    filt: _Filtered, view: _Cache, rel: str, state: _Walk,
+) -> bool:
+    """Whether the selection of `view` would keep the file at `rel`, were it there.
+
+    The selection is made again with the file in the listing (a new JSON
+    file with no content), the sidecars it reads that the view has not
+    read being read.
+    """
+    found, contents = _with_file(filt, view, rel)
+    selection = _Selection(
+        filt.filter, found, filt.settings.folders, state.ignore,
+        state.subjects, filt.settings.associated,
+    )
+    for read in sorted(selection.reads - contents.keys()):
+        contents[read] = _read_json(found[read])
+    return rel in selection.finish(contents)
+
+
+async def _awould_keep(
+    filt: _Filtered, view: _Cache, rel: str, state: _Walk,
+) -> bool:
+    """Whether the selection of `view` would keep a file (see `_would_keep`)."""
+    found, contents = _with_file(filt, view, rel)
+    selection = _Selection(
+        filt.filter, found, filt.settings.folders, state.ignore,
+        state.subjects, filt.settings.associated,
+    )
+    reads = sorted(selection.reads - contents.keys())
+    contents.update(zip(
+        reads, await _gather(_aread_json, [found[r] for r in reads])
+    ))
+    return rel in selection.finish(contents)
+
+
+def _with_file(
+    filt: _Filtered, view: _Cache, rel: str,
+) -> tuple[dict, dict]:
+    """Return a view's listing and contents, with the file at `rel`."""
+    found, contents = dict(view.found), dict(view.contents)
+    if rel not in found:
+        found[rel] = filt.root.joinpath(*rel.split("/"))
+        if rel.endswith(".json"):
+            contents[rel] = {}
+    return found, contents
+
+
 def _from_view(
     filt: _Filtered, directory: object, at: tuple[str, ...], view: _Cache,
 ) -> list[tuple]:
