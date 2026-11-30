@@ -159,7 +159,8 @@ def test_sidecar_filters_match_every_kind_of_file(ds):
     assert "participants.tsv" in _all(walk(BidsFilter(EchoTime=Never), ds), ds)
 
 
-@pytest.mark.xfail(strict=True, reason="association: #86")
+@pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                   reason="association: #86")
 def test_sidecar_filters_keep_the_metadata_of_the_kept_data(ds):
     kept = _all(walk(BidsFilter(RepetitionTime=1.5), ds, associated=True), ds)
     assert kept == [
@@ -276,7 +277,8 @@ def test_participants_match_the_files_of_the_subjects(ds):
     assert T1W["04"] not in kept        # sub-04 has no row
 
 
-@pytest.mark.xfail(strict=True, reason="association: #86")
+@pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                   reason="association: #86")
 def test_participants_keep_the_metadata_of_the_kept_data(ds):
     kept = _all(walk(BidsFilter(participants={"group": "control"}), ds,
                      associated=True), ds)

@@ -344,9 +344,14 @@ def test_not():
         BidsFilter(acq={Not("x"), "y"})
 
 
-def test_other_top_level_folders_are_skipped():
-    kept = BidsFilter().select(["models/x.json", "README", "./CHANGES"])
-    assert kept == ["./CHANGES", "README"]
+def test_other_top_level_folders_are_considered():
+    # unknown top-level folders are files like any other; the optional ones
+    # are ignored unless requested
+    listing = ["models/x.json", "README", "./CHANGES", "code/run.py"]
+    assert BidsFilter().select(listing) == ["./CHANGES", "README", "models/x.json"]
+    assert BidsFilter(folders="code").select(listing) == [
+        "./CHANGES", "README", "code/run.py", "models/x.json",
+    ]
 
 
 def test_select_path_objects():
@@ -497,7 +502,8 @@ def test_applies_to_index_and_companion_entities(meta, data, expected):
     assert applies_to(meta, data) is expected
 
 
-@pytest.mark.xfail(strict=True, reason="association: #86")
+@pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                   reason="association: #86")
 def test_closure_compares_index_entities_by_number():
     listing = [
         "dataset_description.json",
@@ -716,7 +722,8 @@ REST = (f"{MEG1}task-rest_meg.fif", f"{MEG1}task-rest_meg.json",
     ({"trc": "other"}, _named(f"{PET}other_recording-auto_blood.tsv")),
     ({"sub": "02"}, _named()),
 ])
-@pytest.mark.xfail(strict=True, reason="association: #86")
+@pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                   reason="association: #86")
 def test_select_companion_files(kwargs, expected):
     assert set(BidsFilter(**kwargs, associated=True).select(SET_UP)) == expected
 
@@ -764,7 +771,8 @@ def test_walk_companion_files(tmp_path):
         assert kept == f.select(SET_UP)
 
 
-@pytest.mark.xfail(strict=True, reason="association: #86")
+@pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                   reason="association: #86")
 def test_ignored_companion_files_come_along_alone(tmp_path):
     _make(tmp_path, SET_UP)
     (tmp_path / ".bidsignore").write_text("*_acq-crosstalk_meg.fif\n")

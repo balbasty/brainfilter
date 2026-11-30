@@ -39,32 +39,38 @@ Rules
    in `participants.tsv`.
 5. *Sidecar values and participants.* A sidecar filter tests the merged
    sidecar of the file: the JSON sidecars that apply to it, nearest first,
-   a JSON sidecar being its own nearest one. A participants filter tests
+   a JSON sidecar (or JSON companion, `coordsystem.json`) being its own
+   nearest one. Another JSON file (in `code/`, say) holds no sidecar
+   values, and is never read. A participants filter tests
    the row of the file's subject. A name alone cannot answer them, so
    `matches` returns `None` for them (three-valued through `&`, `|`, `~`),
    and `select` reads the sidecars of its listing, within each dataset
    root (the listing root, each folder with a `dataset_description.json`,
    each `derivatives/<pipeline>/` folder), and `participants.tsv` under
    `root`.
-6. *Which files a listing considers.* `select` (and `ds.filter()`) skip
-   hidden files and folders (but inside a directory recording),
-   `derivatives/`, `sourcedata/`, `code/` and `stimuli/` unless `folders`
-   names them, other top-level folders, and, with `bidsignore`, the files
-   the dataset's `.bidsignore` names, but the dataset-level files (those at
-   the root and in `phenotype/`). An ignored sidecar still gives its values
-   to the files it describes. These options are defaults of the filter,
-   which `select` may override.
-7. *Exactly the matches.* Without sidecar and participants filters,
-   `f.select(L) == [p for p in sorted(L) if f.matches(p)]` for a listing of
-   files that are all considered. Adding the files associated with the
-   matches (their sidecars, companions, tables) comes with `associated=`
-   (#86); until then it accepts only `False`.
-8. *Pruning.* `could_match(prefix)` is `False` when no name below a folder,
-   or below the start of a file name made of whole `key-label` pairs, can
-   match; `ds.filter()` does not list the subject and session folders for
-   which it is `False` (with `participants.tsv` read). The labels of the
-   `sub-<label>/` and `ses-<label>/` folders are those of every file below
-   them, as BIDS requires.
+6. *Which files a listing considers.* `matches` is a test of the name
+   alone. A listing (`select`, `ds.filter()`) first ignores hidden files
+   and folders (but inside a directory recording), `derivatives/`,
+   `sourcedata/`, `code/` and `stimuli/` unless `folders` requests them,
+   and the directories BIDS names; other top-level folders are listed like
+   any. With `bidsignore`, it also skips the files the dataset's
+   `.bidsignore` names, but the dataset-level files (those at the root and
+   in `phenotype/`). An ignored sidecar still gives its values to the
+   files it describes. These options are defaults of the filter, which
+   `select` may override.
+7. *Exactly the matches, sorted.* Without sidecar and participants
+   filters, and without a `.bidsignore` to read,
+   `f.select(L) == [p for p in sorted(L) if not f._ignores(p) and
+   f.matches(p)]`. Adding the files associated with the matches (their
+   sidecars, companions, tables) comes with `associated=` (#86); until
+   then it accepts only `False`.
+8. *Pruning.* `could_match(prefix)` is `False` when no name below a
+   folder, or no file of a folder whose name begins with a given start
+   made of whole `key-label` pairs, can match; `ds.filter()` does not list
+   the subject and session folders for which it is `False` (with
+   `participants.tsv` read). The labels of the `sub-<label>/` and
+   `ses-<label>/` folders are those of every file below them, as BIDS
+   requires.
 
 Matching values
 ---------------
@@ -143,6 +149,7 @@ from bagof.paths import AsyncPath, Path, PurePath
 from brainfilter._family import in_family
 from brainfilter._names import (
     DATATYPES,
+    DIRECTORY_EXTENSIONS,
     ENTITY_LONG_NAMES,
     INDEX_ENTITIES,
     KINDS,
@@ -168,9 +175,6 @@ __all__ = ["BidsFilter"]
 
 T = TypeVar("T")
 R = TypeVar("R")
-
-# Never removed by `exclude`.
-_PROTECTED = frozenset({"dataset_description.json"})
 
 # Never ignored by `.bidsignore`.
 _NEVER_IGNORED = frozenset({"dataset_description.json", ".bidsignore"})
@@ -523,16 +527,49 @@ def _value_matchers(
     return tests
 
 
-def _patterns(value: object) -> Condition | None:
+class _NotPattern:
+    """The opposite of a path pattern (`include=Not(...)`).
+
+    `inner` is `None` for `Not` of an empty collection, which matches no
+    path. A class, not a closure, so that a filter pickles.
+    """
+
+    def __init__(self, inner: Callable[[str], bool] | None) -> None:
+        self.inner = inner
+
+    def __call__(self, path: str) -> bool:
+        return self.inner is not None and not self.inner(path)
+
+    def __repr__(self) -> str:
+        return f"Not({self.inner!r})"
+
+
+def _patterns(value: object, keyword: str = "include") -> object:
     """Coerce include/exclude patterns to one any-of condition.
 
-    A string is a glob, a `re.Pattern` a regex.
+    A string is a glob, a `re.Pattern` a regex, and `Not(...)` the
+    opposite of the patterns it holds. `None` for no filter.
     """
+    _refuse_not_none(value)
     if value is None:
         return None
+    if isinstance(value, Not):
+        return _NotPattern(_patterns(value.value, keyword))
     values = list(value) if _is_many(value) else [value]
     if not values:
         return None
+    for item in values:
+        _refuse_nested_not(item)
+        if (
+            item is None or _is_marker(item, _ABSENT_MARKERS)
+            or _is_marker(item, _PRESENT_MARKERS)
+        ):
+            raise TypeError(
+                f"BidsFilter got {keyword}={value!r}: {keyword}= takes path "
+                "patterns (a glob string, a regex, or a list of them), and "
+                "Not(...) of them; every file has a path, so Missing and "
+                "Present have no meaning there"
+            )
     return Or(*values)
 
 
@@ -623,8 +660,10 @@ class BidsFilter:
     Sidecar filters, given as keywords that start with a capital letter
     (`RepetitionTime=2.0`), match a value of the merged sidecar of a file:
     the JSON sidecars that apply to it by inheritance, nearest first (a
-    JSON sidecar is its own nearest one). The `participants` filters match
-    a value of the row of the file's subject in `participants.tsv`. A plain
+    JSON sidecar is its own nearest one; a JSON file of another kind, in
+    `code/` say, has no sidecar values). The `participants` filters match a
+    value of the row of the file's subject in `participants.tsv`; a file
+    without a subject sees every column as missing. A plain
     value is compared with `==` (`2` matches `2.0`; `True` is not `1`), and
     a list or a tuple is one value, compared whole, so several values go in
     a set (or a frozenset): `PhaseEncodingDirection={"j", "j-"}`. A
@@ -640,9 +679,11 @@ class BidsFilter:
     Path filters match the path relative to the dataset root: a name must
     match `include` and must not match `exclude`. A glob must match the
     whole path (`fnmatch`); a regex is found anywhere in it (`re.search`)
-    unless anchored. A file inside a directory recording (`*_meg.ds/`,
-    `*.ome.zarr/`) is matched on the recording's path, so the recording is
-    selected whole or not at all.
+    unless anchored; `Not(...)` turns the patterns around
+    (`include=Not("*.json")`). A file inside a directory recording
+    (`*_meg.ds/`, `*.ome.zarr/`) is matched on the recording's path, so the
+    recording is selected whole or not at all. No file is protected:
+    `exclude="*.json"` excludes `dataset_description.json` too.
 
     Filters combine with `|` (or), `&` (and) and `~` (not) into a filter
     of their own: `BidsFilter(acq={"a", "b"}) & (BidsFilter(run=1) |
@@ -669,16 +710,18 @@ class BidsFilter:
         `"other"`. `kind={"data", "companion"}`, `kind=Not("sidecar")`.
     include, exclude
         Patterns matched against the path relative to the dataset root (a
-        string is a glob, a `re.Pattern` a regex; a list is any-of). A name
-        must match `include` and must not match `exclude`.
+        string is a glob, a `re.Pattern` a regex; a list is any-of; `Not`
+        of them is the opposite). A name must match `include` and must not
+        match `exclude`.
     associated
         Whether `select` adds the files associated with the matched ones.
         Only `False` (or `None`, the default) is accepted for now: the
         association comes with #86.
     folders
-        Optional top-level folders that `select` considers, among
-        `derivatives`, `sourcedata`, `code` and `stimuli`. `None` (the
-        default) considers none, or, in a combination, those another of its
+        Optional top-level folders that a listing considers, among
+        `derivatives`, `sourcedata`, `code` and `stimuli` (other top-level
+        folders are always considered). `None` (the default) considers
+        none, or, in a combination, those another of its
         filters gives.
     entities
         Filters on any other entity, `{key: value}`.
@@ -804,10 +847,16 @@ class BidsFilter:
             match = _matcher(value, None)
             if match is not None:
                 self.parts[part] = match
-        self.include = _patterns(include)
-        self.exclude = _patterns(exclude)
+        self.include = _patterns(include, "include")
+        self.exclude = _patterns(exclude, "exclude")
         self.sidecar = _value_matchers(on_sidecar, "sidecar")
         self.participants = _value_matchers(participants or {}, "participants")
+        # `Not` of an empty collection on a sidecar field or a column
+        # matches no name, which the name alone tells.
+        self._matches_nothing = any(
+            isinstance(test, _NotMatch) and test.inner is None
+            for test in (*self.sidecar.values(), *self.participants.values())
+        )
         # The options on how a listing is read, as given (see `_Combined`).
         self._options: dict[str, object] = {}
         if associated is not None:
@@ -885,6 +934,8 @@ class BidsFilter:
         `None` when a sidecar filter, or a participants filter without
         `subjects` (the subjects whose row matches), decides.
         """
+        if self._matches_nothing:
+            return False
         entities = name.entities
         for key, match in self.entities.items():
             if not match(entities.get(key)):
@@ -923,6 +974,8 @@ class BidsFilter:
         """
         if isinstance(below, _Name):
             return self._judge(below, subjects)
+        if self._matches_nothing:
+            return False
         answer: bool | None = True
         for key, match in self.entities.items():
             value = _over(match, below.entities.get(key))
@@ -1016,8 +1069,10 @@ class BidsFilter:
         three-valued: `None & False` is `False`, `None | True` is `True`
         and `~None` is `None`.
 
-        The options (`folders`, `bidsignore`) do not apply here: they say
-        which files of a listing `select` considers.
+        It is a test of the name alone: the options (`folders`,
+        `bidsignore`) and the hidden-file rule do not apply here. A listing
+        (`select`, `ds.filter()`) applies them first, and ignores a hidden
+        file or a file of `code/` whatever it matches.
 
         Examples
         --------
@@ -1039,12 +1094,21 @@ class BidsFilter:
         `prefix` is a folder relative to the dataset root, at any level
         (`sub-01`, `sub-01/ses-1`, `sub-01/ses-1/anat`, `derivatives/x`,
         `code`, a directory recording), optionally followed by the start of
-        a file name made of whole `key-label` pairs (`sub-01/anat/sub-01_
-        acq-mprage` is the start of `sub-01_acq-mprage_T1w.nii.gz`, not of
-        `sub-01_acq-mprage2_T1w.nii.gz`). `False` means that no name below
-        it matches; `True` means that one may. No file is read, so a
-        sidecar or participants condition never rules a folder out on its
-        own.
+        a file name made of whole `key-label` pairs: a last part that ends
+        with `_` (`sub-01/sub-01_ses-1_`), or that has several pairs and is
+        in a datatype folder (`sub-01/anat/sub-01_acq-mprage` is the start
+        of `sub-01_acq-mprage_T1w.nii.gz`, not of
+        `sub-01_acq-mprage2_T1w.nii.gz`). Below such a start are the files
+        of the folder whose names begin with it, and the files of a
+        directory recording there; a name that begins with it but is not
+        BIDS (`sub-01_acq-mprage_notes.txt`) has none of its entities. A
+        single pair alone (`sourcedata/sub-01`) is a folder. `False` means
+        that no name below the prefix matches; `True` means that one may. No
+        file is read, so a sidecar or participants condition never rules a
+        folder out on its own (but `Not` of an empty collection, which
+        matches nothing). A folder may hold folders of any datatype
+        (`sub-01/anat/func/...` is in `func`), so a datatype filter rules
+        out a start in a datatype folder, not the folder.
 
         The labels of the `sub-<label>/` and `ses-<label>/` folders are
         those of every file below them, as BIDS requires: a name that
@@ -1056,7 +1120,7 @@ class BidsFilter:
         >>> f = BidsFilter(sub="01", datatype="anat")
         >>> f.could_match("sub-02")
         False
-        >>> f.could_match("sub-01/ses-1/func")
+        >>> f.could_match("sub-01/ses-1/func/sub-01_ses-1_")
         False
         >>> f.could_match("sub-01/ses-1")
         True
@@ -1065,6 +1129,21 @@ class BidsFilter:
         return _evaluate(
             self._node, [leaf._judge_below(below) for leaf in self._leaves]
         ) is not False
+
+    def _ignores(self, name: object, *, folders: object = None) -> bool:
+        """Whether a listing ignores a name, whatever it matches.
+
+        `name` is relative to the dataset root. A hidden file or folder
+        (but inside a directory recording), a file in an optional
+        top-level folder (`derivatives`, `sourcedata`, `code`, `stimuli`)
+        that `folders` (by default, the filter's) does not request, and a
+        directory BIDS names (`sub-01`, `sub-01/anat`, ...). Other
+        top-level folders are not ignored. `.bidsignore` is not asked here:
+        it needs the file's contents. `select` and `ds.filter()` apply this
+        before `matches`.
+        """
+        settings = self._settings(None, folders, None)
+        return _ignored(_relative(name, None), settings.folders)
 
     def _could_match(
         self, prefix: str, subjects: list[set[str] | None] | None,
@@ -1089,12 +1168,13 @@ class BidsFilter:
     ) -> list[T]:
         """Return the paths of a listing that match, sorted by relative path.
 
-        A path is kept when the filter matches its name (see `matches`)
-        and the listing considers it: hidden files and folders, the
-        optional top-level folders not in `folders`, other top-level
-        folders and the files `.bidsignore` names (with `bidsignore`) are
-        not considered. A hidden name inside a directory recording
-        (`.zattrs` in `*.ome.zarr/`) is part of the recording.
+        A path is kept when the listing considers it and the filter
+        matches its name (see `matches`). The listing first ignores hidden
+        files and folders, the optional top-level folders not in `folders`
+        and the directories BIDS names (`f._ignores`), and, with
+        `bidsignore`, the files `.bidsignore` names. A hidden name inside a
+        directory recording (`.zattrs` in `*.ome.zarr/`) is part of the
+        recording. Other top-level folders are considered.
 
         The paths should be files, as a listing gives them. A directory
         cannot always be told from a file by its name: the directories BIDS
@@ -1103,13 +1183,13 @@ class BidsFilter:
         `derivatives/`, say) is treated as a file. So filter the output of
         `root.rglob("*")` on `is_file()` first.
 
-        Without sidecar and participants filters,
-        `f.select(L) == [p for p in sorted(L) if f.matches(p)]` for a
-        listing `L` of files that are all considered. The others read
-        files:
+        Without sidecar and participants filters, and without a
+        `.bidsignore` to read, `f.select(L) == [p for p in sorted(L) if not
+        f._ignores(p) and f.matches(p)]`. The others read files:
 
-        - the sidecar filters read the JSON sidecars of the listing that
-          apply to the files they must decide, each once: from the path
+        - the sidecar filters read the JSON sidecars (and JSON companions)
+          of the listing that apply to the files they must decide, each
+          once, and never another JSON file: from the path
           object given for it or, for a string, under `root`. A sidecar
           applies to the files of its folder and below, up to their
           dataset root: the listing root, each folder of the listing that
@@ -1144,6 +1224,9 @@ class BidsFilter:
             With sidecar filters, if a sidecar to read is a string and
             `root` is not given, and with participants filters, without
             `root`.
+        ValueError
+            Without `root`, if a path is absolute (`/data/...`,
+            `s3://...`): the paths are relative to the dataset root.
         FileNotFoundError
             With participants filters, if the dataset has no
             `participants.tsv`.
@@ -1529,44 +1612,55 @@ def _below(prefix: str) -> _Name | _Below:
     """Read a prefix for `could_match`: what every name below it has.
 
     `prefix` is a folder relative to the dataset root, optionally followed
-    by the start of a file name made of whole `key-label` pairs. Below a
-    directory recording (or at one), every name has what the recording
+    by the start of a file name made of whole `key-label` pairs: a last
+    part that ends with `_`, or that has several pairs and is in a datatype
+    folder. The names below the start of a file name are those of the
+    files in its folder whose names begin with it (and of the files of a
+    directory recording there): a name that is not BIDS (`sub-01_acq-x_
+    notes.txt`) has none of its entities. Below a directory recording (or at
+    one, known as such by its extension), every name has what the recording
     has: the `_Name` of a file inside it is returned.
     """
     parts = tuple(p for p in prefix.split("/") if p and p != ".")
-    if parts and data_directory((*parts, "_")) is not None:
+    i = data_directory((*parts, "_")) if parts else None
+    if i is not None and (
+        i < len(parts) - 1
+        or parse_name(parts[i]).extension in DIRECTORY_EXTENSIONS
+    ):
         return _name("/".join((*parts, "_")))
     rel = parts[_root_depth(parts, folder=True):]
     folders, start = rel, None
     if rel:
-        # The start of a file name: several pairs, or one followed by `_`;
-        # a single pair alone (`sub-01`, `ses-1`) is a folder.
         last = parse_name(rel[-1].rstrip("_"))
-        if (
-            last.entities and last.suffix is None and not last.extension
-            and (len(last.entities) > 1 or rel[-1].endswith("_"))
+        if last.entities and last.suffix is None and not last.extension and (
+            rel[-1].endswith("_")
+            or (len(last.entities) > 1 and len(rel) > 1 and rel[-2] in DATATYPES)
         ):
             folders, start = rel[:-1], last.entities
     entities: dict[str, frozenset] = {}
     datatype = kind = None
     if folders and _is_entity_directory(folders[0], "sub"):
         entities["sub"] = frozenset({parse_name(folders[0]).entities["sub"]})
-        n = 1
         if len(folders) > 1 and _is_entity_directory(folders[1], "ses"):
             entities["ses"] = frozenset(
                 {parse_name(folders[1]).entities["ses"]}
             )
-            n = 2
-        if len(folders) == n + 1 and folders[n] in DATATYPES:
-            # Directly in a datatype folder, or in a recording there; a
-            # file in another folder below it has none.
-            datatype = frozenset(
-                {folders[n]} if start is not None else {folders[n], None}
-            )
-    elif folders and (folders[0].startswith(".") or folders[0] in _OTHER_FOLDERS):
+    elif folders and (
+        folders[0].startswith(".") or folders[0] in _OTHER_FOLDERS or not (
+            folders[0].startswith("sub-")
+            or folders[0] in ("phenotype", "derivatives")
+        )
+    ):
+        # optional, hidden and unknown top-level folders
         kind = frozenset({"other", "dataset", "data"})
-    for key, label in (start or {}).items():
-        entities[key] = frozenset({label})
+    if start is not None:
+        # A file directly in the folder has the folder's datatype, or none;
+        # (a file in a folder below it may have any).
+        parent = folders[-1] if folders else None
+        datatype = frozenset({parent if parent in DATATYPES else None})
+        for key, label in start.items():
+            # A name that is not BIDS has no entity.
+            entities.setdefault(key, frozenset({label, None}))
     return _Below(entities, datatype, kind)
 
 
@@ -1584,33 +1678,49 @@ def _over(match: Callable[[object], bool], values: frozenset | None) -> bool | N
     return answers.pop() if len(answers) == 1 else None
 
 
+def _ignored(path: str, folders: frozenset[str]) -> bool:
+    """Whether a listing ignores a path, from the path alone.
+
+    A hidden file or folder (but inside a directory recording), a file in
+    an optional top-level folder (`derivatives`, `sourcedata`, `code`,
+    `stimuli`) not among `folders`, and a directory BIDS names (`sub-01`,
+    `sub-01/anat`, `phenotype`, ...), which a listing of files does not
+    hold. `.bidsignore` is not asked: it needs the file's contents.
+    """
+    if path in TOP_LEVEL_FILES:
+        return False
+    if not path or path == ".":
+        return True
+    parts = path.split("/")
+    boundary = data_directory(parts)
+    named = parts if boundary is None else parts[:boundary + 1]
+    if any(p.startswith(".") for p in named) or _is_bids_directory(tuple(parts)):
+        return True
+    return len(parts) > 1 and parts[0] in OPTIONAL_FOLDERS and (
+        parts[0] not in folders
+    )
+
+
 def _considered(
     path: str, folders: frozenset[str], ignore: _BidsIgnore | None,
 ) -> bool:
     """Whether a selection considers a file of its listing.
 
-    Not a hidden file or folder (but inside a directory recording), a
-    directory BIDS names, a file in a top-level folder that is not a
-    subject, `phenotype` or one of `folders`, nor (but at the dataset
-    level) a file that `.bidsignore` names.
+    Neither ignored (`_ignored`) nor, but at the dataset level (the root
+    and `phenotype/`), named by `.bidsignore`.
     """
-    if path in TOP_LEVEL_FILES:
-        return True
-    parts = path.split("/")
-    if not path or path == ".":
+    if _ignored(path, folders):
         return False
-    boundary = data_directory(parts)
-    named = parts if boundary is None else parts[:boundary + 1]
-    if any(p.startswith(".") for p in named) or _is_bids_directory(tuple(parts)):
-        return False
-    top = parts[0]
-    if len(parts) > 1:
-        if top in OPTIONAL_FOLDERS:
-            if top not in folders:
-                return False
-        elif top != "phenotype" and not top.startswith("sub-"):
-            return False
     return ignore is None or _dataset_level(path) or not ignore.ignores(path)
+
+
+# The kinds of JSON file that hold sidecar values.
+_VALUE_KINDS = frozenset({"sidecar", "companion"})
+
+
+def _supplies_values(parts: tuple[str, ...]) -> bool:
+    """Whether a JSON file holds sidecar values: a sidecar or a companion."""
+    return path_kind(parts) in _VALUE_KINDS
 
 
 class _Selection:
@@ -1660,12 +1770,14 @@ class _Selection:
                 self.open[path] = (name, answers)
         self.chains: dict[str, tuple[str, ...]] = {}
         if self.open:
-            # Every JSON of the listing may be a sidecar, one `.bidsignore`
-            # names included; not a hidden one.
+            # Every JSON sidecar of the listing (or JSON companion), one
+            # `.bidsignore` names included; not a hidden one, nor another
+            # JSON (in `code/`, say), which is never read as a sidecar.
             candidates = [
                 parse_path(p) for p in listed
                 if p.endswith(".json")
                 and not any(part.startswith(".") for part in p.split("/"))
+                and _supplies_values(tuple(p.split("/")))
             ]
             by_item = _sidecar_chains(
                 [name.parsed for name, _ in self.open.values()],
@@ -1676,6 +1788,7 @@ class _Selection:
                 if (
                     name.item == path and name.extension == ".json"
                     and name.suffix is not None
+                    and name.kind in _VALUE_KINDS
                 ):
                     chain = (path, *chain)   # a sidecar is its own first
                 self.chains[path] = chain
@@ -1832,23 +1945,24 @@ def _descend(
     """Whether a walk lists directory `name` of the directory `parts`.
 
     `parts` is the relative path of the directory being listed (`()` at
-    the root). A folder `select` would consider no file of is left out:
-    a hidden folder, a top-level folder that is not a subject, `phenotype`
-    or one of `settings.folders`, and a folder `.bidsignore` names. So is a
-    subject folder, or a session folder in one, below which the filter
-    cannot match (`could_match`): BIDS names every file under
-    `sub-<label>/` with that label, so a name that contradicts its folder
-    is not valid BIDS, and may be missed. Nothing else depends on the files
-    of a folder left out: a file's sidecars are in its own folder or above.
-    The folders left out are recorded in `state.pruned`.
+    the root). A folder `select` would consider no file of is left out: a
+    hidden folder, an optional top-level folder not in `settings.folders`
+    (see `_ignored`), and a folder `.bidsignore` names (but in
+    `phenotype/`, whose files are dataset-level files). So is a subject
+    folder, or a session folder in one, below which the filter cannot match
+    (`could_match`): BIDS names every file under `sub-<label>/` with that
+    label, so a name that contradicts its folder is not valid BIDS, and may
+    be missed. Without association, nothing else depends on the files of a
+    folder left out, since a file's sidecars are in its own folder or
+    above, so a pruned folder never needs listing again; the association of
+    #86 may (see `_Plan.unsure`). The folders left out are recorded in
+    `state.pruned`.
     """
     if parts and data_directory((*parts, name)) is not None:
         return True  # inside a data directory, every file is kept with it
     if name.startswith("."):
         return False
-    if not parts and not name.startswith("sub-") and not (
-        name == "phenotype" or name in settings.folders
-    ):
+    if not parts and name in OPTIONAL_FOLDERS and name not in settings.folders:
         return False
     rel = "/".join((*parts, name))
     by_label = (
@@ -1860,7 +1974,10 @@ def _descend(
         state.pruned.append(rel)
         return False
     ignore = state.ignore
-    if ignore is not None and rel != "phenotype" and ignore.ignores(rel, True):
+    if (
+        ignore is not None and (parts[:1] or (name,))[0] != "phenotype"
+        and ignore.ignores(rel, True)
+    ):
         state.pruned.append(rel)
         return False
     return True
@@ -2021,7 +2138,7 @@ class _Plan:
 
     def _excluded(self, path: str) -> list[bool] | None:
         """Which filters' `exclude` names `path`; `None` when none does."""
-        if not self.excludes or path in _PROTECTED:
+        if not self.excludes:
             return None
         if path not in self._exclusions:
             hits = [bool(leaf.exclude and leaf.exclude(path))
@@ -2264,7 +2381,7 @@ def _classify(
             # top-level sidecar: T1w.json, task-rest_bold.json
             return "meta", name
         return "keep", None
-    # other top-level folders (e.g. "models/") are skipped
+    # other top-level folders (e.g. "models/") are skipped by `_Plan`
     return "skip", None
 
 
@@ -2856,10 +2973,10 @@ def _relative(path: object, root: object) -> str:
     if isinstance(path, str) and root is None:
         if path and not (
             path.startswith(("./", "/")) or path.endswith("/")
-            or "//" in path or "/./" in path or path == "."
+            or "//" in path or "/./" in path or path == "." or ":" in path
         ):
             return path         # already in its `/` form
-        return PurePosixPath(path).as_posix()
+        return PurePosixPath(_relative_text(path, path)).as_posix()
     if root is not None:
         if isinstance(root, str):
             root = BidsPath(root)
@@ -2874,4 +2991,20 @@ def _relative(path: object, root: object) -> str:
         else:
             path = path.relative_to(root)  # type: ignore[attr-defined]
     as_posix = getattr(path, "as_posix", None)
-    return PurePosixPath(as_posix() if as_posix else str(path)).as_posix()
+    text = as_posix() if as_posix else str(path)
+    if root is None:
+        _relative_text(text, path)
+    return PurePosixPath(text).as_posix()
+
+
+_ABSOLUTE = re.compile(r"^(?:/|[A-Za-z][\w+.-]*://|[A-Za-z]:[/\\])")
+
+
+def _relative_text(text: str, given: object) -> str:
+    """Refuse a path that is not relative (given without `root=`)."""
+    if _ABSOLUTE.match(text):
+        raise ValueError(
+            f"{given!r} is not relative to the dataset root: give the paths "
+            "relative to it, or the dataset root= they are under"
+        )
+    return text

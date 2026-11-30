@@ -307,7 +307,8 @@ def test_an_acq_tag_above_the_recordings(tmp_path, other_acq, applies):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="association: #86")
+@pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                   reason="association: #86")
 @pytest.mark.parametrize("other_acq, applies", [("X", False), ("Y", True)])
 def test_an_acq_tag_above_the_recordings_comes_along(other_acq, applies):
     shape = "sub-01/ses-1/sub-01_ses-1_acq-X_headshape.pos"
@@ -726,7 +727,8 @@ def _is_data(rel):
     return data, data and parsed.has_companions
 
 
-@pytest.mark.xfail(strict=True, reason="association: #86")
+@pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                   reason="association: #86")
 @pytest.mark.parametrize("seed", range(40))
 def test_companions_and_sidecars_are_what_the_filter_keeps(memory_store, seed):
     """For each data file, `companions` and `sidecars` together are exactly

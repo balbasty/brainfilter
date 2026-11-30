@@ -327,7 +327,8 @@ def test_an_ignored_nearest_sidecar_still_applies(inherit):
     assert sidecar not in _walks(BidsFilter(sub="01"), inherit)
 
 
-@pytest.mark.xfail(strict=True, reason="association: #86")
+@pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                   reason="association: #86")
 def test_an_ignored_sidecar_comes_along_with_its_data(inherit):
     _write(inherit, {**INHERIT, ".bidsignore": "sub-01/func/*.json\n"})
     kept = _rel(walk(BidsFilter(RepetitionTime=1), inherit, associated=True),
@@ -350,7 +351,8 @@ def test_ignored_tables_bvals_and_companions_are_not_selected(inherit):
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="association: #86")
+@pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                   reason="association: #86")
 def test_ignored_tables_bvals_and_companions_still_come_along(inherit):
     _write(inherit, {
         **INHERIT, ".bidsignore": "*.tsv\n*.tsv.gz\n*.bval\n*.bvec\n",

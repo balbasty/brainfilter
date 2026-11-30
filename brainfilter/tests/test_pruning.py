@@ -229,7 +229,8 @@ TAGGED = {
 }
 
 
-@pytest.mark.xfail(strict=True, reason="association: #86")
+@pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                   reason="association: #86")
 @pytest.mark.parametrize("acq", ["a", "b"])
 def test_a_pruned_folder_is_listed_when_an_acq_tag_depends_on_it(
     store, listed_dirs, acq
