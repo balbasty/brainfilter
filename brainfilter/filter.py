@@ -164,6 +164,7 @@ anchored.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import pathlib
 import re
@@ -177,6 +178,7 @@ from bagof.paths import AsyncPath, Path, PurePath
 
 from brainfilter._family import in_family
 from brainfilter._names import (
+    COMPANION_SUFFIXES,
     DATASET_FILES,
     DATATYPES,
     DIRECTORY_EXTENSIONS,
@@ -2132,21 +2134,21 @@ def _in(directory: str, name: str) -> str:
     return f"{directory}/{name}" if directory else name
 
 
-def _subject_folders(parts: tuple[str, ...]) -> tuple[str | None, str | None]:
+def _subject_folders(path: str, root: str) -> tuple[str | None, str | None]:
     """Return the subject and session folders a file is in, or `None`.
 
-    The `sub-<label>/` folder at the top of its dataset (below each
-    `derivatives/<pipeline>/`), and the `ses-<label>/` folder directly in
-    it, as relative paths: those that hold its `sessions.tsv` and
-    `scans.tsv`.
+    The `sub-<label>/` folder at the top of the file's dataset (`root`, its
+    nearest dataset root), and the `ses-<label>/` folder directly in it, as
+    relative paths: those that hold its `sessions.tsv` and `scans.tsv`. A
+    file of a dataset rooted below its subject folder has none.
     """
-    depth = _root_depth(parts)
-    folders = parts[depth:-1]
+    below = path[len(root) + 1:] if root else path
+    folders = below.split("/")[:-1]
     if not folders or not _is_entity_directory(folders[0], "sub"):
         return None, None
-    subject = "/".join(parts[:depth + 1])
+    subject = _in(root, folders[0])
     if len(folders) > 1 and _is_entity_directory(folders[1], "ses"):
-        return subject, "/".join(parts[:depth + 2])
+        return subject, f"{subject}/{folders[1]}"
     return subject, None
 
 
@@ -2163,6 +2165,25 @@ def _scans_table(subject: str, session: str | None) -> str:
     return f"{session}/{label}_{session.rpartition('/')[2]}_scans.tsv"
 
 
+# The entities that may be on a file that applies to another without being
+# on that one: the `space` and `recording` of a companion, and an `acq` that
+# is not compared (see `applies_to`). They are left out of `_key`.
+_LOOSE_ENTITIES = frozenset({"space", "recording", "acq"})
+
+
+def _key(entities: Mapping[str, str]) -> frozenset:
+    """Return the entities a file applying to another must share with it.
+
+    As `(key, label)` pairs, an index entity's label as a number (see
+    `same_label`), but those of `_LOOSE_ENTITIES`. A file `m` applies to a
+    file `d` (`applies_to`) only if `_key(m)` is a subset of `_key(d)`.
+    """
+    return frozenset(
+        (k, index_value(v) if k in INDEX_ENTITIES else v)
+        for k, v in entities.items() if k not in _LOOSE_ENTITIES
+    )
+
+
 class _Association:
     """The files associated with the matched ones (`associated=`).
 
@@ -2177,17 +2198,27 @@ class _Association:
       at every level up to its dataset root (`path.sidecars`);
     - a `data` file brings its companions, as `path.companions` finds them
       (a `scans.tsv` or `sessions.tsv` that applies to it among them), the
-      images of its group (see `_GROUPS`), the `scans.tsv` of its session
-      and the `sessions.tsv` of its subject (see `_subject_folders`), and
-      the `participants.tsv` of its datasets;
+      images of its group (see `_GROUPS`), the other parts of a recording
+      in several files (the same name with another extension, of kind
+      `data`: the `.vmrk` and `.eeg` of a `.vhdr`), the `scans.tsv` of its
+      session and the `sessions.tsv` of its subject (see
+      `_subject_folders`), and the `participants.tsv` of its datasets;
     - a `companion`, or a `table` but a `participants.tsv`, brings the
       `sessions.tsv` of its subject, not a `scans.tsv`;
     - a file of any kind brings the `dataset` files of its datasets.
 
+    A file inside a directory recording brings what the recording brings.
     The datasets of a file are its dataset root and each root above it, up
     to the listing root. A file is added when its kind is one of `kinds`; a
     file that is not added brings nothing. Nothing is read: the names
     decide.
+
+    The files that may be added are indexed by directory and by `_key`, so
+    that a file is compared with those that may apply to it alone, and an
+    added file leaves the index: the time grows with the number of files,
+    not with its square in a crowded directory. A file inside a directory
+    recording is never added (nothing is associated with it), so it is not
+    indexed.
 
     `unsure` is then the `acq`-tagged files (a `photo`, `headshape` or
     `markers`) that came along with a recording without its `acq` label
@@ -2203,7 +2234,9 @@ class _Association:
         self.scopes = scopes
         self.kinds = kinds
         self.unsure: set[str] = set()
-        self._by_dir: dict[str, list[_Name]] = {}
+        # directory -> `_key` -> the files that may still be added, by path
+        self._index: dict[str, dict[frozenset, dict[str, _Name]]] = {}
+        self._keys: dict[str, frozenset] = {}
         self._required: dict[str, bool] = {}
         self._recordings: dict[str, list[ParsedPath]] | None = None
         self._datasets: dict[str, list[_Name]] | None = None
@@ -2211,11 +2244,13 @@ class _Association:
     def run(self, matched: Iterable[str]) -> set[str]:
         """Return the matched paths and the files associated with them."""
         result = set(matched)
-        # The files that may still be added, by the directory of their item.
         pending = 0
         for path, name in self.names.items():
-            if path not in result:
-                self._by_dir.setdefault(name.folder, []).append(name)
+            if path not in result and path == name.item:
+                key = self._keys[path] = _key(name.parsed.entities)
+                self._index.setdefault(name.folder, {}).setdefault(
+                    key, {}
+                )[path] = name
                 pending += 1
         queue = sorted(result, reverse=True)
         done: set[str] = set()
@@ -2224,52 +2259,88 @@ class _Association:
             if x.item in done:
                 continue        # another file of the same directory recording
             done.add(x.item)
-            for m, unsure in self._related(x, result):
-                if m.path in result or m.kind not in self.kinds:
-                    continue
-                result.add(m.path)
-                queue.append(m.path)
+            for m, unsure in self._related(x):
+                if not self._drop(m):
+                    continue        # added, or never to be
                 pending -= 1
-                if unsure:
-                    self.unsure.add(m.path)
+                if m.kind in self.kinds:
+                    result.add(m.path)
+                    queue.append(m.path)
+                    if unsure:
+                        self.unsure.add(m.path)
         return result
 
-    def _related(
-        self, x: _Name, result: set[str],
-    ) -> Iterator[tuple[_Name, bool]]:
+    def _drop(self, m: _Name) -> bool:
+        """Take a file out of the index, to be added or never; whether it was in.
+
+        A file is out of the index when it is matched, added already, of a
+        kind not asked for, or inside a directory recording.
+        """
+        key = self._keys.get(m.path)
+        if key is None:
+            return False
+        bucket = self._index[m.folder][key]
+        return bucket.pop(m.path, None) is not None
+
+    def _candidates(
+        self, directory: str, key: frozenset,
+    ) -> Iterator[_Name]:
+        """Yield the files of `directory` whose `_key` is a subset of `key`.
+
+        It looks up each subset of `key`, or tests each `_key` of the
+        directory, whichever is fewer.
+        """
+        keys = self._index.get(directory)
+        if not keys:
+            return
+        if len(keys) <= 1 << len(key):
+            subsets = [k for k in keys if k <= key]
+        else:
+            items = list(key)
+            subsets = [
+                frozenset(chosen) for n in range(len(items) + 1)
+                for chosen in itertools.combinations(items, n)
+            ]
+        for subset in subsets:
+            bucket = keys.get(subset)
+            if bucket:
+                yield from list(bucket.values())
+
+    def _related(self, x: _Name) -> Iterator[tuple[_Name, bool]]:
         """Yield the files `x` brings, with whether `acq_required` decided it.
 
-        Some may be in `result` already.
+        Some may have been added already.
         """
         d = x.parsed
         kind = x.kind
         scopes = self.scopes
-        dirs, _ = scopes.scope(x.folder)
-        by_dir = self._by_dir
+        dirs, root = scopes.scope(x.folder)
+        key = _key(d.entities)
         if kind != "sidecar":
             for directory in dirs:
-                for m in by_dir.get(directory, ()):
+                for m in self._candidates(directory, key):
                     mp = m.parsed
                     if (
-                        mp.extension == ".json" and mp.suffix is not None
-                        and m.path not in result and mp.item != d.item
+                        mp.suffix == d.suffix and mp.extension == ".json"
+                        and mp.suffix is not None and mp.item != d.item
                         and scopes.applies_to(mp, d, companions=False)
                         and m.kind in _VALUE_KINDS
                     ):
                         yield m, False
-        roots = scopes.roots_of(x.folder)
-        if kind == "data" and d.has_companions:
-            yield from self._companions(d, dirs, result)
+        if kind == "data":
+            if d.has_companions:
+                yield from self._companions(d, dirs, key)
             if x.path == d.item:
-                yield from self._group(d, result)
+                yield from self._group(x, key)
         if kind in ("data", "companion") or (
             kind == "table" and x.parts[-1] != _PARTICIPANTS
         ):
-            subject, session = _subject_folders(x.parts)
+            subject, session = _subject_folders(x.path, root or "")
             if subject is not None:
                 if kind == "data":
                     yield from self._named(_scans_table(subject, session))
                 yield from self._named(_sessions_table(subject))
+        roots = scopes.roots_of(x.folder)
         if kind == "data":
             for root in roots:
                 yield from self._named(_in(root, _PARTICIPANTS))
@@ -2286,7 +2357,7 @@ class _Association:
             yield m, False
 
     def _companions(
-        self, d: ParsedPath, dirs: tuple[str, ...], result: set[str],
+        self, d: ParsedPath, dirs: tuple[str, ...], key: frozenset,
     ) -> Iterator[tuple[_Name, bool]]:
         """Yield the companions of recording `d`, as `path.companions` finds them.
 
@@ -2298,10 +2369,12 @@ class _Association:
         """
         scopes = self.scopes
         for directory in dirs:
-            for m in self._by_dir.get(directory, ()):
+            for m in self._candidates(directory, key):
                 mp = m.parsed
                 suffix, extension = mp.suffix, mp.extension
-                if suffix is None or m.path in result or mp.item == d.item:
+                if suffix is None or mp.item == d.item or (
+                    suffix != d.suffix and suffix not in COMPANION_SUFFIXES
+                ):
                     continue
                 if is_metadata(suffix, extension):
                     if extension == ".json" and suffix == d.suffix:
@@ -2319,26 +2392,30 @@ class _Association:
                 ):
                     yield m, True
 
-    def _group(
-        self, d: ParsedPath, result: set[str],
-    ) -> Iterator[tuple[_Name, bool]]:
-        """Yield the images of the group of recording `d` (see `_GROUPS`).
+    def _group(self, x: _Name, key: frozenset) -> Iterator[tuple[_Name, bool]]:
+        """Yield the other data files of the recording or group of `x`.
 
-        The images of its directory with the same entities (index entities
-        compared by number) and a suffix of its group, as
-        `path.companion("sbref")` finds them.
+        The files of its directory with the same entities (index entities
+        compared by number): the images of its group (see `_GROUPS`), as
+        `path.companion("sbref")` finds them, and the other parts of a
+        recording in several files, with its name and another extension,
+        of kind `data`.
         """
-        images = _GROUPS.get(d.suffix)  # type: ignore[arg-type]
-        if not images:
-            return
+        d = x.parsed
+        images = _GROUPS.get(d.suffix, ())  # type: ignore[arg-type]
+        bucket = self._index.get(x.folder, {}).get(key)
         own = d.entities
-        for m in self._by_dir.get(_folder(d), ()):
+        for m in list(bucket.values()) if bucket else ():
             mp = m.parsed
-            if (
-                mp.suffix in images and mp.extension in IMAGE_EXTENSIONS
-                and m.path == mp.item and m.path not in result
-                and mp.entities.keys() == own.keys()
-                and all(same_label(k, v, own[k]) for k, v in mp.entities.items())
+            if mp.entities.keys() != own.keys() or not all(
+                same_label(k, v, own[k]) for k, v in mp.entities.items()
+            ):
+                continue
+            if mp.suffix in images and mp.extension in IMAGE_EXTENSIONS:
+                yield m, False
+            elif (
+                mp.suffix == d.suffix and mp.extension != d.extension
+                and m.kind == "data"
             ):
                 yield m, False
 
@@ -2421,6 +2498,7 @@ class _Scopes:
     def __init__(self, rooted: bool = False) -> None:
         self.roots: set[str] = {""} if rooted else set()
         self._cache: dict[str, tuple[tuple[str, ...], str | None]] = {}
+        self._rerooted: dict[tuple[str, str], ParsedPath] = {}
 
     def note(self, path: str) -> None:
         """Record a listed file, if it is in or is the file of a dataset root."""
@@ -2471,8 +2549,19 @@ class _Scopes:
             return False
         if root:
             # Judged relative to the dataset root, as `path.sidecars` does.
-            meta, data = _rerooted(meta, root), _rerooted(data, root)
+            meta, data = self.rerooted(meta, root), self.rerooted(data, root)
         return applies_by_name(meta, data, companions, acq)
+
+    def rerooted(self, name: ParsedPath, root: str) -> ParsedPath:
+        """Parse a path again, relative to a dataset root below the listing's.
+
+        Once per path and root.
+        """
+        key = (name.path, root)
+        parsed = self._rerooted.get(key)
+        if parsed is None:
+            parsed = self._rerooted[key] = parse_path(name.path[len(root) + 1:])
+        return parsed
 
     def roots_of(self, directory: str) -> list[str]:
         """Return the dataset roots `directory` is in, nearest first.
@@ -2495,11 +2584,6 @@ class _Scopes:
             for parent in self.scope(_folder(d))[0]:
                 by_dir.setdefault(parent, []).append(d)
         return by_dir
-
-
-def _rerooted(name: ParsedPath, root: str) -> ParsedPath:
-    """Parse a path again, relative to a dataset root below the listing's."""
-    return parse_path(name.path[len(root) + 1:])
 
 
 def _sidecar_chains(

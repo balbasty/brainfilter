@@ -726,12 +726,35 @@ def _is_data(rel):
 
 
 def _datasets(rel, listing):
-    """The dataset roots `rel` is in, as folders ("" for the top)."""
+    """The dataset roots `rel` is in, as folders ("" for the top), outermost
+    first: a folder with a `dataset_description.json`, and each leading
+    `derivatives/<pipeline>/` folder, with a description or without."""
     parts = rel.split("/")[:-1]
-    return [""] + [
-        "/".join(parts[:i]) for i in range(1, len(parts) + 1)
-        if "/".join([*parts[:i], "dataset_description.json"]) in listing
-    ]
+    roots = [""]
+    for i in range(1, len(parts) + 1):
+        folder = "/".join(parts[:i])
+        pipeline = i % 2 == 0 and all(
+            parts[j] == "derivatives" for j in range(0, i, 2)
+        )
+        if pipeline or f"{folder}/dataset_description.json" in listing:
+            roots.append(folder)
+    return roots
+
+
+def _with_derivatives(rng, listing):
+    """`listing`, with a derivative dataset and one nested in it, each with a
+    description or without, holding some of the raw files and top-level
+    files of their own."""
+    files = set(listing)
+    raw = [p for p in listing if p.startswith("sub-")]
+    for prefix in ("derivatives/prep/", "derivatives/prep/derivatives/qc/"):
+        if rng.random() < .6:
+            files |= {prefix + p for p in rng.sample(raw, min(len(raw), 15))}
+            for top in ("dataset_description.json", "README", "T1w.json",
+                        "task-rest_bold.json", "participants.tsv", "dwi.bval"):
+                if rng.random() < .5:
+                    files.add(prefix + top)
+    return sorted(files)
 
 
 def _brings(root, rel, listing):
@@ -739,9 +762,11 @@ def _brings(root, rel, listing):
     the rows of the table of section 4 of the spec."""
     path = root / rel
     kind = PureBidsPath(rel).kind
-    parts = rel.split("/")
-    sub = parts[0] if parts[0].startswith("sub-") and len(parts) > 1 else None
-    ses = parts[1] if sub and len(parts) > 2 and parts[1].startswith("ses-") else None
+    datasets = _datasets(rel, listing)
+    below = rel[len(datasets[-1]):].lstrip("/").split("/")
+    top = (datasets[-1] + "/").lstrip("/")
+    sub = below[0] if below[0].startswith("sub-") and len(below) > 1 else None
+    ses = below[1] if sub and len(below) > 2 and below[1].startswith("ses-") else None
     found = set()
     if kind != "sidecar":
         found |= set(_rel(path.sidecars, root))
@@ -751,15 +776,18 @@ def _brings(root, rel, listing):
             image = path.companion(name)
             if image is not None:
                 found.add(image.relative_to(root).as_posix())
+        # the other parts of a recording in several files
+        stem = rel.split(".")[0]
+        found |= {p for p in listing if p.split(".")[0] == stem
+                  and PureBidsPath(p).kind == "data"}
         if sub:
-            found.add(f"{sub}/{ses}/{sub}_{ses}_scans.tsv" if ses
-                      else f"{sub}/{sub}_scans.tsv")
-        found |= {f"{d}/participants.tsv".lstrip("/")
-                  for d in _datasets(rel, listing)}
+            found.add(f"{top}{sub}/{ses}/{sub}_{ses}_scans.tsv" if ses
+                      else f"{top}{sub}/{sub}_scans.tsv")
+        found |= {f"{d}/participants.tsv".lstrip("/") for d in datasets}
     if sub and (kind in ("data", "companion")
-                or kind == "table" and parts[-1] != "participants.tsv"):
-        found.add(f"{sub}/{sub}_sessions.tsv")
-    for d in _datasets(rel, listing):
+                or kind == "table" and below[-1] != "participants.tsv"):
+        found.add(f"{top}{sub}/{sub}_sessions.tsv")
+    for d in datasets:
         found |= {p for p in listing if p.rpartition("/")[0] == d
                   and PureBidsPath(p).kind == "dataset"}
     return found & set(listing)
@@ -773,8 +801,10 @@ def test_the_association_of_a_data_file_is_its_sidecars_and_companions(
     `companions`, the other rows of the table of section 4 of the spec, and
     what those bring in turn: what the path API finds, from the names alone.
     """
-    listing = sorted({*_random_dataset(random.Random(seed)),
-                      "dataset_description.json"})
+    rng = random.Random(seed)
+    listing = _with_derivatives(rng, sorted({
+        *_random_dataset(rng), "dataset_description.json",
+    }))
     _write(BidsPath(str(tmp_path)), dict.fromkeys(listing, b""))
     root = BidsPath(str(tmp_path))
     for rel in listing:
@@ -786,7 +816,7 @@ def test_the_association_of_a_data_file_is_its_sidecars_and_companions(
         if PureBidsPath(rel).kind != "data":
             continue
         only = BidsFilter(include=re.compile(f"^{re.escape(rel)}$"),
-                          associated=True)
+                          associated=True, folders="derivatives")
         selected = set(only.select(listing))
         assert rel in selected
         # the sidecars and companions of the data file come along
