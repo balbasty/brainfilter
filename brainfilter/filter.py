@@ -3510,8 +3510,8 @@ def _relative(path: object, root: object) -> str:
                 # not under `root`, or on another store than it (a local
                 # string and a `memory://` root)
                 if text.startswith("/") or "://" in text:
-                    if isinstance(error, ValueError):
-                        raise
+                    # pathlib raises TypeError (< 3.14) or ValueError
+                    # (3.14) with its own message: give ours in both cases
                     raise ValueError(
                         f"{text!r} is not under the dataset root {root}"
                     ) from error
