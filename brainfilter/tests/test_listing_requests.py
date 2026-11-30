@@ -481,3 +481,62 @@ def test_a_virtual_path_asks_its_cache(store, kept_root):
     assert not run(unlisted.exists()) and not run((root / "sub-02").is_dir())
     assert run((root / "sub-01").is_dir())
     assert store == []
+
+
+def test_m6_a_write_that_failed_keeps_the_cache(store, kept_root):
+    cls, run = kept_root
+    root = cls(URL, mode="w").with_filter(BidsFilter(sub="01", associated=True))
+    run(root.rglob("*"))
+    with pytest.raises(FileNotFoundError):
+        run((root / "sub-01/anat/nope.nii.gz").unlink())
+    with pytest.raises(FileExistsError):
+        run((root / "sub-01").mkdir())
+    store.clear()
+    run(root.rglob("*"))
+    assert store == []
+
+
+def test_m6_a_file_renamed_or_copied_keeps_the_cache(store, kept_root):
+    cls, run = kept_root
+    root = cls(URL, mode="w").with_filter(
+        BidsFilter(sub="01", suffix="T1w", associated={"sidecar"})
+    )
+    run(root.rglob("*"))
+    old = root / "sub-01/anat/sub-01_T1w.json"
+    run(old.rename(root / "sub-01/anat/sub-01_acq-r_T1w.json"))
+    run((root / "sub-01/anat/sub-01_acq-r_T1w.json").copy(
+        str(BidsPath(URL) / "sub-01/anat/sub-01_acq-c_T1w.json")
+    ))
+    store.clear()
+    kept = [p.relative_to(BidsPath(URL)).as_posix() for p in run(root.rglob("*"))]
+    assert store == []
+    assert "sub-01/anat/sub-01_acq-r_T1w.json" in kept
+    assert "sub-01/anat/sub-01_acq-c_T1w.json" in kept
+    assert "sub-01/anat/sub-01_T1w.json" not in kept
+
+
+def test_listed_files_holds_a_block_with_no_request(store):
+    root = BidsPath(URL, mode="w").with_filter(
+        BidsFilter(sub="01", associated=True)
+    )
+    root._listed_files()
+    new = "sub-01/anat/sub-01_acq-n_T1w.json"
+    with root:
+        (root / new).write({"A": 1})
+        store.clear()
+        files = [
+            p.relative_to(BidsPath(URL)).as_posix() for p in root._listed_files()
+        ]
+        assert store == []
+    assert new in files
+    # the streaming listing too, from its walk (no folder holding a file of
+    # the block is listed whole)
+    streaming = BidsPath(URL, mode="w").with_filter(BidsFilter(sub="01"))
+    with streaming:
+        (streaming / new).write({"A": 2})
+        store.clear()
+        files = [
+            p.relative_to(BidsPath(URL)).as_posix()
+            for p in streaming._listed_files()
+        ]
+    assert new in files

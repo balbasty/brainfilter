@@ -339,6 +339,22 @@ def writing_through() -> Iterator[None]:
         _WRITING_THROUGH.reset(token)
 
 
+# Whether this context is in `write_file`, which tells of the file it
+# writes once (see `writing_file`).
+_WRITING_FILE: ContextVar[bool] = ContextVar(
+    "brainfilter_writing_file", default=False
+)
+
+
+def writing_file() -> bool:
+    """Whether this context is writing a file with `write_file`.
+
+    The path members it calls (`mkdir`, `staged`, the stage's writes) are
+    not told of to the listeners: `write_file` tells of the file, once.
+    """
+    return _WRITING_FILE.get()
+
+
 def in_block(tx: _TransactionBase) -> bool:
     """Whether this context is inside `tx`'s block, and `tx` is open."""
     return tx._state == _OPEN and tx in _ACTIVE.get()
@@ -384,6 +400,20 @@ def pending_names(directory: object) -> set[str]:
         if tx._state == _OPEN:
             names |= tx._buffer.names_in(directory)
     return names
+
+
+def held_text(path: object) -> str | None:
+    """Return the text of the file at `path` as a block open here holds it.
+
+    `None` when no block open in this context holds it with content.
+    """
+    tx = active_for(path)
+    if tx is None:
+        return None
+    entry = tx._buffer.get(path)
+    if entry is None or entry.absent():
+        return None
+    return _content.dump(entry.kind, entry.content)
 
 
 def pending_tree(top: object) -> dict[tuple[str, ...], dict[str, bool]]:
@@ -439,10 +469,12 @@ _changes = 0
 _LISTENERS: dict[tuple, weakref.WeakSet] = {}
 _UNPLACED: weakref.WeakSet = weakref.WeakSet()
 
-# The members that may move or remove a folder above the one a listener
-# watches, which every listener is told of.
+# The members that may move, remove or replace a folder above the one a
+# listener watches (a stage or a copy of a whole tree included), which
+# every listener is told of.
 _MOVES = frozenset({
     None, "rmdir", "rename", "replace", "move", "move_into", "symlink_to",
+    "staged", "upload_from", "copy", "copy_into", "download_to",
 })
 
 
@@ -485,6 +517,13 @@ def changed(
         listener.changed(path, member, target, places)
 
 
+def counted() -> None:
+    """Count one change, telling no listener: it changed no listing."""
+    global _changes
+    with _CHANGES_LOCK:
+        _changes += 1
+
+
 def listen(listener: object, top: object = None) -> None:
     """Tell `listener` of the changes `changed` counts, while it lives.
 
@@ -525,6 +564,23 @@ def place(path: object) -> tuple | None:
     except (AttributeError, OSError, TypeError, ValueError):
         return None
     return (scheme, *PurePosixPath(posixpath.normpath("/" + rest)).parts)
+
+
+# How many times a block has given a file content (an edit, or a file it
+# reads in): what a block holds differs from one count to the next.
+_edits = 0
+
+
+def edited() -> None:
+    """Count one edit a block holds (see `edits`)."""
+    global _edits
+    with _CHANGES_LOCK:
+        _edits += 1
+
+
+def edits() -> int:
+    """Return how many edits `edited` has counted so far."""
+    return _edits
 
 
 def changes() -> int:
@@ -820,6 +876,7 @@ class _Buffer:
                     missing=text is None,
                 )
                 self._index(location, entry)
+        edited()
         return entry
 
     def _index(self, location: tuple[str, Any], entry: _Entry) -> None:
@@ -1373,6 +1430,8 @@ def _unfiltered(path: Any) -> Any:  # noqa: ANN401
 def write_file(path: BidsPath, data: bytes) -> None:
     """Replace the file at `path` with `data`, in one step."""
     path = _unfiltered(path)
+    # The members it calls are not told of one by one: the file is, once.
+    token = _WRITING_FILE.set(True)
     try:
         parent = path.parent
         if not parent.exists():
@@ -1380,14 +1439,18 @@ def write_file(path: BidsPath, data: bytes) -> None:
         with path.staged() as staged:
             staged.write_bytes(data)
     except BaseException:
+        _WRITING_FILE.reset(token)
         changed(path)
         raise
+    _WRITING_FILE.reset(token)
     changed(path, "write_file")
 
 
 async def awrite_file(path: AsyncBidsPath, data: bytes) -> None:
     """Replace the file at `path` with `data`, in one step (a coroutine)."""
     path = _unfiltered(path)
+    # The members it calls are not told of one by one: the file is, once.
+    token = _WRITING_FILE.set(True)
     try:
         parent = path.parent
         if not await parent.exists():
@@ -1395,8 +1458,10 @@ async def awrite_file(path: AsyncBidsPath, data: bytes) -> None:
         async with path.staged() as staged:
             await staged.write_bytes(data)
     except BaseException:
+        _WRITING_FILE.reset(token)
         changed(path)
         raise
+    _WRITING_FILE.reset(token)
     changed(path, "write_file")
 
 

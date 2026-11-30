@@ -13,9 +13,11 @@ from __future__ import annotations
 import asyncio
 import copy
 import os
+import posixpath
 import threading
 import weakref
 from collections.abc import AsyncIterator, Callable, Iterator
+from pathlib import PurePath, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from bagof.paths import AsyncPath as _AsyncPath
@@ -79,8 +81,13 @@ class _Filtered:
         self.refresh = False
         # Where the root is, to tell the changes below it (`changed`).
         self.place: tuple | None = None
-        # What `would_list` found, at a version: `(version, {rel: bool})`.
-        self.memo: tuple[int, dict[str, bool]] = (-1, {})
+        # What `would_list` found, for the view it asked: `(view, {rel: bool})`.
+        self.memo: tuple[Any, dict[str, bool]] = (None, {})
+        # The files written (a path) or removed (`None`) since the cache
+        # was made, by path below the root (see `view`).
+        self.journal: dict[str, Any] = {}
+        # The last selection with the files of a block (see `_overlaid`).
+        self.overlays: dict[tuple, Any] = {}
         # Whether the paths are of the async family.
         self._async = _is_async(anchor)
         # How many changes were noted (see `transaction.changed`).
@@ -179,8 +186,10 @@ class _Filtered:
         that is one (asked one at a time), else the anchor. `.bidsignore`
         and `participants.tsv` are read from it, as the listing tells.
         Return the anchor's listing, by its parts below the root, for the
-        listing that asked (empty once prepared). The facts are read again
-        when brainfilter writes one of those files.
+        listing that asked (empty once prepared), with the version it was
+        made at (a selection made later uses it only if no change was noted
+        since: see `view`). The facts are read again when brainfilter
+        writes one of those files.
         """
         if self.facts is not None and not self.refresh:
             return {}
@@ -207,7 +216,7 @@ class _Filtered:
             root = self._root_from(listing)
         if root is None:
             root = self.anchor
-            for parent in self.anchor.parents:
+            for parent in _probes(self.anchor):
                 if _is_pipeline(parent) or TreeMixin._has_description(parent):
                     root = parent
                     break
@@ -250,7 +259,7 @@ class _Filtered:
             root = self._root_from(listing)
         if root is None:
             root = self.anchor
-            for parent in self.anchor.parents:
+            for parent in _probes(self.anchor):
                 if _is_pipeline(parent) or (
                     await AsyncTreeMixin._has_description(parent)
                 ):
@@ -314,7 +323,11 @@ class _Filtered:
             self.refresh = self.version != version
         listen(self, root)
         at = _below(self.anchor, root)
-        return {} if listing is None or at is None else {at: listing}
+        known = _Known()
+        known.version = version
+        if listing is not None and at is not None:
+            known[at] = listing
+        return known
 
     def alock(self) -> asyncio.Lock:
         """Return the lock of this event loop for the builds (async)."""
@@ -384,74 +397,149 @@ class _Filtered:
         return state
 
     # -- the cache of a selection --------------------------------------------
-    def view(self, state: _Walk, known: dict | None = None) -> _Cache:
+    def view(
+        self, state: _Walk, known: dict | None = None, overlay: bool = True,
+    ) -> _Cache:
         """Return the selection a cached listing shows (sync).
 
         The cache, made once (see `filter._selected`), made again from its
-        listing when files were written since, and listed again when the
-        store changed in a way only a walk tells (see `changed`). The files
-        of the blocks open here (`state.pending`) are added on top, in a
-        copy (see `filter._overlay`).
+        listing and the files written since (see `_journaled`), and listed
+        again when the store changed in a way only a walk tells (see
+        `changed`). An installed cache is never changed: a listing that
+        reads one sees it as it was. The files of the blocks open here
+        (`state.pending`) are added on top, in a copy (see `_overlaid`).
         """
-        from brainfilter.filter import _overlay, _selected, _settle
+        from brainfilter.filter import _selected, _settle
 
         cache = self._fresh()
         if cache is None:
             with self.build_lock:
                 cache = self._fresh()
                 if cache is None:
-                    known = {**(known or {}), **self._prepare()}
-                    with self.lock:
-                        version, cache = self.version, self.cache
-                        again = None if cache is None or cache.stale else (
-                            cache.copy()
-                        )
-                    cache = (
-                        _selected(self, known) if again is None
-                        else _settle(self, again)
-                    )
+                    fresh = self._prepare()
+                    version, cache, journal = self._snapshot()
+                    listings = _current(version, known, fresh)
+                    if cache is None or cache.stale:
+                        cache = _selected(self, listings)
+                    else:
+                        cache = _settle(self, self._journaled(cache, journal))
                     self._install(cache, version)
-        if state.pending or state.subjects is not self.facts.subjects:
-            return _overlay(self, cache, state)
-        return cache
+        return self._overlaid(cache, state) if overlay else cache
 
-    async def aview(self, state: _Walk, known: dict | None = None) -> _Cache:
+    async def aview(
+        self, state: _Walk, known: dict | None = None, overlay: bool = True,
+    ) -> _Cache:
         """Return the selection a cached listing shows (see `view`)."""
-        from brainfilter.filter import _aoverlay, _aselected, _asettle
+        from brainfilter.filter import _aselected, _asettle
 
         cache = self._fresh()
         if cache is None:
             async with self.alock():
                 cache = self._fresh()
                 if cache is None:
-                    known = {**(known or {}), **(await self._aprepare())}
-                    with self.lock:
-                        version, cache = self.version, self.cache
-                        again = None if cache is None or cache.stale else (
-                            cache.copy()
+                    fresh = await self._aprepare()
+                    version, cache, journal = self._snapshot()
+                    listings = _current(version, known, fresh)
+                    if cache is None or cache.stale:
+                        cache = await _aselected(self, listings)
+                    else:
+                        cache = await _asettle(
+                            self, self._journaled(cache, journal)
                         )
-                    cache = await (
-                        _aselected(self, known) if again is None
-                        else _asettle(self, again)
-                    )
                     self._install(cache, version)
-        if state.pending or state.subjects is not self.facts.subjects:
-            return await _aoverlay(self, cache, state)
-        return cache
+        return await self._aoverlaid(cache, state) if overlay else cache
+
+    def _snapshot(self) -> tuple[int, _Cache | None, dict]:
+        """Return the version, the cache and the files written since it."""
+        with self.lock:
+            return self.version, self.cache, dict(self.journal)
+
+    def _journaled(self, cache: _Cache, journal: dict) -> _Cache:
+        """Return a copy of `cache` with the files written or removed since.
+
+        A file written in a folder a listing would not show (ruled out by
+        the filter, hidden, ...) is left out, as a walk would leave it; the
+        folders above one it shows are shown.
+        """
+        again = cache.copy()
+        state = self.facts_state()
+        for rel, path in journal.items():
+            parts = tuple(rel.split("/"))
+            again.contents.pop(rel, None)
+            if path is None or not self.visible(parts[:-1], state):
+                again.found.pop(rel, None)
+                continue
+            again.found[rel] = path
+            for depth in range(1, len(parts)):
+                again.dirs.setdefault(parts[:depth], None)
+        return again
+
+    def _overlaid(self, cache: _Cache, state: _Walk) -> _Cache:
+        """Return `cache` with the files of the blocks open here (sync)."""
+        from brainfilter.filter import _overlay
+
+        key = self._overlay_key(cache, state)
+        if key is None:
+            return cache
+        memo = self.overlays.get(key)
+        if memo is None:
+            memo = self.overlays[key] = _overlay(self, cache, state)
+        return memo
+
+    async def _aoverlaid(self, cache: _Cache, state: _Walk) -> _Cache:
+        """Return `cache` with the files of the blocks open here (async)."""
+        from brainfilter.filter import _aoverlay
+
+        key = self._overlay_key(cache, state)
+        if key is None:
+            return cache
+        memo = self.overlays.get(key)
+        if memo is None:
+            memo = self.overlays[key] = await _aoverlay(self, cache, state)
+        return memo
+
+    def _overlay_key(self, cache: _Cache, state: _Walk) -> tuple | None:
+        """Return what an overlay of the blocks open here depends on.
+
+        `None` when there is none to make. Otherwise the cache, the changes
+        noted, the edits of the blocks (see `transaction.edits`), and the
+        files they hold: an overlay is made again when one of these is not
+        what it was (the last one is kept).
+        """
+        from brainfilter.transaction import changes, edits
+
+        if not state.pending and state.subjects is self.facts.subjects:
+            return None
+        held = frozenset(
+            (parts, name, is_dir)
+            for parts, names in state.pending.items()
+            for name, is_dir in names.items()
+        )
+        key = (id(cache), self.version, changes(), edits(), held)
+        if key not in self.overlays:
+            self.overlays.clear()
+        return key
 
     def _fresh(self) -> _Cache | None:
         """Return the cache if it holds the selection as it is, else `None`."""
         with self.lock:
             cache = self.cache
-            if cache is None or cache.stale or cache.dirty or self.refresh:
+            if (
+                cache is None or cache.stale or self.journal or self.refresh
+            ):
                 return None
             return cache
 
     def _install(self, cache: _Cache, version: int) -> None:
-        """Keep a cache made since `version`, if no change was noted meanwhile."""
+        """Keep a cache made since `version`, if no change was noted meanwhile.
+
+        It then holds every file written until then: the journal is
+        emptied.
+        """
         with self.lock:
             if self.version == version:
                 self.cache = cache
+                self.journal.clear()
 
     # -- what brainfilter changes ---------------------------------------------
     def changed(
@@ -482,23 +570,45 @@ class _Filtered:
             else where[len(top):]
             for where in places
         )
+        source = at
         if member in _TARGET_ONLY:
             at = None           # the path is read, not changed
         if at is None and into is None:
             if path is None and target is None:
                 self._stale(True)
-            elif member not in _TARGET_ONLY and places[0] is not None and (
-                top[:len(places[0])] == places[0]
+                return
+            for where, changes in (
+                (places[0], member not in _TARGET_ONLY), (places[1], True),
             ):
-                # a folder above the root, moved or removed
-                self._stale(True)
+                if changes and where is not None and top[:len(where)] == where:
+                    # a folder at or above the root, moved, removed, replaced
+                    self._stale(True)
+                    return
             return
         if member in _NO_CHANGE:
             return
         if member in _FILE_MEMBERS and at and into is None:
             self._file(at, member != "unlink")
             return
+        if member in _REPLACES and at and into is None and self._is_file(at):
+            self._file(at, True)
+            return
+        if member in _MOVES_FILE and source and self._is_file(source):
+            # a file moved (or copied) to another file
+            if member not in _TARGET_ONLY:
+                self._file(source, False)
+            if into:
+                self._file(into, True)
+            return
         self._stale(False)
+
+    def _is_file(self, parts: tuple[str, ...]) -> bool:
+        """Whether the cache knows `parts` as a file, as written since."""
+        rel = "/".join(parts)
+        with self.lock:
+            if rel in self.journal:
+                return self.journal[rel] is not None
+            return self.cache is not None and rel in self.cache.found
 
     # -- virtual paths -------------------------------------------------------
     def listed(self, path: object) -> str | bool | None:
@@ -515,7 +625,12 @@ class _Filtered:
             return False
         if where == "above" or not at:
             return None
-        return _shows(self.view(self.state(), known), at)
+        state = self.state()
+        cache = self.view(state, known, overlay=False)
+        shown = self._shows_now(cache, state, at)
+        if shown is None:
+            shown = _shows(self._overlaid(cache, state), at)
+        return shown
 
     async def alisted(self, path: object) -> str | bool | None:
         """Return what a virtual listing shows `path` as (see `listed`)."""
@@ -525,7 +640,36 @@ class _Filtered:
             return False
         if where == "above" or not at:
             return None
-        return _shows(await self.aview(await self.astate(), known), at)
+        state = await self.astate()
+        cache = await self.aview(state, known, overlay=False)
+        shown = self._shows_now(cache, state, at)
+        if shown is None:
+            shown = _shows(await self._aoverlaid(cache, state), at)
+        return shown
+
+    def _shows_now(
+        self, cache: _Cache, state: _Walk, at: tuple[str, ...],
+    ) -> str | bool | None:
+        """Return `listed` from the cache and the name, or `None` if a selection tells.
+
+        Without a block open here, the cache tells. With one, a folder it
+        shows (or a block holds) is shown by the cheap rule, and a file
+        there (on the store or in a block) whose name the filter keeps is
+        shown, without making the selection again.
+        """
+        from brainfilter.filter import _verdict
+
+        if not state.pending and state.subjects is self.facts.subjects:
+            return _shows(cache, at)
+        held = state.pending.get(at[:-1], {}).get(at[-1])
+        if held or at in cache.dirs:
+            return "dir" if self.visible(at, state) else False
+        rel = "/".join(at)
+        if (held is False or rel in cache.found) and self.visible(
+            at[:-1], state
+        ) and _verdict(self.filter, self.settings, rel, state) is True:
+            return "file"
+        return None
 
     def folder(self, path: object) -> bool:
         """Whether a virtual listing shows `path` as a folder."""
@@ -581,13 +725,16 @@ class _Filtered:
     def would_list(self, path: object, is_dir: bool | None = None) -> bool:
         """Whether a virtual listing would show `path`, were it written.
 
-        A folder (`is_dir`, or one the listing shows) by the cheap rule of
-        `could_match` (see `visible`). A file the listing shows, or whose
-        name the filter keeps; else, when association or a sidecar decides,
-        if the selection made again with it keeps it (a new JSON file with
-        no content), which is remembered until the next change. The folders
-        above the root, and the root, are there. On the async family (the
-        sync `staged()`), nothing is read: see `_would_list_now`.
+        `is_dir` says whether `path` is a folder (`None`: as the listing
+        knows it). A folder by the cheap rule of `could_match` (see
+        `visible`). A file in a folder a listing shows, when the listing
+        shows it or the filter keeps its name; else, when association or a
+        sidecar decides, if the selection made again with it keeps it (a
+        new JSON file with no content), which is remembered for the view it
+        was asked of. The name decides first, without the selection, when
+        it can. The folders above the root, and the root, are there. On the
+        async family (the sync `staged()`), nothing is read: see
+        `_would_list_now`.
         """
         if self._async:
             return self._would_list_now(path, is_dir)
@@ -598,6 +745,9 @@ class _Filtered:
         if where != "in" or not at:
             return where != "out"
         state = self.state()
+        answer = self._by_name(state, at, is_dir)
+        if answer is not None:
+            return answer
         view = self.view(state, known)
         answer = self._would(view, state, at, is_dir)
         if answer is None:
@@ -617,6 +767,9 @@ class _Filtered:
         if where != "in" or not at:
             return where != "out"
         state = await self.astate()
+        answer = self._by_name(state, at, is_dir)
+        if answer is not None:
+            return answer
         view = await self.aview(state, known)
         answer = self._would(view, state, at, is_dir)
         if answer is None:
@@ -625,15 +778,34 @@ class _Filtered:
             )
         return answer
 
+    def _by_name(
+        self, state: _Walk, at: tuple[str, ...], is_dir: bool | None,
+    ) -> bool | None:
+        """`would_list` from the name alone; `None` when the listing tells."""
+        from brainfilter.filter import _verdict
+
+        if is_dir:
+            return self.visible(at, state)
+        if not self.visible(at[:-1], state):
+            return False if is_dir is False else None
+        verdict = _verdict(self.filter, self.settings, "/".join(at), state)
+        if verdict is True:
+            return True
+        if is_dir is False and verdict is False and not self.settings.associated:
+            return False
+        return None
+
     def _would(
         self, view: _Cache, state: _Walk, at: tuple[str, ...],
         is_dir: bool | None,
     ) -> bool | None:
-        """`would_list` from what is known; `None` when the selection tells."""
+        """`would_list` from the listing; `None` when the selection tells."""
         from brainfilter.filter import _verdict
 
         if is_dir or (is_dir is None and at in view.dirs):
             return self.visible(at, state)
+        if not self.visible(at[:-1], state):
+            return False
         rel = "/".join(at)
         if rel in view.kept:
             return True
@@ -642,18 +814,27 @@ class _Filtered:
             return verdict
         with self.lock:
             memo = self.memo
-            if view is self.cache and memo[0] == self.version and rel in memo[1]:
+            if memo[0] is view and rel in memo[1]:
                 return memo[1][rel]
         return None
 
     def _remember(self, view: _Cache, at: tuple[str, ...], answer: bool) -> bool:
-        """Remember what the selection said of a file, until the next change."""
+        """Remember what the selection said of a file, for this view."""
         with self.lock:
-            if view is self.cache:
-                if self.memo[0] != self.version:
-                    self.memo = (self.version, {})
-                self.memo[1]["/".join(at)] = answer
+            if self.memo[0] is not view:
+                self.memo = (view, {})
+            self.memo[1]["/".join(at)] = answer
         return answer
+
+    def cached_folder(self, path: object) -> bool:
+        """Whether the cache knows `path` as a folder (nothing is read)."""
+        if self.root is None:
+            return False
+        at = _below(path, self.root)
+        cache = self.cache
+        return at is not None and (
+            not at or (cache is not None and at in cache.dirs)
+        )
 
     def _would_list_now(self, path: object, is_dir: bool | None) -> bool:
         """`would_list` without reading anything (the sync check of an async path).
@@ -674,6 +855,8 @@ class _Filtered:
             return True
         if is_dir:
             return self.filter.could_match(rel)
+        if len(at) > 1 and not self.filter.could_match("/".join(at[:-1])):
+            return False
         return bool(self.settings.associated) or (
             self.filter.matches(rel) is not False
         )
@@ -700,24 +883,68 @@ class _Filtered:
             if parts in cache.dirs:
                 # a folder: touched, or its mode changed
                 return
-            if present:
-                if rel not in cache.found:
-                    cache.found[rel] = self.root.joinpath(*parts)
-            else:
-                cache.found.pop(rel, None)
-            cache.contents.pop(rel, None)
-            cache.dirty = True
+            # The installed cache is never changed (a listing may be
+            # reading it): the next `view` makes a copy with the journal.
+            self.journal[rel] = (
+                cache.found.get(rel) or self.root.joinpath(*parts)
+                if present else None
+            )
 
 
 # The members after which a file is there (or, `unlink`, is not), and those
 # that change no listing (see `_Filtered.changed`).
 _FILE_MEMBERS = frozenset({
-    "write_text", "write_bytes", "open", "touch", "staged", "upload_from",
-    "hardlink_to", "unlink", "write_file",
+    "write_text", "write_bytes", "open", "touch", "hardlink_to", "unlink",
+    "write_file",
+})
+# The members that replace what is at the path, which may be a folder: a
+# file update when the cache knows it as a file, else a walk.
+_REPLACES = frozenset({"staged", "upload_from"})
+# The members that move or copy a file to another place.
+_MOVES_FILE = frozenset({
+    "rename", "replace", "move", "move_into", "copy", "copy_into",
 })
 _NO_CHANGE = frozenset({"chmod", "lchmod"})
 # The members that change their destination alone.
 _TARGET_ONLY = frozenset({"copy", "copy_into", "download_to", "link_to"})
+
+
+class _Known(dict):
+    """Listings made by `prepare`, by parts, and the version they were made at."""
+
+    version = -1
+
+
+def _current(version: int, *listings: dict | None) -> dict:
+    """Merge the listings made at `version`: one made before a change is old."""
+    merged: dict = {}
+    for listing in listings:
+        if listing and getattr(listing, "version", version) == version:
+            merged.update(listing)
+    return merged
+
+
+def _probes(anchor: Any) -> list:  # noqa: ANN401
+    """Return the folders above `anchor` asked for a description, nearest first.
+
+    Those of its name; for a local path relative to the working directory,
+    every folder above it on the disk, named relative to the working
+    directory when they are in it, and absolute above it.
+    """
+    try:
+        text = os.fspath(anchor) if anchor.is_local() else None
+    except (AttributeError, TypeError, ValueError):
+        text = None
+    if text is None or os.path.isabs(text):
+        return list(anchor.parents)
+    family = getattr(type(anchor), "_root", type(anchor))
+    probes = []
+    for parent in PurePath(os.path.abspath(text)).parents:
+        name = os.path.relpath(str(parent))
+        if name == ".." or name.startswith(".." + os.sep):
+            name = str(parent)
+        probes.append(family(name, mode=anchor.mode))
+    return probes
 
 
 def _is_async(path: object) -> bool:
@@ -746,17 +973,37 @@ def _held(state: _Walk, name: str) -> bool:
 
 
 def _below(path: object, top: object) -> tuple[str, ...] | None:
-    """Return the parts of `path` below `top`, lexically, or `None`."""
-    from brainfilter.transaction import _lexical
+    """Return the parts of `path` below `top`, or `None`.
+
+    Compared as absolute names (`..` collapsed, a path relative to the
+    working directory read from it), and then, for local paths, with their
+    symbolic links resolved, so that `resolve()` or `absolute()` of a path
+    is placed as the path is. Nothing is read but the local links.
+    """
+    from brainfilter.transaction import place
 
     if top is None:
         return None
+    for where in (_spot, place):
+        below, above = where(path), where(top)
+        if below is not None and above is not None and (
+            below[:len(above)] == above
+        ):
+            return tuple(below[len(above):])
+    return None
+
+
+def _spot(path: object) -> tuple | None:
+    """Return where `path` is, by its absolute name: `place` without links."""
     try:
-        rel = _lexical(path).relative_to(_lexical(top))
-    except (TypeError, ValueError):
+        if path.is_local():  # type: ignore[attr-defined]
+            return (
+                "", *PurePath(os.path.abspath(os.fspath(path))).parts
+            )
+        scheme, _, rest = str(path).rpartition("://")
+    except (AttributeError, OSError, TypeError, ValueError):
         return None
-    text = rel.as_posix()
-    return () if text in ("", ".") else tuple(text.split("/"))
+    return (scheme, *PurePosixPath(posixpath.normpath("/" + rest)).parts)
 
 
 def _handed(path: Any, filt: _Filtered, mode: str) -> Any:  # noqa: ANN401
@@ -787,14 +1034,19 @@ def _same(base: type) -> Callable[[Callable], Callable]:
 def _again(path: Any, filt: _Filtered, target: object = None) -> Any:  # noqa: ANN401
     """Give the path a member returned (fresh from bagof-paths) a filter.
 
-    The filter of `target` (the destination given, `None` if it has none)
-    when it is a BIDS path, else the path's own: the path is the
-    destination.
+    The path is the destination: it has the filter of `target` (the
+    destination given) when that one has a filter; otherwise (a path
+    without one, a string, a `pathlib` path) the filter of the path moved
+    or copied when it lies in that filter's dataset tree, and none
+    elsewhere. So `p.rename(q)` and `p.rename(str(q))` agree when `q` has
+    no filter.
     """
-    if isinstance(target, FilterStateMixin):
-        filt = _filt(target)  # type: ignore[assignment]
+    given = _filt(target) if isinstance(target, FilterStateMixin) else None
+    if given is None:
+        top = filt.root if filt.root is not None else filt.anchor
+        given = filt if _below(path, top) is not None else None
     if isinstance(path, FilterStateMixin):
-        path._filt = filt
+        path._filt = given
     return path
 
 
@@ -815,6 +1067,25 @@ def _no_tree(path: object, member: str, is_dir: bool) -> None:
                 "copy the files its rglob('*') lists"
             ),
         )
+
+
+def _held_text(path: Any) -> str | None:  # noqa: ANN401
+    """Return the text a block open here holds for a virtual path, or `None`."""
+    filt = _filt(path)
+    if filt is None or not filt.virtual:
+        return None
+    from brainfilter.transaction import held_text
+
+    return held_text(path)
+
+
+def _held_file(text: str, mode: str) -> Any:  # noqa: ANN401
+    """Return a file object reading `text`, in text or binary `mode`."""
+    import io
+
+    if "b" in mode:
+        return io.BytesIO(text.encode("utf-8"))
+    return io.StringIO(text)
 
 
 def _writes(mode: object) -> bool:
@@ -1027,11 +1298,10 @@ class FilteredMixin(FilterStateMixin):
                 raise _not_found(self)
             return []
         view = filt.view(state, known) if filt.cached else None
+        children = _children(filt, bare, where, at, state, known, view)
         return [
             (_handed(child, filt, self.mode), is_dir)
-            for child, is_dir, _ in _children(
-                filt, bare, where, at, state, known, view
-            )
+            for child, is_dir, _ in children
         ]
 
     def iterdir(self) -> Iterator[Self]:
@@ -1236,16 +1506,27 @@ class FilteredMixin(FilterStateMixin):
 
         `FileNotFoundError`. Writing is checked by `guard_members`.
         """
-        if not _writes(mode) and self._absent():
-            raise _not_found(self)
+        if not _writes(mode):
+            if self._absent():
+                raise _not_found(self)
+            held = _held_text(self)
+            if held is not None:
+                return _held_file(held, mode)
         return super().open(  # type: ignore[misc]
             mode, buffering, encoding, errors, newline, atomic=atomic
         )
 
     def read_bytes(self) -> bytes:
-        """Read the file; in virtual mode, `FileNotFoundError` unless listed."""
+        """Read the file; in virtual mode, `FileNotFoundError` unless listed.
+
+        In virtual mode, a file a block open here holds is read as the
+        block holds it.
+        """
         if self._absent():
             raise _not_found(self)
+        held = _held_text(self)
+        if held is not None:
+            return held.encode("utf-8")
         return super().read_bytes()  # type: ignore[misc]
 
     def read_text(
@@ -1254,9 +1535,16 @@ class FilteredMixin(FilterStateMixin):
         errors: str | None = None,
         newline: str | None = None,
     ) -> str:
-        """Read the file; in virtual mode, `FileNotFoundError` unless listed."""
+        """Read the file; in virtual mode, `FileNotFoundError` unless listed.
+
+        In virtual mode, a file a block open here holds is read as the
+        block holds it.
+        """
         if self._absent():
             raise _not_found(self)
+        held = _held_text(self)
+        if held is not None:
+            return held
         return super().read_text(  # type: ignore[misc]
             encoding=encoding, errors=errors, newline=newline
         )
@@ -1318,6 +1606,26 @@ class FilteredMixin(FilterStateMixin):
         self._whole("move")
         bare = super(FilteredMixin, self._bare())
         return _again(bare.move_into(target_dir), filt, target_dir)  # type: ignore[misc]
+
+    @_same(_Path)
+    def staged(
+        self,
+        *,
+        copy: bool = False,
+        replace_type: bool = False,
+        keep_on_failure: bool = False,
+    ) -> Any:  # noqa: ANN401
+        """Stage a new version of the path, as `bagof.paths.Path.staged`."""
+        if _filt(self) is None:
+            return super().staged(  # type: ignore[misc]
+                copy=copy, replace_type=replace_type,
+                keep_on_failure=keep_on_failure,
+            )
+        self._whole("replace")
+        return super(FilteredMixin, self._bare()).staged(  # type: ignore[misc]
+            copy=copy, replace_type=replace_type,
+            keep_on_failure=keep_on_failure,
+        )
 
     @_same(_Path)
     def copy(
@@ -1405,11 +1713,10 @@ class AsyncFilteredMixin(FilterStateMixin):
                 raise _not_found(self)
             return []
         view = await filt.aview(state, known) if filt.cached else None
+        children = await _achildren(filt, bare, where, at, state, known, view)
         return [
             (_handed(child, filt, self.mode), is_dir)
-            for child, is_dir, _ in await _achildren(
-                filt, bare, where, at, state, known, view
-            )
+            for child, is_dir, _ in children
         ]
 
     def iterdir(self) -> AsyncIterator[Self]:
@@ -1607,16 +1914,29 @@ class AsyncFilteredMixin(FilterStateMixin):
         atomic: bool = False,
     ) -> Any:  # noqa: ANN401
         """Open the file; in virtual mode, reading one not listed raises."""
-        if not _writes(mode) and await self._absent():
-            raise _not_found(self)
+        if not _writes(mode):
+            if await self._absent():
+                raise _not_found(self)
+            held = _held_text(self)
+            if held is not None:
+                from bagof.paths._async_path import AsyncFile
+
+                return AsyncFile(_held_file(held, mode))
         return await super().open(  # type: ignore[misc]
             mode, buffering, encoding, errors, newline, atomic=atomic
         )
 
     async def read_bytes(self) -> bytes:
-        """Read the file; in virtual mode, `FileNotFoundError` unless listed."""
+        """Read the file; in virtual mode, `FileNotFoundError` unless listed.
+
+        In virtual mode, a file a block open here holds is read as the
+        block holds it.
+        """
         if await self._absent():
             raise _not_found(self)
+        held = _held_text(self)
+        if held is not None:
+            return held.encode("utf-8")
         return await super().read_bytes()  # type: ignore[misc]
 
     async def read_text(
@@ -1625,9 +1945,16 @@ class AsyncFilteredMixin(FilterStateMixin):
         errors: str | None = None,
         newline: str | None = None,
     ) -> str:
-        """Read the file; in virtual mode, `FileNotFoundError` unless listed."""
+        """Read the file; in virtual mode, `FileNotFoundError` unless listed.
+
+        In virtual mode, a file a block open here holds is read as the
+        block holds it.
+        """
         if await self._absent():
             raise _not_found(self)
+        held = _held_text(self)
+        if held is not None:
+            return held
         return await super().read_text(  # type: ignore[misc]
             encoding=encoding, errors=errors, newline=newline
         )
@@ -1693,6 +2020,34 @@ class AsyncFilteredMixin(FilterStateMixin):
         return _again(await bare.move_into(target_dir), filt, target_dir)  # type: ignore[misc]
 
     @_same(_AsyncPath)
+    def staged(
+        self,
+        *,
+        copy: bool = False,
+        replace_type: bool = False,
+        keep_on_failure: bool = False,
+    ) -> Any:  # noqa: ANN401
+        """Stage a new version of the path, as `bagof.paths.AsyncPath.staged`.
+
+        Synchronous, as bagof-paths' own: in virtual mode, what it can tell
+        without reading is checked now, and the rest when the stage is
+        committed (see `_CheckedStage`).
+        """
+        filt = _filt(self)
+        if filt is None:
+            return super().staged(  # type: ignore[misc]
+                copy=copy, replace_type=replace_type,
+                keep_on_failure=keep_on_failure,
+            )
+        if filt.virtual and filt.cached_folder(self):
+            raise _tree_out(self, "replace")
+        stage = super(AsyncFilteredMixin, self._bare()).staged(  # type: ignore[misc]
+            copy=copy, replace_type=replace_type,
+            keep_on_failure=keep_on_failure,
+        )
+        return _CheckedStage(stage, self) if filt.virtual else stage
+
+    @_same(_AsyncPath)
     async def copy(
         self,
         target: Any,  # noqa: ANN401
@@ -1754,6 +2109,43 @@ class AsyncFilteredMixin(FilterStateMixin):
         )
 
 
+class _CheckedStage:
+    """The stage of a virtual async path, checked again before it commits.
+
+    The sync `staged()` of an `AsyncBidsPath` cannot read, so a write it
+    let through on the name alone (see `_Filtered.would_list`) is checked
+    when the block of `async with` ends cleanly: a path the virtual
+    listing would not show, or a folder it shows, is not committed, and
+    raises `FilteredOutError`.
+    """
+
+    def __init__(self, stage: Any, path: Any) -> None:  # noqa: ANN401
+        self._stage = stage
+        self._path = path
+
+    def __getattr__(self, name: str) -> Any:  # noqa: ANN401
+        return getattr(self._stage, name)
+
+    async def __aenter__(self) -> Any:  # noqa: ANN401
+        return await self._stage.__aenter__()
+
+    async def __aexit__(self, *exc: Any) -> Any:  # noqa: ANN401
+        if exc[0] is None:
+            from brainfilter._mode import arequire_listable
+
+            try:
+                await arequire_listable(
+                    self._path, "stage a new version of"
+                )
+                await self._path._whole("replace")
+            except BaseException as error:
+                await self._stage.__aexit__(
+                    type(error), error, error.__traceback__
+                )
+                raise
+        return await self._stage.__aexit__(*exc)
+
+
 def _pattern(
     path: Any, pattern: object, case_sensitive: bool | None,  # noqa: ANN401
     recurse_symlinks: bool, recursive: bool,
@@ -1772,10 +2164,20 @@ def _row(
     top: Any, rel: tuple[str, ...], directory: Any,  # noqa: ANN401
     children: list[tuple], filt: _Filtered,
 ) -> tuple[Any, list[str], list[str]]:
-    """Return a row of a filtered walk: `(path, dirnames, filenames)`."""
+    """Return a row of a filtered walk: `(path, dirnames, filenames)`.
+
+    A symbolic link to a folder is among the file names, as `pathlib`'s
+    walk (which does not follow links) puts it.
+    """
     path = top if not rel else _handed(directory, filt, top.mode)
-    dirnames = [child.name for child, is_dir, _ in children if is_dir]
-    filenames = [child.name for child, is_dir, _ in children if not is_dir]
+    dirnames = [
+        child.name for child, is_dir, is_link in children
+        if is_dir and not is_link
+    ]
+    filenames = [
+        child.name for child, is_dir, is_link in children
+        if not is_dir or is_link
+    ]
     return path, dirnames, filenames
 
 

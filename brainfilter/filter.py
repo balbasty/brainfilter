@@ -2080,13 +2080,14 @@ class _Cache:
     listing gave where there is one (`None` otherwise); `tree` the folders
     and kept files of each, sorted (see `_index`). `contents` holds the
     sidecars read, and `state` what the walk learnt (see `_Walk`).
-    `missing`: the root could not be listed. `dirty`: files were written
-    or removed since, and the selection is to be made again from `found`;
-    `stale`: the store changed in a way only a new walk tells.
+    `missing`: the root could not be listed; `stale`: the store changed in
+    a way only a new walk tells. An installed cache is not changed: the
+    files written since are applied to a copy (see `_Filtered.view`), and
+    `links` holds the folders that are symbolic links, shown, never walked.
     """
 
     __slots__ = (
-        "contents", "dirs", "dirty", "found", "kept", "missing", "stale",
+        "contents", "dirs", "found", "kept", "links", "missing", "stale",
         "state", "tree",
     )
 
@@ -2097,7 +2098,8 @@ class _Cache:
         self.contents: dict[str, typing.Any] = {}
         self.state = state
         self.tree: dict[tuple[str, ...], tuple[list[str], list[str]]] = {}
-        self.missing = self.dirty = self.stale = False
+        self.links: set[tuple[str, ...]] = set()
+        self.missing = self.stale = False
 
     def copy(self) -> _Cache:
         """Return a copy to make a selection again on, the paths shared."""
@@ -2110,6 +2112,7 @@ class _Cache:
         new.kept = set(self.kept)
         new.contents = dict(self.contents)
         new.tree = self.tree
+        new.links = set(self.links)
         new.missing = self.missing
         return new
 
@@ -2149,9 +2152,9 @@ def _selected(filt: _Filtered, known: Mapping | None = None) -> _Cache:
                 here = (*parts, child.name)
                 if not is_dir:
                     found["/".join(here)] = child
-                elif not is_link and _descend(
-                    f, settings, parts, child.name, state
-                ):
+                elif is_link:
+                    _add_link(f, settings, cache, parts, child)
+                elif _descend(f, settings, parts, child.name, state):
                     dirs[here] = child
                     if recursive and _lists_whole(f, parts, child.name, state):
                         _add_whole(filt, cache, here, child, _listed_whole(child))
@@ -2172,6 +2175,20 @@ async def _aselected(filt: _Filtered, known: Mapping | None = None) -> _Cache:
     cache = _Cache(filt.facts_state())
     await _awalk_levels(filt, cache, [((), filt.root)], True, None, known)
     return await _asettle(filt, cache)
+
+
+def _add_link(
+    f: BidsFilter, settings: _Settings, cache: _Cache,
+    parts: tuple[str, ...], child: object,
+) -> None:
+    """Show a symbolic link to a folder as a walk would show the folder.
+
+    It is never walked into, and nothing below it is listed.
+    """
+    name = child.name  # type: ignore[attr-defined]
+    if _descend(f, settings, parts, name, cache.state, record=False):
+        cache.dirs[(*parts, name)] = child
+        cache.links.add((*parts, name))
 
 
 def _add_whole(
@@ -2289,7 +2306,10 @@ async def _awalk_levels(
                     rel = "/".join(here)
                     found[rel] = child
                     files.append(rel)
-                elif not is_link and _descend(
+                elif is_link:
+                    if prune:
+                        _add_link(f, settings, cache, parts, child)
+                elif _descend(
                     f, settings, parts, child.name, state, prune=prune,
                 ):
                     if not prune:
@@ -2418,7 +2438,7 @@ def _index(cache: _Cache) -> None:
         dirnames.sort()
         filenames.sort()
     cache.tree = tree
-    cache.dirty = cache.stale = False
+    cache.stale = False
 
 
 def _overlay(filt: _Filtered, cache: _Cache, state: _Walk) -> _Cache:
@@ -2514,14 +2534,19 @@ def _from_view(
 
     A folder the cache does not show is empty, or raises
     `FileNotFoundError` in virtual mode (or the root, when it could not be
-    listed). Outside virtual mode, a folder the cache does not know of is
-    asked whether it is there.
+    listed); a file raises `NotADirectoryError`, as listing it does.
+    Outside virtual mode, a folder the cache does not know of is asked
+    whether it is there.
     """
     names = view.tree.get(at)
     if names is None:
+        if "/".join(at) in view.found:
+            raise _not_a_directory(directory)
         if (not at and view.missing) or (filt.virtual and at not in view.dirs):
             raise _not_found(directory)
         if at not in view.dirs and not directory.is_dir():  # type: ignore[attr-defined]
+            if directory.exists():  # type: ignore[attr-defined]
+                raise _not_a_directory(directory)
             raise _not_found(directory)
         return []
     dirnames, filenames = names
@@ -2531,7 +2556,7 @@ def _from_view(
         path = view.dirs.get(here)
         if path is None:
             path = view.dirs[here] = directory / name  # type: ignore[operator]
-        children.append((path, True, False))
+        children.append((path, True, here in view.links))
     for name in filenames:
         children.append((view.found["/".join((*at, name))], False, False))
     return sorted(children, key=lambda child: child[0].name)
@@ -2661,6 +2686,7 @@ def _descend(
     name: str,
     state: _Walk,
     prune: bool = True,
+    record: bool = True,
 ) -> bool:
     """Whether a walk lists directory `name` of the directory `parts`.
 
@@ -2679,7 +2705,8 @@ def _descend(
     `associated`. Those folders are recorded in `state.pruned`. Nothing the
     selection adds by association is in them, since a file brings files of
     its own folders and above; but whether an `acq`-tagged file comes along
-    may depend on their recordings (see `_relisted`).
+    may depend on their recordings (see `_relisted`); but not with
+    `record` false (a symbolic link, which is never walked into).
     """
     if parts and data_directory((*parts, name)) is not None:
         return True  # inside a data directory, every file is kept with it
@@ -2689,7 +2716,8 @@ def _descend(
         return False
     rel = "/".join((*parts, name))
     if prune and not f._could_match(rel, state.subjects):
-        state.pruned.append(rel)
+        if record:
+            state.pruned.append(rel)
         return False
     ignore = state.ignore
     return ignore is None or (parts[:1] or (name,))[0] == "phenotype" or (
@@ -2898,6 +2926,10 @@ def _not_found(path: object) -> FileNotFoundError:
     return FileNotFoundError(2, "No such file or directory", str(path))
 
 
+def _not_a_directory(path: object) -> NotADirectoryError:
+    return NotADirectoryError(20, "Not a directory", str(path))
+
+
 def _children(
     filt: _Filtered, directory: BidsPath, where: str, at: object,
     state: _Walk, known: Mapping | None = None, view: _Cache | None = None,
@@ -2921,6 +2953,9 @@ def _children(
             children = _with_held(directory, known[at], pending)
         else:
             children = _list(directory, pending)
+            if not children and directory.is_file():
+                # a driver that lists a file as empty
+                raise _not_a_directory(directory)
         return _kept_children(filt, at, children, state)  # type: ignore[arg-type]
     if filt.virtual:
         if where == "above":
@@ -2942,6 +2977,9 @@ async def _achildren(
             children = _with_held(directory, known[at], pending)
         else:
             children = await _alist(directory, pending)
+            if not children and await directory.is_file():
+                # a driver that lists a file as empty
+                raise _not_a_directory(directory)
         return _kept_children(filt, at, children, state)  # type: ignore[arg-type]
     if filt.virtual:
         if where == "above":

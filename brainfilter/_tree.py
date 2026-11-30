@@ -477,12 +477,12 @@ def _shown(directory: Any, names: set[str]) -> set[str]:  # noqa: ANN401
     """Keep the names a search sees in `directory`: in virtual mode, those listed.
 
     Outside virtual mode, navigation sees the whole store (see
-    `BidsPath.with_filter`).
+    `BidsPath.with_filter`). Where the dataset starts is not filtered.
     """
     filt = getattr(directory, "_filt", None)
     if filt is None or not filt.virtual:
         return names
-    return names & filt.child_names(directory)
+    return _with_root_marker(names, names & filt.child_names(directory))
 
 
 async def _ashown(directory: Any, names: set[str]) -> set[str]:  # noqa: ANN401
@@ -490,7 +490,20 @@ async def _ashown(directory: Any, names: set[str]) -> set[str]:  # noqa: ANN401
     filt = getattr(directory, "_filt", None)
     if filt is None or not filt.virtual:
         return names
-    return names & await filt.achild_names(directory)
+    return _with_root_marker(
+        names, names & await filt.achild_names(directory)
+    )
+
+
+def _with_root_marker(names: set[str], shown: set[str]) -> set[str]:
+    """Keep a `dataset_description.json` the store has among the names shown.
+
+    It tells a search where the dataset starts (see `_associated._levels`),
+    which a virtual listing does not change, and no search returns it.
+    """
+    if DATASET_DESCRIPTION in names:
+        shown.add(DATASET_DESCRIPTION)
+    return shown
 
 
 def _known_description(directory: object) -> bool | None:
@@ -1160,8 +1173,11 @@ class _ContentMixin:
 
     def _load(self, buffer: _Buffer, create: bool) -> _Entry:
         """Read this file into `buffer`; held empty if missing and `create`."""
-        # Read through the name the file is written with (no `..`).
+        # Read through the name the file is written with (no `..`); to
+        # write it, without a filter (a virtual one was asked already).
         source = buffer.source(self)
+        if create:
+            source = _bare(source)
         try:
             text = source.read_text(encoding=_ENCODING)
         except FileNotFoundError:
@@ -1228,7 +1244,7 @@ class _ContentMixin:
         nothing.
         """
         require_writable(self, _WRITE)
-        require_listable(self, _WRITE)
+        require_listable(self, _WRITE, False)
         tx = active_for(self, write=True)
         if tx is not None:
             entry = self._tx_entry(create=True, tx=tx)
@@ -1240,6 +1256,7 @@ class _ContentMixin:
                 raise
             finally:
                 _sync_live(entry)
+                _transaction.edited()
             return
         # One read-change-write at a time per file, so that two writes to
         # the same file (from two threads) do not lose one of them.
@@ -1822,6 +1839,8 @@ class _AsyncContentMixin:
 
     async def _load(self, buffer: _Buffer, create: bool) -> _Entry:
         source = buffer.source(self)
+        if create:
+            source = _bare(source)
         try:
             text = await source.read_text(encoding=_ENCODING)
         except FileNotFoundError:
@@ -1871,7 +1890,7 @@ class _AsyncContentMixin:
 
     async def _change(self, change: Callable[[_Entry], None]) -> None:
         require_writable(self, _WRITE)
-        await arequire_listable(self, _WRITE)
+        await arequire_listable(self, _WRITE, False)
         tx = active_for(self, write=True)
         if tx is not None:
             entry = await self._tx_entry(create=True, tx=tx)
@@ -1883,6 +1902,7 @@ class _AsyncContentMixin:
                 raise
             finally:
                 _sync_live(entry)
+                _transaction.edited()
             return
         # One read-change-write at a time per file, across the tasks of
         # this event loop (see `_ContentMixin._change`).

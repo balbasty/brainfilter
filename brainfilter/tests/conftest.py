@@ -19,25 +19,30 @@ def pytest_configure(config):
 def no_filtered_path_listed_inside(monkeypatch):
     """Fail if bagof-paths or the engine lists a filtered path (#87).
 
-    A filtered path's `iterdir` is its filtered listing: bagof-paths' own
-    walks, globs and copies call the wrapper's `iterdir`, and so do the
-    engine's walks, so a filtered path handed to either would be filtered
-    twice, or not as asked. They must be given the bare path.
+    A filtered path's `iterdir`, `glob`, `rglob` and `walk` are its
+    filtered listings: bagof-paths' own walks, globs, copies and stages
+    call the wrapper's, and so do the engine's walks, so a filtered path
+    handed to either would be filtered twice, or not as asked. They must be
+    given the bare path.
     """
     from brainfilter._filtered import AsyncFilteredMixin, FilteredMixin
 
     def checked(real):
         @functools.wraps(real)
-        def iterdir(self):
+        def listing(self, *args, **kwargs):
             if getattr(self, "_filt", None) is not None:
                 caller = sys._getframe(1).f_globals.get("__name__", "")
                 if caller.startswith(("bagof.", "brainfilter.filter")):
-                    pytest.fail(f"{caller} listed the filtered path {self!r}")
-            return real(self)
-        return iterdir
+                    pytest.fail(
+                        f"{caller} listed the filtered path {self!r} "
+                        f"({real.__name__})"
+                    )
+            return real(self, *args, **kwargs)
+        return listing
 
     for cls in (FilteredMixin, AsyncFilteredMixin):
-        monkeypatch.setattr(cls, "iterdir", checked(cls.iterdir))
+        for name in ("iterdir", "glob", "rglob", "walk"):
+            monkeypatch.setattr(cls, name, checked(getattr(cls, name)))
 
 
 @pytest.fixture

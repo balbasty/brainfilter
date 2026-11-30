@@ -283,18 +283,21 @@ def test_would_list_makes_a_selection_once_per_change(tmp_path, monkeypatch):
     monkeypatch.setattr(filter_module, "_Selection", Counted)
     filt = ds._filt
     sidecar = ds / "sub-005/anat/sub-005_T1w.json"
-    assert filt.would_list(sidecar)
-    first = len(made)               # the cache, and the file's selection
+    other = ds / "sub-005/func/sub-005_task-x_bold.json"
+    assert filt.would_list(sidecar)         # by its name: no selection
+    assert made == []
+    assert not filt.would_list(other)       # the cache, and its selection
+    first = len(made)
     start = time.perf_counter()
     for _ in range(100):
         assert filt.would_list(sidecar)
-        assert not filt.would_list(ds / "sub-005/func/sub-005_task-x_bold.json")
+        assert not filt.would_list(other)
     assert time.perf_counter() - start < 1.0
-    assert len(made) == first + 1   # the other file's, once
+    assert len(made) == first               # remembered
     # a name the filter keeps needs no selection
     assert filt.would_list(ds / "sub-005/anat/sub-005_acq-x_T1w.nii.gz")
-    assert len(made) == first + 1
+    assert len(made) == first
     # after a change, it is made again
     (ds / "sub-006/anat/sub-006_T1w.json").write({})
-    assert filt.would_list(sidecar)
-    assert len(made) > first + 1
+    assert not filt.would_list(other)
+    assert len(made) > first
