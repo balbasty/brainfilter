@@ -16,6 +16,7 @@ nav = [
   ]},
   {"Concepts" = [
     "concepts/inheritance.md",
+    "concepts/associated-files.md",
     "concepts/paths-and-backends.md",
     "concepts/modes-and-transactions.md",
   ]},

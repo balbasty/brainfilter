@@ -10,6 +10,7 @@ S3, a local directory, ...) before anything is downloaded::
     >>> f.could_match("sub-02")             # may anything below match?
     False
     >>> f.select(listing)                   # the paths of a listing that match
+    >>> f.select(listing, associated=True)  # ... with the files they need
     >>> ds.filter(f)                        # list a dataset, then select
 
 Rules
@@ -59,11 +60,10 @@ Rules
    files it describes. These options are defaults of the filter, which
    `select` may override.
 7. *Exactly the matches, sorted.* Without sidecar and participants
-   filters, and without a `.bidsignore` to read,
+   filters, without a `.bidsignore` to read, and without `associated`,
    `f.select(L) == [p for p in sorted(L) if not f._ignores(p) and
-   f.matches(p)]`. Adding the files associated with the matches (their
-   sidecars, companions, tables) comes with `associated=` (#86); until
-   then it accepts only `False`.
+   f.matches(p)]`. `associated` adds the files that go with the matches
+   (see below); it never removes one.
 8. *Pruning.* `could_match(prefix)` is `False` when no name below a
    folder, or no file of a folder whose name begins with a given start
    made of whole `key-label` pairs, can match; `ds.filter()` does not list
@@ -71,6 +71,35 @@ Rules
    `participants.tsv` read). The labels of the `sub-<label>/` and
    `ses-<label>/` folders are those of every file below them, as BIDS
    requires.
+
+Association
+-----------
+`associated=` adds, to the files a listing matches, the files that go with
+them, and the files that go with those, until nothing more is added. It
+takes `False` (the default: none), `True` (every kind but `"other"`), or the
+kinds of file to add (`"data"`, `"companion"`, `"sidecar"`, `"table"`,
+`"dataset"`; see `PureBidsPath.kind`): only files of those kinds are added,
+and a file that is not added brings nothing. It reads no file: the names
+decide.
+
+- Any file but a sidecar brings its JSON sidecars, at every level up to its
+  dataset root, as `path.sidecars` finds them.
+- A data file brings its companions, as `path.companions` finds them; the
+  images of its group (a `bold`, `cbv`, `phase` or `dwi` image its `sbref`,
+  an `asl` its `m0scan`, an `svs` or `mrsi` its `mrsref`, a `phasediff` its
+  `magnitude1` and `magnitude2`), with its entities, in its folder; the
+  `scans.tsv` of its session, the `sessions.tsv` of its subject, and
+  `participants.tsv`.
+- A companion, or a table but `participants.tsv`, brings the
+  `sessions.tsv` of its subject (not a `scans.tsv`).
+- Any file brings the dataset files (`dataset_description.json`, `README`,
+  `CHANGES`, ...).
+
+`participants.tsv` and the dataset files are those of the file's dataset
+root and of each root above it, up to the listing root. A file is added
+only if the listing considers it: a hidden file, a file of a folder not in
+`folders` and a file `.bidsignore` names never come along. Fieldmaps
+(`IntendedFor`, `B0FieldIdentifier`) do not come along (#90).
 
 Matching values
 ---------------
@@ -677,9 +706,10 @@ class BidsFilter:
     combination prints as it is written.
 
     The options `associated`, `folders` and `bidsignore` say which files of
-    a listing `select` considers, not what a name matches. They are the
-    defaults of `select`, which may override them. A combination takes the
-    value its filters give; two different values are an error.
+    a listing `select` considers, and which it adds to the matches, not
+    what a name matches. They are the defaults of `select`, which may
+    override them. A combination takes the value its filters give; two
+    different values are an error.
 
     Parameters
     ----------
@@ -698,9 +728,11 @@ class BidsFilter:
         of them is the opposite). A name must match `include` and must not
         match `exclude`.
     associated
-        Whether `select` adds the files associated with the matched ones.
-        Only `False` (or `None`, the default) is accepted for now: the
-        association comes with #86.
+        The kinds of file `select` adds by association to the matched
+        files: `False` (or `None`, the default) none, `True` every kind
+        but `"other"`, or a kind or a collection of kinds among `"data"`,
+        `"companion"`, `"sidecar"`, `"table"` and `"dataset"`. See the
+        module documentation for what comes along with what.
     folders
         Optional top-level folders that a listing considers, among
         `derivatives`, `sourcedata`, `code` and `stimuli` (other top-level
@@ -1102,7 +1134,9 @@ class BidsFilter:
         """Return the paths of a listing that match, sorted by relative path.
 
         A path is kept when the listing considers it and the filter
-        matches its name (see `matches`). The listing first ignores hidden
+        matches its name (see `matches`), and, with `associated`, when it
+        goes with a kept path (see the module documentation), whatever its
+        name: association only adds paths. The listing first ignores hidden
         files and folders, the optional top-level folders not in `folders`
         and the directories BIDS names (`f._ignores`), and, with
         `bidsignore`, the files `.bidsignore` names. A hidden name inside a
@@ -1116,9 +1150,10 @@ class BidsFilter:
         `derivatives/`, say) is treated as a file. So filter the output of
         `root.rglob("*")` on `is_file()` first.
 
-        Without sidecar and participants filters, and without a
-        `.bidsignore` to read, `f.select(L) == [p for p in sorted(L) if not
-        f._ignores(p) and f.matches(p)]`. The others read files:
+        Without sidecar and participants filters, without a `.bidsignore`
+        to read, and without `associated`, `f.select(L) == [p for p in
+        sorted(L) if not f._ignores(p) and f.matches(p)]`. Association reads
+        no file. The others do:
 
         - the sidecar filters read the JSON sidecars (and JSON companions)
           of the listing that apply to the files they must decide, each
@@ -1144,7 +1179,6 @@ class BidsFilter:
             The dataset root the paths are under.
         associated, folders, bidsignore
             Override the filter's options (see `BidsFilter`) for this call.
-            `associated` accepts only `False` for now (#86).
 
         Returns
         -------
@@ -1159,12 +1193,11 @@ class BidsFilter:
             `root`.
         ValueError
             Without `root`, if a path is absolute (`/data/...`,
-            `s3://...`): the paths are relative to the dataset root.
+            `s3://...`): the paths are relative to the dataset root. With
+            an unknown kind in `associated`.
         FileNotFoundError
             With participants filters, if the dataset has no
             `participants.tsv`.
-        NotImplementedError
-            With `associated` other than `False` or `None`.
         """
         settings = self._settings(associated, folders, bidsignore)
         items: dict[str, T] = {}

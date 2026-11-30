@@ -564,12 +564,63 @@ A recording stored as a folder, such as a CTF `*_meg.ds` or an OME-Zarr
 store, is one unit: every file inside it has the recording's entities,
 suffix, extension and kind, and is kept or skipped with it.
 
-Adding the files that describe a selection, such as the top-level
-`task-rest_bold.json` of a resting-state run or the `scans.tsv` of its
-session, by the [inheritance principle](../concepts/inheritance.md), is the
-job of the `associated` option, which comes with
-[#86](https://github.com/balbasty/brainfilter/issues/86). Until then a filter
-selects exactly the files it matches, and `associated` accepts only `False`.
+## Adding the associated files
+
+A filter selects the files it matches, and nothing else. A recording is
+rarely of use alone, though: its sidecars, at every level of the dataset,
+hold its parameters, its events say what happened during it, and the tables
+of its session, subject and dataset describe where it belongs. The
+`associated` option adds those files to the matches, by the
+[inheritance principle](../concepts/inheritance.md), and the files they need
+in turn. It is an option of the filter, which `ds.filter()` and `select()`
+also take for one call.
+
+```pycon
+>>> nback = BidsFilter(sub=1, task="nback", kind="data")
+>>> files = ds.filter(nback, associated=True)
+>>> print(*[p.relative_to(ds).as_posix() for p in files], sep="\n")
+README
+dataset_description.json
+participants.tsv
+sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.json
+sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.nii.gz
+sub-01/ses-1/func/sub-01_ses-1_task-nback_events.tsv
+sub-01/ses-1/sub-01_ses-1_scans.tsv
+sub-01/sub-01_sessions.tsv
+```
+
+`associated=True` adds files of every kind but `other`. A set of kinds adds
+those alone: the sidecars and companions of the image, without the tables and
+the dataset's files.
+
+```pycon
+>>> files = ds.filter(nback, associated={"sidecar", "companion"})
+>>> print(*[p.relative_to(ds).as_posix() for p in files], sep="\n")
+sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.json
+sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.nii.gz
+sub-01/ses-1/func/sub-01_ses-1_task-nback_events.tsv
+```
+
+What comes along depends on the kind of file. A recording brings the
+`scans.tsv` of its session, as above, but a companion, such as an events
+file, brings the `sessions.tsv` of its subject alone: the `scans.tsv` lists
+recordings, not their events.
+
+```pycon
+>>> files = ds.filter(BidsFilter(sub=10, suffix="events"), associated={"table"})
+>>> print(*[p.relative_to(ds).as_posix() for p in files], sep="\n")
+sub-10/ses-1/func/sub-10_ses-1_task-nback_events.tsv
+sub-10/ses-1/func/sub-10_ses-1_task-rest_events.tsv
+sub-10/ses-2/func/sub-10_ses-2_task-nback_events.tsv
+sub-10/ses-2/func/sub-10_ses-2_task-rest_events.tsv
+sub-10/sub-10_sessions.tsv
+```
+
+Association only adds files: every match stays, whatever kinds are asked
+for. It adds only files the listing considers, so a hidden file, a file of
+an optional folder not in `folders` and a file `.bidsignore` names never come
+along. [Associated files](../concepts/associated-files.md) lists what comes
+along with what.
 
 ## Filtering a listing you already have
 

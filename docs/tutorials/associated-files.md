@@ -223,7 +223,8 @@ never selects the recordings it describes along with it.
 
 A [`BidsFilter`](../api/filtering.md#brainfilter.BidsFilter) is a pattern on
 names: it selects exactly the files whose names match, whatever their kind,
-and it does not add the companions or the sidecars of the files it selects.
+and unless it is asked to, it does not add the companions or the sidecars of
+the files it selects.
 Selecting the first run shows the files whose names have `run-1` and the
 `bold` suffix: the image alone, since the sidecar of the runs names no run.
 
@@ -233,22 +234,60 @@ Selecting the first run shows the files whose names have `run-1` and the
 sub-01/func/sub-01_task-rest_run-1_bold.nii.gz
 ```
 
-Adding the files that belong with a selection, by the rules of this page,
-comes with the filter's `associated` option
-([#86](https://github.com/balbasty/brainfilter/issues/86)). Until then, the
-`sidecars` and `companions` of each selected file give them:
+The `associated` option adds the files that belong with a selection, by the
+rules of this page: the sidecars and companions of each selected file, the
+images acquired with it, and the tables and files that describe its session,
+subject and dataset. It is an option of the filter, and `filter()` and
+`select()` take it for one call too.
 
 ```pycon
->>> for path in ds.filter(run=1, suffix="bold"):
-...     for other in (*path.sidecars, *path.companions):
-...         print(other.relative_to(ds))
+>>> from brainfilter import BidsFilter
+>>> for path in ds.filter(BidsFilter(run=1, suffix="bold"), associated=True):
+...     print(path.relative_to(ds))
+dataset_description.json
 sub-01/func/sub-01_task-rest_bold.json
+sub-01/func/sub-01_task-rest_run-1_bold.nii.gz
 sub-01/func/sub-01_task-rest_run-1_events.tsv
 sub-01/func/sub-01_task-rest_run-1_physio.json
 sub-01/func/sub-01_task-rest_run-1_physio.tsv.gz
+sub-01/func/sub-01_task-rest_run-1_sbref.nii.gz
 sub-01/sub-01_scans.tsv
 task-rest_events.json
 ```
+
+These are the image's `sidecars` and `companions`, its single-band
+reference image, and the dataset's description. Instead of `True`, the option
+takes the kinds of file to add (see `PureBidsPath.kind`), and nothing else is
+added: here the sidecars and companions alone, without the tables and the
+images.
+
+```pycon
+>>> for path in ds.filter(BidsFilter(run=1, suffix="bold"),
+...                       associated={"sidecar", "companion"}):
+...     print(path.relative_to(ds))
+sub-01/func/sub-01_task-rest_bold.json
+sub-01/func/sub-01_task-rest_run-1_bold.nii.gz
+sub-01/func/sub-01_task-rest_run-1_events.tsv
+sub-01/func/sub-01_task-rest_run-1_physio.json
+sub-01/func/sub-01_task-rest_run-1_physio.tsv.gz
+task-rest_events.json
+```
+
+With `associated={"data"}`, an ASL series brings its M0 scan, and a
+phase-difference fieldmap its magnitude images. These go one way: selecting
+the M0 scan does not bring the series.
+
+```pycon
+>>> [path.name for path in ds.filter(BidsFilter(suffix="asl"), associated={"data"})]
+['sub-01_asl.nii.gz', 'sub-01_m0scan.nii.gz']
+>>> [path.name for path in ds.filter(BidsFilter(suffix="m0scan"), associated={"data"})]
+['sub-01_m0scan.nii.gz']
+```
+
+[Associated files](../concepts/associated-files.md) lists what comes along
+with what. Fieldmaps do not come along yet
+([#90](https://github.com/balbasty/brainfilter/issues/90)); `fieldmaps`,
+below, finds those of an image.
 
 A companion is a file in its own right, and a filter whose conditions its
 name meets selects it, without the recordings it describes. Asking for the
