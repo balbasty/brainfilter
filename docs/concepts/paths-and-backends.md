@@ -237,8 +237,9 @@ Wherever the dataset is, `BidsPath` gives you the same methods: indexing to
 reach children, `sidecars`, `as_dict()` and `as_dataframe()`, and everything
 the other pages describe. What the backend changes is cost. Each read of a
 remote file is a request, and `keys()` on a directory is a listing. A
-[`BidsFilter`](../tutorials/filter-local.md) lists a dataset once and decides before
-any file is downloaded, which is the reason it exists.
+[`BidsFilter`](../tutorials/filter-local.md) decides on the names of a listing before
+any file is downloaded, which is the reason it exists (see
+[Filtered paths](#filtered-paths)).
 
 A typed read of a table also looks for the sidecars that describe its columns,
 and that lists the folders between the table and the dataset root. A path object
@@ -316,6 +317,94 @@ mode, which is `"r"` (read-only) unless you ask for `"w"`. The mode is what
 >>> BidsPath(url).mode
 'r'
 ```
+
+## Filtered paths
+
+A concrete path can carry a [`BidsFilter`][brainfilter.BidsFilter], as it
+carries its mode. `ds.with_filter(f)`, or `BidsPath(url, filter=f)`, is the
+dataset seen through the filter: its listings keep what the filter selects,
+and every path derived from it (`/`, `parent`, `with_mode()`, the children a
+listing yields, `sidecars`, ...) carries the same filter. Nothing is read
+until a listing is asked for. The examples use the dataset of
+[First steps](../getting-started/first-steps.md).
+
+```pycon
+>>> from brainfilter import BidsFilter
+>>> ds = BidsPath("ds")
+>>> anat = ds.with_filter(sub=1, datatype="anat")
+>>> anat
+BidsPath('ds', filter=BidsFilter(sub=1, datatype='anat'))
+>>> anat.filter, anat.virtual
+(BidsFilter(sub=1, datatype='anat'), False)
+>>> sorted(p.name for p in anat.iterdir())
+['sub-01']
+>>> sorted(p.name for p in (anat / "sub-01" / "ses-1").iterdir())
+['anat']
+>>> (anat / "sub-01").filter is anat.filter, anat == ds
+(True, True)
+```
+
+The filter is not part of a path's identity: `anat == ds`, and both hash
+alike; the repr shows it. `with_filter(g)` on a filtered path gives
+`f & g`, with the options given here (`associated`, `folders`, `bidsignore`)
+applied to both, and `with_filter(None)` removes the filter. Names are judged
+from the dataset root: the nearest folder, at or above the path `with_filter`
+was called on, that holds a `dataset_description.json` or is a
+`derivatives/<pipeline>/` folder, else that path itself. A path in an
+optional folder (`code/`, `sourcedata/`, ...) asks for that folder.
+
+What the filter changes depends on `virtual`:
+
+| | `virtual=False` (a selection, the default) | `virtual=True` (a virtual dataset) |
+|---|---|---|
+| Listings: `iterdir()`, `glob()`, `rglob()`, `walk()`, `subjects()`, `sessions()`, `keys()` | filtered | filtered |
+| Direct access: `/`, `exists()`, `stat()`, `open()`, `read_*()` | the whole store | a file not listed does not exist (`FileNotFoundError`) |
+| Navigation: `sidecar(s)`, `companion(s)`, `fieldmaps` | the whole store | the listed files only |
+| Writes | unchanged | a file it would not list raises [`FilteredOutError`][brainfilter.FilteredOutError] |
+
+A listing shows the files the filter selects, with those `associated=`
+brings, and the folders below which it may select something: a folder is
+listed unless `could_match()` rules it out, so it may turn out empty. As in
+`select()`, hidden folders, optional folders not asked for and the folders
+`.bidsignore` names are not listed. Without a filter, a data file's sidecar
+is found wherever it is; in a virtual dataset, only the listed ones are.
+
+```pycon
+>>> name = "sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.nii.gz"
+>>> [p.name for p in (anat / name).sidecars]
+['sub-01_ses-1_acq-mprage_run-01_T1w.json', 'T1w.json']
+>>> virtual = anat.with_filter(virtual=True)
+>>> [p.name for p in (virtual / name).sidecars]
+['sub-01_ses-1_acq-mprage_run-01_T1w.json']
+>>> (ds / "README").exists(), (virtual / "README").exists()
+(True, False)
+>>> (virtual.with_mode("w") / "README").write_text("changed")
+Traceback (most recent call last):
+  ...
+brainfilter.FilteredOutError: cannot write to 'ds/README': the path is virtual, and its filter would not list it; write it through a path that is not virtual (path.with_filter(f), or path.with_filter(None)), or change the filter
+```
+
+In a virtual dataset, a file the filter would list may be written: one it
+lists, a new one whose name it selects, or one `associated=` would bring.
+`rmdir(recursive=True)`, `move()`, `rename()` and `replace()` of a folder are
+refused, since the folder may hold files the filter does not list; copying a
+file out of a virtual dataset is allowed. The `wrapped` driver object, `fs`
+and `pathinfo` are not filtered.
+
+**What a listing costs.** Without `associated`, a sidecar filter or
+`virtual=True`, each listing streams: it lists what it needs, skips the
+folders the filter rules out, and lists a folder below which nothing more
+can be ruled out in one recursive listing on a remote store. With any of
+those, the first listing makes one selection of the whole dataset, which is
+kept on the filtered path and shared by every path derived from it: later
+listings make no request. Writes made through brainfilter, through any path
+and from any thread (a transaction's commit included), keep it up to date;
+a change another program makes is not seen until a new
+`with_filter(...)`, which starts afresh. Inside a block (`with ds:`), the
+listings show the files the block holds. Symbolic links are not followed
+(`walk(follow_symlinks=True)` and `glob(recurse_symlinks=True)` raise), and
+copying a filtered folder whole is not available yet
+([#89](https://github.com/balbasty/brainfilter/issues/89)).
 
 ## When to use the async family
 

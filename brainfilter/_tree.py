@@ -763,7 +763,8 @@ class TreeMixin:
     """A directory as a mapping `child name -> path`; a file's sidecars.
 
     Indexing, `in`, `keys()`, `values()`, `items()` and iteration list the
-    directory each time they are called; nothing is cached. Inside a
+    directory each time they are called; nothing is cached, but the
+    selection a filtered path may keep (see `BidsPath.with_filter`). Inside a
     transaction, the files it holds are listed too, before they are written,
     and `dataset[name] = content` creates or replaces a JSON or TSV file.
     `iterdir()`, `glob()` and `walk()` list the store itself, without them,

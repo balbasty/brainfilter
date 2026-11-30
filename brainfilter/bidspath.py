@@ -43,6 +43,12 @@ Inside `with path:`, the same members also refuse, with `RuntimeError`, a
 write to a JSON or TSV file the block covers, which its commit would
 overwrite; see [`Transaction`][brainfilter.Transaction].
 
+A concrete path can carry a [`BidsFilter`][brainfilter.BidsFilter], as it
+carries its mode (`path.with_filter(f)`, `BidsPath(url, filter=f)`): its
+listings keep what the filter selects, and every path derived from it
+carries the filter too. In virtual mode (`virtual=True`), a file the filter
+does not list does not exist; see `BidsPath.with_filter`.
+
 !!! warning "`suffix` is the BIDS suffix"
     On these paths `suffix` is the BIDS suffix (`T1w`) and `with_suffix`
     replaces it. The file extension is `extension` (`.nii.gz`) and is
@@ -1009,6 +1015,13 @@ class BidsPath(FilteredMixin, TreeMixin, BidsPathMixin, Path):
     `table[column] = values` and `del table[column]` write the file at
     once, in one atomic replace; inside `with dataset:` they are kept until
     the block ends. See `brainfilter.Transaction`.
+
+    `dataset.with_filter(f)` (or `BidsPath(url, filter=f)`) is the dataset
+    seen through a `BidsFilter`: `iterdir()`, `glob()`, `rglob()`,
+    `walk()`, `subjects()`, `sessions()` and the mapping of children list
+    what it selects, and every path derived from it carries it; with
+    `virtual=True`, a file it does not list does not exist. See
+    `with_filter`.
     """
 
     _located: ClassVar[bool] = True
@@ -1415,7 +1428,8 @@ class AsyncBidsPath(AsyncFilteredMixin, AsyncTreeMixin, BidsPathMixin, AsyncPath
     `await data.fieldmaps`, `await data.companion("events")`, and the
     shortcuts `await dwi.bval`, `await bold.events`, `await asl.m0scan`,
     ...), and iteration is `async for`. Writes are kept until the end of
-    `async with dataset:`.
+    `async with dataset:`. A filtered path (`with_filter`) lists, with
+    `async for`, what its filter selects, as on `BidsPath`.
     """
 
     _located: ClassVar[bool] = True
