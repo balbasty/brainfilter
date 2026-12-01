@@ -636,6 +636,38 @@ an optional folder not in `folders` and a file `.bidsignore` names never come
 along. [Associated files](../concepts/associated-files.md) lists what comes
 along with what.
 
+## Copy a selection
+
+The dataset seen through a filter copies like a folder: its `copy()`
+copies the files its `rglob("*", type="file")` lists, each to the same path
+relative to the dataset under the destination, and makes only the folders
+of those files. With `associated=True` the copy is a dataset of its own,
+with its description and tables:
+
+```pycon
+>>> sub01 = ds.with_filter(nback, associated=True).copy("ds-nback")
+>>> print(*sorted(p.relative_to(sub01).as_posix() for p in BidsPath(sub01).rglob("*", type="file")), sep="\n")
+README
+dataset_description.json
+participants.tsv
+sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.json
+sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.nii.gz
+sub-01/ses-1/func/sub-01_ses-1_task-nback_events.tsv
+sub-01/ses-1/sub-01_ses-1_scans.tsv
+sub-01/sub-01_sessions.tsv
+```
+
+The filter can be given to the call instead, as to a listing:
+`ds.copy("ds-nback", filter=f)` copies what `ds.with_filter(f).copy("ds-nback")`
+copies, and so do `copy_into()` and `download_to()`. Without a filter,
+`copy()` copies the whole folder. The destination may be in another store
+(a local selection uploaded to S3, a remote one downloaded, as
+[Filtering a remote dataset](filter-remote.md#copy-a-selection) shows); the
+files are copied several at a time, a file already there is overwritten,
+and if a copy fails part way the files already copied stay. Onto a virtual
+dataset (`with_filter(..., virtual=True)`), every file is checked first, and
+nothing is written if the destination would not list one of them.
+
 ## Filtering a listing you already have
 
 A filtered path lists the dataset itself, but a filter can also be applied

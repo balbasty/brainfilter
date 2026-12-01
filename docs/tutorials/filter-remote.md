@@ -105,31 +105,50 @@ is larger than expected, the filter can be refined and run again at no cost.
     anatomical and functional data together, filter each kind separately and
     join the results.
 
-## Download what was kept
+## Copy a selection
 
-The selected files are ordinary path objects, and `copy()` transfers one of
-them to a destination. To download a selection, recreate each file's relative
-path under a local folder and copy it there. Keeping the relative path
-preserves the BIDS layout, so the local copy can be opened by brainfilter or
-any other BIDS tool (add `dataset_description.json` to the selection, with
+The dataset seen through the filter is a folder like any other, and its
+`copy()` downloads it: it copies the files its `rglob("*", type="file")`
+lists, each to the same path relative to the dataset under the
+destination. Keeping the relative path preserves the BIDS layout, so the
+local copy can be opened by brainfilter or any other BIDS tool (add
+`dataset_description.json` to the selection, with
 `| BidsFilter(kind="dataset")`, for it to be a valid dataset).
 
 ```pycon
->>> from pathlib import Path
->>> out = Path("ds000001-subset")
->>> for path in kept:
-...     target = out / path.relative_to(ds).as_posix()
-...     target.parent.mkdir(parents=True, exist_ok=True)
-...     _ = path.copy(target)
+>>> out = ds.with_filter(f).copy("ds000001-subset")
 >>> print(*sorted(p.relative_to(out).as_posix() for p in BidsPath(out).rglob("*", type="file")), sep="\n")
 sub-01/anat/sub-01_T1w.nii.gz
 sub-02/anat/sub-02_T1w.nii.gz
 sub-03/anat/sub-03_T1w.nii.gz
 ```
 
-Only now did the images cross the network. The result can be opened with a
-local `BidsPath` and filtered again, with the same `BidsFilter`, whenever the
-selection needs to be narrowed further.
+Only now did the images cross the network. The dataset was listed once, to
+find the files, and the files were downloaded several at a time. Only the
+folders of the files copied were made, a directory recording (a `.ds`
+folder, an `.ome.zarr` store) is copied whole, and a file already at the
+destination is overwritten. If a download fails part way, the files already
+copied stay, and the first error is raised once the other downloads under
+way have finished. The result can be opened with a local `BidsPath` and
+filtered again, with the same `BidsFilter`, whenever the selection needs to
+be narrowed further.
+
+The filter can also be given to the call: `ds.copy(target, filter=f)` is
+`ds.with_filter(f).copy(target)`, and `copy_into()` and `download_to()` take
+it too. Without a filter, `copy()` copies the whole folder, as bagof-paths
+does.
+
+OpenNeuro's own file system, [openneurofs](https://pypi.org/project/openneurofs/)
+(`pip install openneurofs`), reaches a dataset at a given version by its
+accession number, and an `AsyncBidsPath` downloads with `await`:
+
+```python
+from brainfilter import AsyncBidsPath, BidsFilter
+
+ds = AsyncBidsPath("openneuro://ds000117@1.0.6")
+f = BidsFilter(sub=[1, 2], datatype="anat") | BidsFilter(kind="dataset")
+await ds.copy("ds000117", filter=f)
+```
 
 If a library needs the file by name but you would rather not keep a copy, the
 `local_copy()` method of a path, documented in bagof-paths, downloads it to a
