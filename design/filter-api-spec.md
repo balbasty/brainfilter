@@ -65,6 +65,12 @@ This section replaces a public `brainfilter.names` module.
   image and `*_bold.json`.
 - An empty collection is no filter, and `Not` of an empty collection keeps nothing. This is
   documented (PR #77).
+- **Plain strings** (decided 2026-12-01):
+  - On BIDS names (entity labels, `suffix`, `datatype`, `extension`, `kind`, `include`/`exclude`) a plain
+    string is a glob (`sub="0*"`). BIDS labels are alphanumeric, so `*`, `?` and `[` are never ambiguous there.
+  - On sidecar and `participants` values, a plain string is literal: free text from DICOM headers contains
+    these characters (Siemens `SequenceName="*tfl3d1_16ns"`, `SeriesDescription="T1 [ND]"`). `Glob(...)` and
+    `Regex(...)` are the explicit opt-in there.
 - `exclude` protects no file. `exclude="*.json"` also drops `dataset_description.json`;
   `associated={"dataset"}` brings it back.
 - **Sidecar-value conditions** (decided 2026-11-30):
