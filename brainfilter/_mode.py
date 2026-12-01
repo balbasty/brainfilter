@@ -100,6 +100,11 @@ _ONTO = {
     "download_to": "download to",
 }
 
+# The members that copy a filtered folder file by file (#89): on a
+# filtered path, or one given `filter=`, the member itself checks each file
+# a virtual destination is given and tells of each file it writes.
+_COPIES = frozenset({"copy", "copy_into", "download_to"})
+
 # The members whose destination is a directory, the path's name in it: a
 # `download_to` destination may be either.
 _INTO = frozenset({"copy_into", "move_into"})
@@ -203,8 +208,9 @@ def _virtual(path: object) -> Any:  # noqa: ANN401
 def _folder_into(path: object, verb: str) -> FilteredOutError:
     return FilteredOutError(
         f"cannot {verb} the folder {str(path)!r} onto a virtual path: its "
-        "files are not checked against the filter one by one yet (#89); "
-        "write it through a path that is not virtual"
+        "files would not be checked against the filter; copy it with a "
+        "filter (path.copy(target, filter=BidsFilter())), or write it "
+        "through a path that is not virtual"
     )
 
 
@@ -320,9 +326,18 @@ def _guard(owner: type, name: str, real: Callable) -> Callable:
         for each in written or [destination]:
             changed(self, member, each)
 
+    # A filtered copy checks and tells of each file itself (see `_COPIES`).
+    def filtered_copy(self: Any, kwargs: dict) -> bool:  # noqa: ANN401
+        return name in _COPIES and (
+            getattr(self, "_filt", None) is not None
+            or kwargs.get("filter") is not None
+        )
+
     if inspect.iscoroutinefunction(real):
         async def member(self: Any, *args, **kwargs) -> Any:  # noqa: ANN401
             check(self, args, kwargs)
+            if filtered_copy(self, kwargs):
+                return await getattr(super(owner, self), name)(*args, **kwargs)
             checked, into = listable(self, args, kwargs)
             for written, is_dir, filt in checked:
                 await arequire_listable(written, verb, is_dir, filt)
@@ -338,6 +353,8 @@ def _guard(owner: type, name: str, real: Callable) -> Callable:
     else:
         def member(self: Any, *args, **kwargs) -> Any:  # noqa: ANN401
             check(self, args, kwargs)
+            if filtered_copy(self, kwargs):
+                return getattr(super(owner, self), name)(*args, **kwargs)
             checked, into = listable(self, args, kwargs)
             for written, is_dir, filt in checked:
                 require_listable(written, verb, is_dir, filt)

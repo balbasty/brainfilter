@@ -579,8 +579,6 @@ def test_navigation_sees_the_whole_store(family, cached):
 
 
 def test_members_acting_on_a_tree_work_without_the_filter(family):
-    from bagof.paths import UnsupportedPathOperation
-
     ds = family(URL, mode="w").with_filter(sub="01")
     old = ds / "sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz"
     moved = run(old.move(ds / "sub-02/moved.nii.gz"))
@@ -593,17 +591,17 @@ def test_members_acting_on_a_tree_work_without_the_filter(family):
     assert copied._filt is ds._filt and run(copied.read_text()) == "x"
     into = run((ds / "README").copy_into(ds / "code"))
     assert rel([into]) == ["code/README"]
-    # a filtered folder is not copied yet (#89)
-    with pytest.raises(UnsupportedPathOperation, match="filtered folder"):
-        run((ds / "sub-01").copy(ds / "sub-09"))
-    with pytest.raises(UnsupportedPathOperation, match="filtered folder"):
-        run((ds / "sub-01").copy_into(ds / "derivatives"))
+    # a filtered folder is copied file by file (#89)
+    tree = run((ds / "sub-01").copy(ds / "sub-09"))
+    assert tree._filt is ds._filt
+    assert run((ds / "sub-09/anat/sub-01_T1w.nii.gz").read_text()) == "x"
 
 
 # the keyword-only parameters a listing member adds to bagof-paths' own
 EXTRA = {
     "iterdir": ("filter",), "walk": ("filter",),
     "glob": ("type", "filter"), "rglob": ("type", "filter"),
+    "copy": ("filter",), "copy_into": ("filter",), "download_to": ("filter",),
 }
 
 
@@ -614,11 +612,12 @@ def test_overrides_keep_the_signatures_of_bagof(mixin, base):
     # guard_members wraps the first definition of each write member: an
     # override must take what bagof-paths' member takes, sync or async alike;
     # a listing member may add keyword-only parameters after them (`type=`
-    # of glob and rglob, the per-call `filter=`), defaulting to None
+    # of glob and rglob, the per-call `filter=`), defaulting to None, and
+    # so may the copies (their `filter=`, #89)
     import bagof.paths
 
     from brainfilter import _filtered
-    from brainfilter._mode import _MEMBERS
+    from brainfilter._mode import _COPIES, _MEMBERS
 
     ours, theirs = getattr(_filtered, mixin), getattr(bagof.paths, base)
     checked = []
@@ -636,7 +635,7 @@ def test_overrides_keep_the_signatures_of_bagof(mixin, base):
         mine, bagofs = shape(member), shape(real)
         assert mine[:len(bagofs)] == bagofs, name
         for added, kind, default in mine[len(bagofs):]:
-            assert name not in _MEMBERS, name
+            assert name not in _MEMBERS or name in _COPIES, name
             assert added in EXTRA.get(name, ()), (name, added)
             assert (kind, default) == (inspect.Parameter.KEYWORD_ONLY, None)
         if name in _MEMBERS:
