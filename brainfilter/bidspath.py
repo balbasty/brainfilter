@@ -43,6 +43,12 @@ Inside `with path:`, the same members also refuse, with `RuntimeError`, a
 write to a JSON or TSV file the block covers, which its commit would
 overwrite; see [`Transaction`][brainfilter.Transaction].
 
+A concrete path can carry a [`BidsFilter`][brainfilter.BidsFilter], as it
+carries its mode (`path.with_filter(f)`, `BidsPath(url, filter=f)`): its
+listings keep what the filter selects, and every path derived from it
+carries the filter too. In virtual mode (`virtual=True`), a file the filter
+does not list does not exist; see `BidsPath.with_filter`.
+
 !!! warning "`suffix` is the BIDS suffix"
     On these paths `suffix` is the BIDS suffix (`T1w`) and `with_suffix`
     replaces it. The file extension is `extension` (`.nii.gz`) and is
@@ -56,7 +62,17 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from bagof.paths import AsyncPath, Path, PurePath
 
-from brainfilter._mode import ReadOnlyError, check_mode, guard_members
+from brainfilter._filtered import (
+    AsyncFilteredMixin,
+    FilteredMixin,
+    FilterStateMixin,
+)
+from brainfilter._mode import (
+    FilteredOutError,
+    ReadOnlyError,
+    check_mode,
+    guard_members,
+)
 from brainfilter._names import (
     DATATYPES,
     METADATA_EXTENSIONS,
@@ -67,14 +83,18 @@ from brainfilter._names import (
     check_entity,
     check_extension,
     check_suffix,
-    data_directory,
     datatype_of,
     format_name,
-    is_metadata,
+    guess_root,
     parse_name,
+    path_kind,
+    recording_index,
     role_of,
     same_label,
     sort_entities,
+)
+from brainfilter._names import (
+    applies_to as _applies_to,
 )
 from brainfilter._tree import (
     AsyncJSONContentMixin,
@@ -87,9 +107,11 @@ from brainfilter._tree import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable
+    from collections.abc import Awaitable, Mapping
 
     from typing_extensions import Self
+
+    from brainfilter.filter import BidsFilter
 
 __all__ = [
     "DATATYPES",
@@ -141,6 +163,7 @@ __all__ = [
     "BidsSidecarFile",
     "BidsTSVFile",
     "BidsTableSidecarFile",
+    "FilteredOutError",
     "PureBidsAslFile",
     "PureBidsBoldFile",
     "PureBidsCodeDirectory",
@@ -270,6 +293,7 @@ class BidsPathMixin:
     # and `_mode` by the root of each family.
     if TYPE_CHECKING:
         _mode: str
+        _filt: Any
         name: str
         parent: Self
         parents: tuple[Self, ...]
@@ -280,7 +304,13 @@ class BidsPathMixin:
 
     # -- construction and mode -----------------------------------------------
     def __init__(
-        self, path: object, *, mode: str | None = None, **kwargs
+        self,
+        path: object,
+        *,
+        mode: str | None = None,
+        filter: BidsFilter | Mapping[str, object] | None = None,
+        virtual: bool | None = None,
+        **kwargs,
     ) -> None:
         """Wrap a path object, or build one from a path string or URL.
 
@@ -291,6 +321,15 @@ class BidsPathMixin:
         mode
             `"r"` (read-only) or `"w"` (writable). By default, the mode of
             `path` if it is a BIDS path, else `"r"`.
+        filter
+            A `BidsFilter` the path carries (`BidsPath`, `AsyncBidsPath`),
+            or a mapping of its keywords (`{"sub": 1}`):
+            `BidsPath(url, filter=f)` is `BidsPath(url).with_filter(f)`. A
+            BIDS path given as `path` keeps its own filter, and `filter`
+            is combined with it.
+        virtual
+            Whether the files the filter does not list do not exist (see
+            `with_filter`).
         **kwargs
             `driver=` and `storage_options=`, as `bagof.paths.Path` takes
             them.
@@ -300,6 +339,26 @@ class BidsPathMixin:
             mode = getattr(path, "mode", None)
             mode = "r" if mode not in ("r", "w") else mode
         self._mode = check_mode(mode)
+        if not isinstance(self, FilterStateMixin):
+            if filter is not None or virtual is not None:
+                raise TypeError(
+                    f"{type(self).__name__} takes no filter: a pure path "
+                    "lists nothing; give it to a BidsPath or an AsyncBidsPath"
+                )
+            return
+        filt = getattr(path, "_filt", None)
+        if filt is not None:
+            family = type(self)._root
+            if not isinstance(filt.anchor, family):
+                filt = filt.for_family(family)
+        self._filt = filt
+        if filter is not None or virtual is not None:
+            from brainfilter.filter import _as_filter
+
+            filter = _as_filter(filter)
+            self._filt = self.with_filter(  # type: ignore[attr-defined]
+                *(() if filter is None else (filter,)), virtual=virtual
+            )._filt
 
     @property
     def mode(self) -> str:
@@ -379,44 +438,181 @@ class BidsPathMixin:
         """Everything from the first dot of the name (`.nii.gz`), or `""`."""
         return parse_name(self.name).extension
 
+    # Whether the path is a location (a concrete path), rather than a name
+    # relative to a dataset root (a pure path).
+    _located: ClassVar[bool] = False
+
+    def _bids_parts(self) -> tuple[str, ...] | None:
+        """Return the parts of the path below its dataset root, or `None`.
+
+        A relative pure path is relative to its dataset root. Under an
+        anchor (an absolute or store path), the root is guessed
+        (`guess_root`). A concrete path is a location: written relative to
+        the working directory, it is read from there, as its absolute form
+        (nothing is read but the working directory's name).
+        """
+        view = _view(self.wrapped)
+        if view is None:
+            return None
+        parts = view.parts
+        if not view.anchor:
+            if not self._located:
+                return parts
+            try:
+                here = _view(os.getcwd())
+            except OSError:     # no working directory: the path alone
+                here = None
+            if here is not None and here.anchor:
+                parts = (*here.parts[1:], *parts)
+            return guess_root(parts)
+        if parts and parts[0] == view.anchor:
+            parts = parts[1:]
+        return guess_root(parts)
+
+    def _recording_name(self) -> ParsedName:
+        """Parse the name of the recording the path lies in."""
+        parts = self._bids_parts()
+        if not parts:
+            return parse_name(self.name)
+        return parse_name(parts[recording_index(parts)])
+
     @property
     def entities(self) -> BidsEntities:
-        """The BIDS entities of the name; empty for a non-BIDS name."""
-        return BidsEntities(parse_name(self.name).entities)
+        """The BIDS entities of the name; empty for a non-BIDS name.
+
+        A file inside a directory recording (`sub-01_meg.ds/x.res4`) has
+        the entities of that recording.
+        """
+        return BidsEntities(self._recording_name().entities)
 
     @property
     def suffix(self) -> str | None:  # type: ignore[override]
         """The BIDS suffix (`T1w`, `bold`), or `None`.
 
+        A file inside a directory recording has the suffix of that
+        recording.
+
         !!! warning "This is not the file extension"
             See `extension` for `.nii.gz`.
         """
-        return parse_name(self.name).suffix
+        return self._recording_name().suffix
 
     @property
     def datatype(self) -> str | None:
-        """The datatype directory the path is in (`anat`, `func`), or `None`.
+        """The datatype of the path (`anat`, `func`), or `None`.
 
-        A file inside a data file that is a directory (a CTF MEG
-        `sub-01_meg.ds/`, an OME-Zarr `sub-01_BF.ome.zarr/`) is in the
-        datatype directory of that data file.
+        The name of the datatype folder BIDS defines, directly in a
+        `sub-<label>/` or `sub-<label>/ses-<label>/` folder of the dataset
+        root (or of a `derivatives/<pipeline>/` folder), that the path is
+        below, at any depth: a file inside a data file that is a directory
+        (a CTF MEG `sub-01_meg.ds/`, an OME-Zarr `sub-01_BF.ome.zarr/`) has
+        it too. A folder of a datatype name elsewhere
+        (`sub-01/anat/func/`) is not a datatype folder. The dataset root is
+        found as for `kind`: a relative `PureBidsPath` is relative to it
+        (`PureBidsPath("ds/sub-01/anat/x.nii.gz").datatype` is `None`),
+        while a concrete path written relative to the working directory is
+        read as its absolute form (`BidsPath("ds/sub-01/anat/x.nii.gz")`
+        is `anat`).
         """
-        view = _view(self.wrapped)
-        return None if view is None else datatype_of(view.parts)
+        parts = self._bids_parts()
+        return None if parts is None else datatype_of(parts)
+
+    @property
+    def kind(self) -> str:
+        """The kind of file the path is, from its name and place.
+
+        One of:
+
+        - `"data"`: a recording (`bold.nii.gz`, `blood.tsv`, `sbref`, `m0scan`,
+          `magnitude1`, `phasediff`), and every file inside a directory
+          recording (`sub-01_meg.ds/`, `sub-01_BF.ome.zarr/`);
+        - `"companion"`: a file that describes recordings (`events.tsv`,
+          `physio.tsv.gz`, `channels.tsv`, `coordsystem.json`,
+          `photo.jpg`, `.bval`, `.bvec`, ...);
+        - `"sidecar"`: a `.json` file that describes another file
+          (`T1w.json`, `events.json`, `participants.json`,
+          `scans.json`);
+        - `"table"`: `participants.tsv`, `samples.tsv`, `*_sessions.tsv`,
+          `*_scans.tsv`, `phenotype/*.tsv`;
+        - `"dataset"`: `dataset_description.json`, `README*`, `CHANGES`,
+          `LICENSE`, `CITATION.cff` at the root;
+        - `"other"`: everything else (`code/`, `stimuli/`,
+          `derivatives/`, unknown names).
+
+        !!! note "Where the dataset starts"
+            A relative `PureBidsPath` is a name relative to its dataset
+            root (`sub-01/anat/sub-01_T1w.nii.gz`), and no root is guessed
+            inside it (`sourcedata/sub-01/...` and `ds/sub-01/...` are
+            `"other"`). For an absolute or store path (`/data/ds/...`,
+            `memory://ds/...`), the root is guessed from the name alone,
+            without reading anything: the parent of the first
+            `sub-<label>` folder, or else the file's own folder
+            (`phenotype/` included). A concrete path (`BidsPath`,
+            `AsyncBidsPath`) is a location, so one written relative to the
+            working directory (`BidsPath("ds/sub-01/anat/...")`) is read
+            as its absolute form, and its root guessed. Each
+            `derivatives/<pipeline>/` folder is taken as the root of a
+            derivative dataset, nested ones included, and the path is
+            classified from the innermost one. Other nested datasets,
+            which only a `dataset_description.json` reveals, are not
+            recognised. A `dataset_description.json` is `"dataset"`
+            wherever it is.
+        """
+        parts = self._bids_parts()
+        return "other" if parts is None else path_kind(parts)
+
+    @property
+    def recording(self) -> Self:
+        """The directory recording the path lies in, or the path itself.
+
+        `PureBidsPath("sub-01/meg/sub-01_meg.ds/x.res4").recording` is
+        `PureBidsPath("sub-01/meg/sub-01_meg.ds")`.
+        """
+        parts = self._bids_parts()
+        if not parts:
+            return self
+        up = len(parts) - 1 - recording_index(parts)
+        return self if up == 0 else self.parents[up - 1]
+
+    def applies_to(self, data: object) -> bool:
+        """Whether this metadata file applies to a data file (inheritance).
+
+        BIDS inheritance between the two names: the metadata file is in
+        the data file's directory or above it, each of its entities is in
+        the data file's name with the same label, and its suffix is the
+        data file's or a companion suffix (`events`, `scans`, ...).
+        Whether a file exists, or where the dataset root is, is not asked.
+
+        Parameters
+        ----------
+        data : str or path
+            The data file, relative to the same root as this path.
+
+        Returns
+        -------
+        bool
+            Whether this file applies to `data`.
+
+        Examples
+        --------
+        >>> meta = PureBidsPath("T1w.json")
+        >>> meta.applies_to("sub-01/anat/sub-01_T1w.nii.gz")
+        True
+        """
+        return _applies_to(
+            _view(self.wrapped) or self.as_posix(), _view(data) or data
+        )
 
     @property
     def is_metadata(self) -> bool:
-        """Whether the name is a metadata file (`.json`, `.tsv`, `.bval`, ...).
+        """Whether the file describes another: a sidecar or a companion.
 
-        A `.tsv` file whose BIDS suffix is a data suffix (`beh`, `motion`,
-        `blood`) holds data, not metadata, and so does every file inside a
-        data file that is a directory (`sub-01_meg.ds/`).
+        `kind in {"sidecar", "companion"}`: `T1w.json`, `events.tsv`,
+        `physio.tsv.gz`, `.bval`. A table (`participants.tsv`,
+        `scans.tsv`), a recording (`beh.tsv`, every file inside
+        `sub-01_meg.ds/`) and a dataset file are not.
         """
-        view = _view(self.wrapped)
-        if view is not None and data_directory(view.parts) is not None:
-            return False
-        parsed = parse_name(self.name)
-        return is_metadata(parsed.suffix, parsed.extension)
+        return self.kind in ("sidecar", "companion")
 
     @property
     def subject(self) -> str | None:
@@ -791,7 +987,7 @@ def _seal(root: type) -> None:
 
 # -- concrete paths ------------------------------------------------------------
 @guard_members
-class BidsPath(TreeMixin, BidsPathMixin, Path):
+class BidsPath(FilteredMixin, TreeMixin, BidsPathMixin, Path):
     """A BIDS file or directory, on any storage `bagof.paths.Path` supports.
 
     The class is picked from the name; see the module documentation.
@@ -823,10 +1019,20 @@ class BidsPath(TreeMixin, BidsPathMixin, Path):
     `table[column] = values` and `del table[column]` write the file at
     once, in one atomic replace; inside `with dataset:` they are kept until
     the block ends. See `brainfilter.Transaction`.
+
+    `dataset.with_filter(f)` (or `BidsPath(url, filter=f)`) is the dataset
+    seen through a `BidsFilter`: `iterdir()`, `glob()`, `rglob()`,
+    `walk()`, `subjects()`, `sessions()` and the mapping of children list
+    what it selects, and every path derived from it carries it; with
+    `virtual=True`, a file it does not list does not exist. See
+    `with_filter`.
     """
 
-    # `_sidecar_memo`: the sidecars a table found last time (see `_tree`).
-    __slots__ = ("_mode", "_sidecar_memo")
+    _located: ClassVar[bool] = True
+
+    # `_sidecar_memo`: the sidecars a table found last time (see `_tree`);
+    # `_filt`: the filter the path carries (see `_filtered`).
+    __slots__ = ("_filt", "_mode", "_sidecar_memo")
 
 
 class BidsFile(BidsPath):
@@ -1211,7 +1417,7 @@ _seal(PureBidsPath)
 
 # -- async paths ---------------------------------------------------------------
 @guard_members
-class AsyncBidsPath(AsyncTreeMixin, BidsPathMixin, AsyncPath):
+class AsyncBidsPath(AsyncFilteredMixin, AsyncTreeMixin, BidsPathMixin, AsyncPath):
     """A BIDS file or directory whose I/O members are coroutines.
 
     The same BIDS surface, class dispatch and mode as `BidsPath`, over a
@@ -1226,11 +1432,15 @@ class AsyncBidsPath(AsyncTreeMixin, BidsPathMixin, AsyncPath):
     `await data.fieldmaps`, `await data.companion("events")`, and the
     shortcuts `await dwi.bval`, `await bold.events`, `await asl.m0scan`,
     ...), and iteration is `async for`. Writes are kept until the end of
-    `async with dataset:`.
+    `async with dataset:`. A filtered path (`with_filter`) lists, with
+    `async for`, what its filter selects, as on `BidsPath`.
     """
 
-    # `_sidecar_memo`: the sidecars a table found last time (see `_tree`).
-    __slots__ = ("_mode", "_sidecar_memo")
+    _located: ClassVar[bool] = True
+
+    # `_sidecar_memo`: the sidecars a table found last time (see `_tree`);
+    # `_filt`: the filter the path carries (see `_filtered`).
+    __slots__ = ("_filt", "_mode", "_sidecar_memo")
 
 
 class AsyncBidsFile(AsyncBidsPath):

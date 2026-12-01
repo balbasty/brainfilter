@@ -33,8 +33,9 @@ it goes through (one derived from the block's path, one built from a string,
 sync or async), and every read of the tree sees them: a file's keys and
 values, `as_dict()`, the directory listing (new files included), `sidecars`
 and `sidecar`, `companions` and `fieldmaps`, `subjects()` and `sessions()`,
-and `ds.filter()` with `BidsFilter.walk` and `awalk`, which list the new
-files with the folders that hold them and read the sidecars and
+and the listings of a filtered path (`ds.with_filter(f).rglob("*")`,
+`iterdir()`, `glob()`, `walk()`, sync and async), which list the new files
+with the folders that hold them and read the sidecars and
 `participants.tsv` as the block holds them. A write that raises leaves the
 file's content as it was. Leaving the block with an exception discards
 everything: nothing is written. Leaving it cleanly writes each changed file
@@ -42,12 +43,14 @@ once. A file that was read but not changed is not written, and in a table
 that changed, the cells left unchanged keep their exact text.
 
 The members a path shares with `pathlib` read the store as it is, inside a
-block too: `iterdir`, `glob`, `rglob`, `walk`, `exists`, `stat`,
-`read_text`, `read_bytes` and `open` do not show a new file until the
-commit has written it, nor an edit before then. `BidsFilter.select` lists
-nothing: it reads the sidecars of the paths it is given as the block holds
-them, so a listing made with `rglob` misses the new files, and one made
-with `walk` has them.
+block too: `exists`, `stat`, `read_text`, `read_bytes` and `open` do not
+show a new file until the commit has written it, nor an edit before then,
+and neither do `iterdir`, `glob`, `rglob` and `walk` on a path without a
+filter. On a filtered path, they list the files the block holds, as the
+tree does. `BidsFilter.select` lists nothing: it reads the sidecars of the
+paths it is given as the block holds them, so a listing made with the
+`rglob` of a path without a filter misses the new files, and one made
+with a filtered path's has them.
 
 Inside a block, the search for a file's sidecars lists each directory
 below the block's root once, and uses that listing again for the rest of
@@ -174,9 +177,11 @@ import contextlib
 import copy
 import errno
 import os
+import posixpath
 import threading
+import weakref
 from contextvars import ContextVar
-from pathlib import PurePath
+from pathlib import PurePath, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from brainfilter import _content
@@ -334,6 +339,22 @@ def writing_through() -> Iterator[None]:
         _WRITING_THROUGH.reset(token)
 
 
+# Whether this context is in `write_file`, which tells of the file it
+# writes once (see `writing_file`).
+_WRITING_FILE: ContextVar[bool] = ContextVar(
+    "brainfilter_writing_file", default=False
+)
+
+
+def writing_file() -> bool:
+    """Whether this context is writing a file with `write_file`.
+
+    The path members it calls (`mkdir`, `staged`, the stage's writes) are
+    not told of to the listeners: `write_file` tells of the file, once.
+    """
+    return _WRITING_FILE.get()
+
+
 def in_block(tx: _TransactionBase) -> bool:
     """Whether this context is inside `tx`'s block, and `tx` is open."""
     return tx._state == _OPEN and tx in _ACTIVE.get()
@@ -379,6 +400,20 @@ def pending_names(directory: object) -> set[str]:
         if tx._state == _OPEN:
             names |= tx._buffer.names_in(directory)
     return names
+
+
+def held_text(path: object) -> str | None:
+    """Return the text of the file at `path` as a block open here holds it.
+
+    `None` when no block open in this context holds it with content.
+    """
+    tx = active_for(path)
+    if tx is None:
+        return None
+    entry = tx._buffer.get(path)
+    if entry is None or entry.absent():
+        return None
+    return _content.dump(entry.kind, entry.content)
 
 
 def pending_tree(top: object) -> dict[tuple[str, ...], dict[str, bool]]:
@@ -427,11 +462,125 @@ _CHANGES_LOCK = threading.Lock()
 _changes = 0
 
 
-def changed() -> None:
-    """Count one change of a store made through brainfilter."""
+# The objects told of each change (a filtered path's `_Filtered`, whose
+# cache it keeps in step), held weakly: by the location of the folder they
+# watch (see `place`), or, until they know it, told of every change.
+# Guarded by `_CHANGES_LOCK`.
+_LISTENERS: dict[tuple, weakref.WeakSet] = {}
+_UNPLACED: weakref.WeakSet = weakref.WeakSet()
+
+# The members that may move, remove or replace a folder above the one a
+# listener watches (a stage or a copy of a whole tree included), which
+# every listener is told of.
+_MOVES = frozenset({
+    None, "rmdir", "rename", "replace", "move", "move_into", "symlink_to",
+    "staged", "upload_from", "copy", "copy_into", "download_to",
+})
+
+
+def changed(
+    path: object = None, member: str | None = None, target: object = None,
+) -> None:
+    """Count one change of a store made through brainfilter, and tell of it.
+
+    `member` is the path member that made it (`write_text`, `mkdir`,
+    `rename`, ..., `write_file` for a JSON or TSV file written), `path` the
+    path it was called on, and `target` its destination, if any. `member`
+    is `None` for a change not known to be done (a member that raised).
+    The listeners (see `listen`) of a folder at or above `path` or `target`
+    are told, with `listener.changed(path, member, target, places)`,
+    `places` the `place` of both, in the thread that made the change;
+    every listener is, for a change that may move or remove a folder (or
+    that names no path).
+    """
     global _changes
     with _CHANGES_LOCK:
         _changes += 1
+        anyone = bool(_UNPLACED) or any(_LISTENERS.values())
+    if not anyone:
+        return
+    places = (place(path), place(target))
+    with _CHANGES_LOCK:
+        if member in _MOVES or places == (None, None):
+            listeners = {
+                listener for watching in _LISTENERS.values()
+                for listener in watching
+            }
+        else:
+            listeners = {
+                listener for at in places if at is not None
+                for depth in range(len(at) + 1)
+                for listener in _LISTENERS.get(at[:depth], ())
+            }
+        listeners.update(_UNPLACED)
+    for listener in listeners:
+        listener.changed(path, member, target, places)
+
+
+def counted() -> None:
+    """Count one change, telling no listener: it changed no listing."""
+    global _changes
+    with _CHANGES_LOCK:
+        _changes += 1
+
+
+def listen(listener: object, top: object = None) -> None:
+    """Tell `listener` of the changes `changed` counts, while it lives.
+
+    With `top`, of the changes at or below it (and of those that may move
+    it); without, of every change. It is held weakly, and has a
+    `changed(path, member, target, places)` method, which must not raise,
+    block or await.
+    """
+    at = None if top is None else place(top)
+    with _CHANGES_LOCK:
+        for watching in _LISTENERS.values():
+            watching.discard(listener)
+        if at is None:
+            _UNPLACED.add(listener)
+            return
+        _UNPLACED.discard(listener)
+        watching = _LISTENERS.get(at)
+        if watching is None:
+            # A good moment to forget the folders no one watches.
+            for gone in [k for k, w in _LISTENERS.items() if not w]:
+                del _LISTENERS[gone]
+            watching = _LISTENERS[at] = weakref.WeakSet()
+        watching.add(listener)
+
+
+def place(path: object) -> tuple | None:
+    """Return where `path` is, as a tuple of names, or `None` for a string.
+
+    The same for every name of one place, as `_location` tells, and the
+    place of a folder is the start of the places below it: a local path
+    is resolved (`("", *parts)`), a remote one collapsed lexically
+    (`(scheme, *parts)`). Nothing is read but the local links.
+    """
+    try:
+        if path.is_local():  # type: ignore[attr-defined]
+            return ("", *PurePath(os.path.realpath(os.fspath(path))).parts)
+        scheme, _, rest = str(path).rpartition("://")
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+    return (scheme, *PurePosixPath(posixpath.normpath("/" + rest)).parts)
+
+
+# How many times a block has given a file content (an edit, or a file it
+# reads in): what a block holds differs from one count to the next.
+_edits = 0
+
+
+def edited() -> None:
+    """Count one edit a block holds (see `edits`)."""
+    global _edits
+    with _CHANGES_LOCK:
+        _edits += 1
+
+
+def edits() -> int:
+    """Return how many edits `edited` has counted so far."""
+    return _edits
 
 
 def changes() -> int:
@@ -727,6 +876,7 @@ class _Buffer:
                     missing=text is None,
                 )
                 self._index(location, entry)
+        edited()
         return entry
 
     def _index(self, location: tuple[str, Any], entry: _Entry) -> None:
@@ -1234,9 +1384,11 @@ class _TransactionBase:
         """Return the path to write `path` through: of this family, writable.
 
         A file may have been held through a path of the other family, or a
-        read-only one; the transaction was opened on a writable path.
+        read-only one; the transaction was opened on a writable path. It is
+        written without a filter: a virtual path's file was checked when it
+        was given content.
         """
-        return in_family(path, self._family).with_mode("w")
+        return in_family(path, self._family)._bare().with_mode("w")
 
     def _failed(
         self, plan: list, index: int, error: Exception
@@ -1269,28 +1421,48 @@ def _doing(tx: _TransactionBase) -> str:
     return "being committed" if tx._state == _COMMITTING else "open"
 
 
+def _unfiltered(path: Any) -> Any:  # noqa: ANN401
+    """Return a path without its filter: a write through was checked already."""
+    bare = getattr(path, "_bare", None)
+    return path if bare is None else bare()
+
+
 def write_file(path: BidsPath, data: bytes) -> None:
     """Replace the file at `path` with `data`, in one step."""
+    path = _unfiltered(path)
+    # The members it calls are not told of one by one: the file is, once.
+    token = _WRITING_FILE.set(True)
     try:
         parent = path.parent
         if not parent.exists():
             parent.mkdir(parents=True, exist_ok=True)
         with path.staged() as staged:
             staged.write_bytes(data)
-    finally:
-        changed()
+    except BaseException:
+        _WRITING_FILE.reset(token)
+        changed(path)
+        raise
+    _WRITING_FILE.reset(token)
+    changed(path, "write_file")
 
 
 async def awrite_file(path: AsyncBidsPath, data: bytes) -> None:
     """Replace the file at `path` with `data`, in one step (a coroutine)."""
+    path = _unfiltered(path)
+    # The members it calls are not told of one by one: the file is, once.
+    token = _WRITING_FILE.set(True)
     try:
         parent = path.parent
         if not await parent.exists():
             await parent.mkdir(parents=True, exist_ok=True)
         async with path.staged() as staged:
             await staged.write_bytes(data)
-    finally:
-        changed()
+    except BaseException:
+        _WRITING_FILE.reset(token)
+        changed(path)
+        raise
+    _WRITING_FILE.reset(token)
+    changed(path, "write_file")
 
 
 class Transaction(_TransactionBase):

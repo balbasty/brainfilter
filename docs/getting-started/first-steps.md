@@ -179,12 +179,36 @@ digits are sorted by value.
 ```
 
 Suppose you want only the T1-weighted images of one subject. The dataset's
-`filter()` method takes a description of that selection, lists the dataset,
-and returns the files to keep.
+`with_filter()` method takes a description of that selection, and returns
+the dataset seen through it: its listings (`iterdir()`, `glob()`, `rglob()`,
+`walk()`) keep the files whose names match, and the folders that may hold
+some; `type="file"` keeps the files alone. Nothing is read until a listing
+is asked for.
 
 ```pycon
->>> kept = ds.filter(sub=1, datatype="anat", suffix="T1w")
->>> print(*[p.relative_to(ds).as_posix() for p in kept], sep="\n")
+>>> selection = ds.with_filter(sub=1, datatype="anat", suffix="T1w")
+>>> kept = list(selection.rglob("*", type="file"))
+>>> print(*sorted(p.relative_to(ds).as_posix() for p in kept), sep="\n")
+sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.json
+sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.nii.gz
+sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-02_T1w.json
+sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-02_T1w.nii.gz
+```
+
+A filter is a pattern on names, as a glob is, and it ranges over every kind
+of file: the two images came back with the two sidecars beside them, whose
+names have the same subject, datatype and suffix. The dataset-level
+`T1w.json` has no subject, so it does not match;
+`ds.with_filter(suffix="T1w")` would list it. The `associated` option adds the files that describe a
+selection, whatever their names: the sidecars of each image, found by the
+[inheritance principle](../concepts/inheritance.md), the tables of its
+session, subject and dataset, and the dataset's description and `README`
+(see [Associated files](../concepts/associated-files.md)).
+
+```pycon
+>>> described = selection.with_filter(associated=True)
+>>> files = described.rglob("*", type="file")
+>>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 README
 T1w.json
 dataset_description.json
@@ -197,29 +221,26 @@ sub-01/ses-1/sub-01_ses-1_scans.tsv
 sub-01/sub-01_sessions.tsv
 ```
 
-Two images were requested, yet ten files came back. The extra files are the
-ones that describe those two images: the sidecars next to them, the
-dataset-level `T1w.json`, the `scans.tsv` and `sessions.tsv` of the subject,
-and the files every BIDS dataset needs (`README`, `dataset_description.json`,
-`participants.tsv`). A selection that kept the images alone would leave the
-recordings impossible to interpret, so brainfilter keeps what applies to them
-automatically.
-
-The result is a list of ordinary `BidsPath` objects, still read-only, that can
-be read, copied or opened like any other path. Nothing was downloaded to
-build it; the only work was listing the directories. That distinction matters
+The files are ordinary `BidsPath` objects, still read-only, that can be
+read, copied or opened like any other path; they carry the filter, as every
+path derived from `selection` does (`selection / "sub-01"`, `parent`, ...).
+Nothing was downloaded to list them; the only work was listing the
+directories. That distinction matters
 on a remote store, where it is the difference between fetching a few
 kilobytes of names and gigabytes of images.
 
-The keywords of `filter()` are those of a
+The keywords of `with_filter()` are those of a
 [`BidsFilter`][brainfilter.BidsFilter], which holds the same selection as an object of
-its own. Build one when a selection is reused, and pass it to `filter()` or
-call its `walk()` method with the dataset; the two give the same files.
+its own. Build one when a selection is reused, and pass it to
+`with_filter()`; its `matches()` method tests one name, without listing
+anything.
 
 ```pycon
 >>> from brainfilter import BidsFilter
 >>> t1w_of_01 = BidsFilter(sub=1, datatype="anat", suffix="T1w")
->>> ds.filter(t1w_of_01) == t1w_of_01.walk(ds) == kept
+>>> set(ds.with_filter(t1w_of_01).rglob("*", type="file")) == set(kept)
+True
+>>> t1w_of_01.matches("sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.json")
 True
 ```
 

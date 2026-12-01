@@ -1,3 +1,5 @@
+import copy
+import pickle
 import re
 from pathlib import Path
 
@@ -8,12 +10,17 @@ from brainfilter.conditions import (
     AndGlob,
     Glob,
     Globish,
+    Missing,
+    Not,
     NotACondition,
     Or,
     OrGlob,
+    Present,
     Regex,
     Regexish,
 )
+from brainfilter.filter import BidsFilter
+from brainfilter.tests.conftest import walk
 
 
 def test_glob_call():
@@ -117,3 +124,64 @@ def test_regex_full_defaults_to_the_caller():
     assert Regexish(Regex("a", full=False), full=True).full is False
     either = Regexish(Or(Regex("a"), Regex("b", full=False)), full=True)
     assert [c.full for c in either.cond] == [True, False]
+
+
+@pytest.mark.parametrize("value", [
+    "02", {"01", "02"}, Missing, Glob("0*"), re.compile("0[12]"),
+])
+def test_not_pickles_and_copies(value):
+    for copied in (pickle.loads(pickle.dumps(Not(value))), copy.copy(Not(value)),
+                   copy.deepcopy(Not(value))):
+        assert isinstance(copied, Not)
+        # (a set may print its members in another order once copied)
+        assert repr(copied) == repr(Not(value)) or copied.value == value
+
+
+def test_not_of_not_stays_its_value_through_pickle():
+    assert pickle.loads(pickle.dumps(Not(Not("02")))) == "02"
+
+
+@pytest.mark.parametrize("make", [
+    lambda: BidsFilter(sub=Not("02")),
+    lambda: BidsFilter(sub="01") & BidsFilter(acq=Not("x")),
+    lambda: ~BidsFilter(run=Not({1, 2})) | BidsFilter(sub=Not(Missing)),
+    lambda: BidsFilter(Flag=Not(True), participants={"age": Not(Missing)}),
+])
+def test_a_filter_holding_not_pickles_and_copies(make):
+    f = make()
+    listing = [
+        "dataset_description.json",
+        "sub-01/anat/sub-01_T1w.nii.gz", "sub-01/anat/sub-01_acq-x_T1w.nii.gz",
+        "sub-02/func/sub-02_task-a_run-1_bold.nii.gz",
+        "sub-03/func/sub-03_task-a_bold.nii.gz",
+    ]
+    for copied in (pickle.loads(pickle.dumps(f)), copy.deepcopy(f)):
+        assert repr(copied) == repr(f)
+        if not f._reads_sidecars and not f._reads_participants:
+            assert copied.select(listing) == f.select(listing)
+
+
+def test_a_filter_on_sidecar_values_pickles(tmp_path):
+    from brainfilter.bidspath import BidsPath
+
+    root = BidsPath(str(tmp_path / "ds")).with_mode("w")
+    files = {
+        "dataset_description.json": "{}",
+        "sub-01/func/sub-01_task-a_bold.nii.gz": "",
+        "sub-01/func/sub-01_task-a_bold.json": '{"EchoTime": 0.03, "On": true}',
+        "sub-02/func/sub-02_task-a_bold.nii.gz": "",
+        "sub-02/func/sub-02_task-a_bold.json": '{"EchoTime": 0.05, "Name": "x"}',
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    f = BidsFilter(
+        EchoTime={0.03, Missing}, On=Not(False), sidecar={"Other": Not({None})},
+    ) | BidsFilter(Name=Glob("x*"), EchoTime=0.05)
+    g = BidsFilter(On=True, EchoTime=Present)
+    for h in (f, g):
+        copied = pickle.loads(pickle.dumps(h))
+        assert repr(copied) == repr(h)
+        assert walk(copied, root) == walk(h, root)
+    assert len(walk(f, root)) == 5
+    assert len(walk(g, root)) == 2

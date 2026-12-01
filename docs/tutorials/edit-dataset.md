@@ -237,8 +237,9 @@ a quick check that the transaction touched what you expected and nothing more.
 
 While the block is open, the files on disk have not changed yet. A read through
 brainfilter sees your edits; reading the raw text of the file does not. Listings
-follow the same line: a new file is listed by `keys()`, `subjects()` and
-`ds.filter()` as soon as it is given content, but `glob()` and `iterdir()`
+follow the same line: a new file is listed by `keys()`, `subjects()` and the
+listings of a filtered dataset (`ds.with_filter(f).rglob("*")`) as soon as it
+is given content, but the `glob()` and `iterdir()` of a path without a filter
 list the store, where it appears when the block ends.
 
 ```pycon

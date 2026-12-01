@@ -98,13 +98,24 @@ def _root_guess(parents: list[Any]) -> int:
     return 0
 
 
+def _is_pipeline(directory: Any) -> bool:  # noqa: ANN401
+    """Whether `directory` is a `derivatives/<pipeline>/` folder.
+
+    BIDS reserves those for derivative datasets, so each is the root of the
+    files below it, with a `dataset_description.json` or without, as for
+    `PureBidsPath.kind` and `BidsFilter`.
+    """
+    return directory.parent.name == "derivatives" and bool(directory.name)
+
+
 def _levels(path: _P, kind: str = "list") -> _Search:
     """List the directories BIDS inheritance reaches from `path`, once each.
 
     Returns `(levels, data_rel, rooted)`: `levels` holds `(directory,
     names, rel_dir)` from the file's own directory up to its dataset root,
-    the nearest that holds a `dataset_description.json` (`rooted`), or the
-    file's own directory alone when there is none; `rel_dir` and `data_rel`
+    the nearest that holds a `dataset_description.json` or is a
+    `derivatives/<pipeline>/` folder (`rooted`), or the file's own
+    directory alone when there is none; `rel_dir` and `data_rel`
     are the directory and the file relative to the root (to the file's own
     directory without one), as `applies_to` expects. `kind` is the kind of
     listing asked for (see `_list`).
@@ -123,13 +134,13 @@ def _levels(path: _P, kind: str = "list") -> _Search:
     for directory in parents[:guess + 1]:
         names = yield from _list(directory, kind)
         listed.append((directory, names))
-        if DATASET_DESCRIPTION in names:
+        if DATASET_DESCRIPTION in names or _is_pipeline(directory):
             rooted = True
             break
     else:
         above = parents[guess + 1:]
         for index, directory in enumerate(above):
-            if (yield from _probe(directory)):
+            if _is_pipeline(directory) or (yield from _probe(directory)):
                 rooted = True
                 for level in above[:index + 1]:
                     listed.append((level, (yield from _list(level, kind))))

@@ -1015,7 +1015,9 @@ def test_a_thread_cannot_write_past_a_transaction(ds):
                         future.result()
                     message = str(info.value)
                     assert "another thread or task" in message
-                    assert str(path) in message and str(ds) in message
+                    # the message quotes the paths (`repr`)
+                    assert repr(str(path)) in message
+                    assert repr(str(ds)) in message
                 future = pool.submit(
                     (ds / "participants.tsv").__setitem__, "x", [1, 2]
                 )
@@ -1747,7 +1749,7 @@ def test_a_file_and_a_file_below_it_write_nothing(ds, file_first):
             ds["T1w.json"]["Inside"] = 1
             for edit in edits if file_first else reversed(edits):
                 edit()
-    assert str(a) in str(info.value)
+    assert repr(str(a)) in str(info.value)
     assert tx.written == []
     assert on_disk(ds / "T1w.json") == FILES["T1w.json"]
     assert not (ds / "sub-09").exists()

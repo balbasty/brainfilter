@@ -5,9 +5,10 @@ import pytest
 import typing_extensions
 
 from brainfilter._names import applies_to, parse_path
-from brainfilter.bidspath import BidsPath, PureBidsPath
-from brainfilter.conditions import And, Glob, Not, Or, Regex
+from brainfilter.bidspath import AsyncBidsPath, BidsPath, PureBidsPath
+from brainfilter.conditions import And, Glob, Missing, Not, Or, Regex
 from brainfilter.filter import BidsFilter
+from brainfilter.tests.conftest import walk
 
 # -- ported from brainspresso tests/test_bids_select.py ------------------------
 
@@ -81,14 +82,12 @@ def test_select_optional_folders():
     assert "sourcedata/raw.zip" not in kept
 
 
-def test_select_suffix_with_inheritance():
+def test_select_suffix_matches_every_kind_of_file():
+    # the images and the sidecar: exactly the names with that suffix
     kept = set(BidsFilter(suffix=["T1w"]).select(LISTING))
-    assert kept == ALWAYS | {
+    assert kept == {
         "T1w.json",
-        "sub-01/sub-01_sessions.tsv",
-        "sub-01/ses-1/sub-01_ses-1_scans.tsv",
         "sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz",
-        "sub-02/sub-02_sessions.tsv",
         "sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz",
     }
 
@@ -106,13 +105,11 @@ def test_select_task_includes_matching_sidecars_and_events():
 
 def test_select_subjects_sessions_datatypes():
     kept = set(BidsFilter(sub=["sub-02"], datatype=["dwi"]).select(LISTING))
-    assert {
+    assert kept == {
         "sub-02/ses-1/dwi/sub-02_ses-1_dwi.nii.gz",
         "sub-02/ses-1/dwi/sub-02_ses-1_dwi.bval",
         "sub-02/ses-1/dwi/sub-02_ses-1_dwi.bvec",
-        "sub-02/sub-02_sessions.tsv",
-    } <= kept
-    assert not any(p.startswith("sub-01") for p in kept)
+    }
 
     kept = set(
         BidsFilter(sub=Not(["02"]), ses=["2"]).select(LISTING)
@@ -135,9 +132,10 @@ def test_select_globs():
         "sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz",
     }
     assert "bold_group.html" not in kept and "README" not in kept
-    assert "dataset_description.json" in kept
-    # same-name sidecar next to the data file
+    # every name must match `include`: the sidecar in the folder does
+    assert "dataset_description.json" not in kept
     assert "sub-01/ses-1/anat/sub-01_ses-1_T2w.json" in kept
+    assert kept == data | {"sub-01/ses-1/anat/sub-01_ses-1_T2w.json"}
 
 
 def test_unknown_folder():
@@ -159,12 +157,12 @@ def test_select_is_sorted_and_deduplicated():
     assert kept == sorted(set(kept))
 
 
-def test_keep_subject():
+def test_could_match_a_subject():
     f = BidsFilter(sub=Not({"sub-02", "03"}))
-    assert f.keep_subject("01") and f.keep_subject("sub-01")
-    assert not f.keep_subject("02") and not f.keep_subject("03")
-    assert f.keep_subject("04")
-    assert BidsFilter().keep_subject("03")
+    assert f.could_match("sub-01")
+    assert not f.could_match("sub-02") and not f.could_match("sub-03")
+    assert f.could_match("sub-04")
+    assert BidsFilter().could_match("sub-03")
 
 
 def test_entity_keywords():
@@ -180,7 +178,8 @@ def test_entity_keywords():
         "sub-03/anat/sub-03_acq-mprage_run-2_T1w.nii.gz",
     }
     assert "sub-03/anat/sub-03_acq-mprage_T1w.json" in kept
-    assert "T1w.json" in kept and "T2w.json" not in kept
+    # a name without `acq` does not match
+    assert "T1w.json" not in kept and "T2w.json" not in kept
     # numbers, prefixes, any-of
     kept = set(BidsFilter(acq="acq-mprage", run=[2]).select(LIST))
     assert _data(kept) == {"sub-03/anat/sub-03_acq-mprage_run-2_T1w.nii.gz"}
@@ -299,8 +298,8 @@ def test_include_exclude_regex():
     kept = set(BidsFilter(
         include=re.compile(r"_T1w\."), exclude=[re.compile(r"\.html$"), "*"]
     ).select(LISTING))
-    # `exclude="*"` removes everything but dataset_description.json
-    assert kept == {"dataset_description.json"}
+    # `exclude` is an ordinary condition: `"*"` removes every name
+    assert kept == set()
     kept = set(BidsFilter(include=re.compile(r"_T1w\.")).select(LISTING))
     assert _data(kept) == {
         "sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz",
@@ -333,8 +332,8 @@ def test_extension_filter():
 
 def test_not():
     assert Not(Not("a")) == "a"
-    assert BidsFilter(sub=Not("01")).keep_subject("02")
-    assert not BidsFilter(sub=Not(Glob("0*"))).keep_subject("02")
+    assert BidsFilter(sub=Not("01")).could_match("sub-02")
+    assert not BidsFilter(sub=Not(Glob("0*"))).could_match("sub-02")
     listing = ["sub-01/anat/sub-01_T1w.nii.gz",
                "sub-01/anat/sub-01_acq-x_T1w.nii.gz"]
     # a file without the entity passes Not(x) unless x keeps it
@@ -345,9 +344,14 @@ def test_not():
         BidsFilter(acq={Not("x"), "y"})
 
 
-def test_other_top_level_folders_are_skipped():
-    kept = BidsFilter().select(["models/x.json", "README", "./CHANGES"])
-    assert kept == ["./CHANGES", "README"]
+def test_other_top_level_folders_are_considered():
+    # unknown top-level folders are files like any other; the optional ones
+    # are ignored unless requested
+    listing = ["models/x.json", "README", "./CHANGES", "code/run.py"]
+    assert BidsFilter().select(listing) == ["./CHANGES", "README", "models/x.json"]
+    assert BidsFilter(folders="code").select(listing) == [
+        "./CHANGES", "README", "code/run.py", "models/x.json",
+    ]
 
 
 def test_select_path_objects():
@@ -358,7 +362,7 @@ def test_select_path_objects():
     assert all(isinstance(p, PureBidsPath) for p in kept)
     # already relative
     rel = [PureBidsPath(p) for p in LISTING]
-    assert [str(p) for p in BidsFilter(task="rest").select(rel)] == (
+    assert [p.as_posix() for p in BidsFilter(task="rest").select(rel)] == (
         BidsFilter(task="rest").select(LISTING)
     )
     # strings under a root
@@ -380,10 +384,12 @@ def test_walk_local(tmp_path):
     for f in (
         BidsFilter(), BidsFilter(sub="02"), BidsFilter(folders="derivatives")
     ):
-        kept = f.walk(str(tmp_path))
+        kept = walk(f, str(tmp_path))
         assert all(isinstance(p, BidsPath) for p in kept)
         root = BidsPath(str(tmp_path))
-        assert [str(p.relative_to(root)) for p in kept] == f.select(LISTING)
+        assert [p.relative_to(root).as_posix() for p in kept] == (
+            f.select(LISTING)
+        )
 
 
 def test_walk_memory():
@@ -392,9 +398,11 @@ def test_walk_memory():
     _make(root, LISTING)
     try:
         f = BidsFilter(datatype="anat")
-        kept = f.walk(root)
-        assert [str(p.relative_to(root)) for p in kept] == f.select(LISTING)
-        assert f.walk("memory:///brainfilter-walk") == kept
+        kept = walk(f, root)
+        assert [p.relative_to(root).as_posix() for p in kept] == (
+            f.select(LISTING)
+        )
+        assert walk(f, "memory:///brainfilter-walk") == kept
     finally:
         import fsspec
         fsspec.filesystem("memory").rm("/brainfilter-walk", recursive=True)
@@ -503,7 +511,7 @@ def test_closure_compares_index_entities_by_number():
         "sub-01/anat/sub-01_run-1_T1w.json",
     ]
     # `run-1_T1w.json` applies to sub-02 (dropped) and, by number, to sub-01
-    assert BidsFilter(sub="01").select(listing) == [
+    assert BidsFilter(sub="01", associated=True).select(listing) == [
         "dataset_description.json",
         "run-1_T1w.json",
         "sub-01/anat/sub-01_run-01_T1w.nii.gz",
@@ -541,9 +549,7 @@ OTHER_DATA = [
 
 
 def _under(listing, *prefixes):
-    return {"dataset_description.json"} | {
-        p for p in listing if p.startswith(prefixes)
-    }
+    return {p for p in listing if p.startswith(prefixes)}
 
 
 def test_select_all_keeps_non_imaging_data():
@@ -556,17 +562,16 @@ def test_select_all_keeps_non_imaging_data():
     ({"datatype": "pet"}, ("sub-01/pet/",)),
     ({"datatype": "nirs"}, ("sub-01/nirs/",)),
     ({"sub": "01", "datatype": "eeg"}, ("sub-01/eeg/",)),
-    # electrodes and coordsystem have `space`, the recording has not
-    ({"task": "x", "datatype": "eeg"}, ("sub-01/eeg/",)),
+    # electrodes and coordsystem have no `task`
+    ({"task": "x", "datatype": "eeg"}, ("sub-01/eeg/sub-01_task-x",)),
     # a recording table is chosen by its own suffix
     ({"suffix": "blood"}, ("sub-01/pet/sub-01_recording-manual_blood",)),
     ({"suffix": "beh"}, ("sub-01/beh/",)),
-    # physio is data, and a companion of the bold run
+    # the physio recording and its sidecar, not the bold run
     ({"suffix": "physio"}, ("sub-01/func/sub-01_task-x_recording",)),
-    ({"suffix": "bold"}, ("sub-01/func/",)),
-    # the events alone in sub-02 are a data file with no `recording`
+    ({"suffix": "bold"}, ("sub-01/func/sub-01_task-x_bold",)),
     ({"recording": "cardiac"}, ("sub-01/func/sub-01_task-x_recording",)),
-    # a companion is a data file a filter selects, with its JSON sidecar
+    # a companion and its JSON sidecar both have its suffix
     ({"suffix": "events"}, ("sub-02/beh/",)),
     ({"suffix": "channels"}, ("sub-01/motion/sub-01_task-x_tracksys-imu_ch",
                                 "sub-01/eeg/sub-01_task-x_channels")),
@@ -579,42 +584,38 @@ def test_select_non_imaging_data(kwargs, prefixes):
     )
 
 
-def test_a_companion_with_no_recording_is_judged_as_data():
+def test_a_companion_with_no_recording_is_matched_on_its_name():
     # `sub-02/beh/*_events.tsv` describes no recording of the listing
     events = _under(OTHER_DATA, "sub-02/")
     assert set(BidsFilter(sub="02").select(OTHER_DATA)) == events
     assert set(BidsFilter(task="y").select(OTHER_DATA)) == events
     assert set(BidsFilter(suffix="events").select(OTHER_DATA)) == events
-    assert not set(BidsFilter(task="x").select(OTHER_DATA)) & (
-        events - {"dataset_description.json"}
-    )
-    assert set(BidsFilter(suffix="T1w").select(OTHER_DATA)) == {
-        "dataset_description.json"
-    }
-    # an entity filter on an entity it lacks rejects it, as any data file;
-    # its directories name its subject; it needs no dataset root
+    assert not set(BidsFilter(task="x").select(OTHER_DATA)) & events
+    assert BidsFilter(suffix="T1w").select(OTHER_DATA) == []
+    # an entity filter on an entity it lacks rejects it, as any name; its
+    # directories name its subject; it needs no dataset root
     desc = ["dataset_description.json"]
     alone = ["sub-03/ses-1/beh/task-z_events.tsv"]
-    assert BidsFilter(sub="03", ses="1").select(desc + alone) == (
-        desc + alone
-    )
-    assert BidsFilter(sub="03", run=2).select(desc + alone) == desc
-    assert BidsFilter(sub="01").select(desc + alone) == desc
-    assert BidsFilter(ses="2").select(desc + alone) == desc
+    assert BidsFilter(sub="03", ses="1").select(desc + alone) == alone
+    assert BidsFilter(sub="03", run=2).select(desc + alone) == []
+    assert BidsFilter(sub="01").select(desc + alone) == []
+    assert BidsFilter(ses="2").select(desc + alone) == []
     assert BidsFilter(sub="03").select(alone) == alone
 
 
-def test_metadata_with_no_data_is_judged_on_what_it_names():
+def test_a_sidecar_alone_is_matched_on_its_name():
     # a sidecar that describes no data file of the listing
     desc = ["dataset_description.json"]
     alone = ["sub-03/ses-1/beh/task-z_beh.json"]
-    f = BidsFilter(sub="03", ses="1", run=2)
-    assert f.select(desc + alone) == desc + alone
-    assert BidsFilter(sub="01").select(desc + alone) == desc
-    assert BidsFilter(ses="2").select(desc + alone) == desc
-    assert BidsFilter(suffix="beh").select(desc + alone) == desc + alone
-    # outside every dataset root it is never kept on its own
-    assert not f.select(alone)
+    assert BidsFilter(sub="03", ses="1").select(desc + alone) == alone
+    # a name without `run` does not match a filter on it
+    assert BidsFilter(sub="03", ses="1", run=2).select(desc + alone) == []
+    assert BidsFilter(sub="03", run={2, Missing}).select(alone) == alone
+    assert BidsFilter(sub="01").select(desc + alone) == []
+    assert BidsFilter(ses="2").select(desc + alone) == []
+    assert BidsFilter(suffix="beh").select(desc + alone) == alone
+    # with or without a dataset root
+    assert BidsFilter(sub="03").select(alone) == alone
 
 
 def test_recording_tables_are_data():
@@ -705,7 +706,8 @@ REST = (f"{MEG1}task-rest_meg.fif", f"{MEG1}task-rest_meg.json",
     ({"ses": "2", "suffix": "meg"}, _named(f"{MEG2}acq-crosstalk_meg.fif")),
     ({"ses": "2", "acq": "crosstalk"}, _named(f"{MEG2}acq-crosstalk_meg.fif")),
     ({"ses": "2", "acq": typing.Any}, _named(f"{MEG2}acq-crosstalk_meg.fif")),
-    ({"ses": "2", "task": "rest"}, _named()),
+    # nothing matches, so nothing comes along: not even the dataset's files
+    ({"ses": "2", "task": "rest"}, set()),
     # blood recordings come along with their PET image, and are data too
     ({"suffix": "pet"}, _named(
         f"{PET}FDG_pet.nii.gz", f"{PET}FDG_recording-manual_blood.tsv",
@@ -717,9 +719,41 @@ REST = (f"{MEG1}task-rest_meg.fif", f"{MEG1}task-rest_meg.json",
         f"{PET}other_recording-auto_blood.tsv",
     )),
     ({"trc": "other"}, _named(f"{PET}other_recording-auto_blood.tsv")),
-    ({"sub": "02"}, _named()),
+    ({"sub": "02"}, set()),
 ])
 def test_select_companion_files(kwargs, expected):
+    assert set(BidsFilter(**kwargs, associated=True).select(SET_UP)) == expected
+
+
+@pytest.mark.parametrize("kwargs, expected", [
+    # the names of the task alone: no set-up file has a `task`
+    ({"task": "rest", "ses": "1"}, set(REST)),
+    ({"task": "noise", "ses": "1"}, {NOISE}),
+    # the system files have the `meg` suffix
+    ({"suffix": "meg", "ses": "1"}, {*SYSTEM[:2], NOISE, *REST[:2]}),
+    ({"acq": "b", "ses": "1"}, {NOISE, ACQ_B}),
+    ({"acq": "calibration", "ses": "1"}, {SYSTEM[0]}),
+    ({"acq": "NAS"}, {f"{MEG1}acq-NAS_photo.jpg"}),
+    ({"suffix": "photo", "ses": "1"}, {
+        f"{MEG1}photo.jpg", f"{MEG1}acq-NAS_photo.jpg",
+    }),
+    ({"suffix": "headshape"}, {
+        f"{MEG1}headshape.pos", ACQ_B, f"{MEG2}headshape.pos",
+    }),
+    ({"ses": "2"}, {f"{MEG2}acq-crosstalk_meg.fif", f"{MEG2}headshape.pos"}),
+    ({"ses": "2", "acq": typing.Any}, {f"{MEG2}acq-crosstalk_meg.fif"}),
+    ({"suffix": "pet"}, {f"{PET}FDG_pet.nii.gz"}),
+    ({"suffix": "blood", "recording": "auto"}, {
+        f"{PET}FDG_recording-auto_blood.tsv",
+        f"{PET}other_recording-auto_blood.tsv",
+    }),
+    ({"trc": "other"}, {f"{PET}other_recording-auto_blood.tsv"}),
+    ({"sub": "02"}, set()),
+    ({"kind": "companion", "ses": "1"}, {
+        *SYSTEM, ACQ_B, *REST[2:],
+    }),
+])
+def test_match_companion_files(kwargs, expected):
     assert set(BidsFilter(**kwargs).select(SET_UP)) == expected
 
 
@@ -730,22 +764,26 @@ def test_walk_companion_files(tmp_path):
               BidsFilter(suffix="pet"), BidsFilter(acq="crosstalk"),
               BidsFilter(sub="02"), BidsFilter(suffix="photo"),
               BidsFilter(task="noise", ses="1")):
-        kept = [p.relative_to(root).as_posix() for p in f.walk(root)]
+        kept = [p.relative_to(root).as_posix() for p in walk(f, root)]
         assert kept == f.select(SET_UP)
 
 
-def test_ignored_companion_files_come_along_alone(tmp_path):
+def test_ignored_companion_files_do_not_come_along(tmp_path):
+    # association adds the files a listing considers: not an ignored one
     _make(tmp_path, SET_UP)
     (tmp_path / ".bidsignore").write_text("*_acq-crosstalk_meg.fif\n")
     root = BidsPath(str(tmp_path))
-    for f in (BidsFilter(task="rest", ses={"1", "2"}),
-              BidsFilter(ses={"1", "2"})):
-        kept = [p.relative_to(root).as_posix() for p in f.walk(root)]
-        assert f"{MEG1}acq-crosstalk_meg.fif" in kept     # with its recording
-        assert f"{MEG2}acq-crosstalk_meg.fif" not in kept  # never selected
-    assert f"{MEG2}headshape.pos" in kept           # selected
     paths = [root / p for p in [*SET_UP, ".bidsignore"]]
-    assert kept == [p.relative_to(root).as_posix() for p in f.select(paths, root)]
+    for f in (BidsFilter(task="rest", ses={"1", "2"}, associated=True),
+              BidsFilter(ses={"1", "2"}, associated=True)):
+        kept = [p.relative_to(root).as_posix() for p in walk(f, root)]
+        assert f"{MEG1}acq-calibration_meg.dat" in kept    # with its recording
+        assert f"{MEG1}acq-crosstalk_meg.fif" not in kept
+        assert f"{MEG2}acq-crosstalk_meg.fif" not in kept
+        assert kept == [
+            p.relative_to(root).as_posix() for p in f.select(paths, root)
+        ]
+    assert f"{MEG2}headshape.pos" in kept           # selected
 
 
 def test_companion_files_parse_as_such():
@@ -804,12 +842,13 @@ def test_select_directory_shaped_data():
     )
     # the directory is one item: include matches it, not a file inside
     assert set(BidsFilter(include="*.ds").select(DIRECTORY_DATA)) == (
-        _under(DIRECTORY_DATA, "sub-01/meg/")
+        _under(DIRECTORY_DATA, "sub-01/meg/sub-01_task-x_meg.ds/")
     )
-    # exclude still removes single files
+    # ... and so does exclude: a recording is removed whole or not at all
     kept = BidsFilter(exclude="*.ome.zarr/.zattrs").select(DIRECTORY_DATA)
-    assert "sub-01/micr/sub-01_sample-A_BF.ome.zarr/.zattrs" not in kept
-    assert "sub-01/micr/sub-01_sample-A_BF.ome.zarr/0/.zarray" in kept
+    assert "sub-01/micr/sub-01_sample-A_BF.ome.zarr/.zattrs" in kept
+    kept = BidsFilter(exclude="*.ome.zarr").select(DIRECTORY_DATA)
+    assert not _under(kept, "sub-01/micr/sub-01_sample-A_BF.ome.zarr/")
 
 
 def test_directory_shaped_data_parses_as_the_directory():
@@ -827,21 +866,33 @@ def test_directory_shaped_data_parses_as_the_directory():
     assert parse_path("sub-02/sub-02_task-y_meg/config").item == (
         "sub-02/sub-02_task-y_meg/config"
     )
-    p = PureBidsPath("ds/sub-01/meg/sub-01_task-x_meg.ds/BadChannels")
+    p = PureBidsPath("/ds/sub-01/meg/sub-01_task-x_meg.ds/BadChannels")
     assert p.datatype == "meg" and not p.is_metadata
-    assert PureBidsPath(f"ds/{zarr}").datatype == "micr"
-    assert PureBidsPath("ds/sub-01/meg/sub-01_task-x_meg.ds").datatype == "meg"
+    assert PureBidsPath(f"/ds/{zarr}").datatype == "micr"
+    assert PureBidsPath("/ds/sub-01/meg/sub-01_task-x_meg.ds").datatype == "meg"
+    # a relative pure path is a name relative to its dataset root
+    assert PureBidsPath("sub-01/meg/sub-01_task-x_meg.ds").datatype == "meg"
+    assert PureBidsPath("ds/sub-01/meg/sub-01_task-x_meg.ds").datatype is None
+    assert PureBidsPath(f"ds/{zarr}").kind == "data"
+    # a concrete path is a location, read as its absolute form
+    p = BidsPath("ds/sub-01/meg/sub-01_task-x_meg.ds/BadChannels")
+    assert p.datatype == "meg" and p.kind == "data" and not p.is_metadata
+    assert p.recording == BidsPath("ds/sub-01/meg/sub-01_task-x_meg.ds")
+    assert BidsPath(f"ds/{zarr}").datatype == "micr"
+    assert BidsPath("ds/sub-01/anat/sub-01_T1w.json").kind == "sidecar"
+    assert PureBidsPath("ds/sub-01/anat/sub-01_T1w.json").kind == "other"
+    assert AsyncBidsPath("ds/sub-01/anat/sub-01_T1w.json").datatype == "anat"
 
 
 def test_walk_keeps_hidden_names_inside_data_directories(tmp_path):
     _make(tmp_path, DIRECTORY_DATA + [".git/HEAD", "sub-01/.cache/x"])
     for f in (BidsFilter(), BidsFilter(datatype="micr"), BidsFilter(sub="02")):
-        kept = f.walk(str(tmp_path))
+        kept = walk(f, str(tmp_path))
         root = BidsPath(str(tmp_path))
         assert [p.relative_to(root).as_posix() for p in kept] == (
             f.select(DIRECTORY_DATA)
         )
-    names = {p.name for p in BidsFilter(datatype="micr").walk(str(tmp_path))}
+    names = {p.name for p in walk(BidsFilter(datatype="micr"), str(tmp_path))}
     assert {".zattrs", ".zgroup", ".zarray", "0.0", "zarr.json"} <= names
 
 
@@ -893,9 +944,9 @@ def test_walk_any_family_root(tmp_path):
 
     _make(tmp_path, LISTING)
     f = BidsFilter(sub="01")
-    expected = f.walk(str(tmp_path))
+    expected = walk(f, str(tmp_path))
     for root in (AsyncBidsPath(str(tmp_path)), PureBidsPath(str(tmp_path))):
-        kept = f.walk(root)
+        kept = walk(f, root)
         assert kept == expected
         assert all(isinstance(p, BidsPath) for p in kept)
 
@@ -934,7 +985,28 @@ def test_int_values_match_by_number_on_any_entity(kwargs, expected):
     assert _data(kept) == {INT_LISTING[i] for i in expected}
 
 
-def test_int_subject_in_keep_subject():
-    assert BidsFilter(sub=1).keep_subject("sub-001")
-    assert not BidsFilter(sub="1").keep_subject("001")
-    assert not BidsFilter(sub=1).keep_subject("1a")
+def test_int_subject_in_could_match():
+    assert BidsFilter(sub=1).could_match("sub-001")
+    assert not BidsFilter(sub="1").could_match("sub-001")
+    assert not BidsFilter(sub=1).could_match("sub-1a")
+
+
+class _WindowsLikePath:
+    """A path object whose `str` uses backslashes, as on Windows."""
+
+    def __init__(self, posix):
+        self.posix = posix
+
+    def __str__(self):
+        return self.posix.replace("/", "\\")
+
+    def as_posix(self):
+        return self.posix
+
+
+def test_parse_path_reads_a_path_object_in_its_slash_form():
+    parsed = parse_path(_WindowsLikePath("sub-01/anat/sub-01_T1w.nii.gz"))
+    assert parsed.path == "sub-01/anat/sub-01_T1w.nii.gz"
+    assert parsed.datatype == "anat"
+    assert applies_to(_WindowsLikePath("sub-01/sub-01_T1w.json"),
+                      _WindowsLikePath("sub-01/anat/sub-01_T1w.nii.gz"))

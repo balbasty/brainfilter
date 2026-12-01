@@ -6,9 +6,9 @@ Build, read and filter BIDS datasets on any storage backend.
 
 `brainfilter` walks a BIDS dataset, local or remote, exposes its files and
 their metadata as Python objects, and selects files by subject, session,
-datatype, suffix, any BIDS entity, glob or regex. It keeps the sidecars
-and companion files that apply to what you select, so you can filter a
-large remote dataset and download only what you need.
+datatype, suffix, kind of file, any BIDS entity, sidecar value, glob or
+regex, reading names alone, so you can filter a large remote dataset and
+download only what you need.
 
 **Documentation: <https://balbasty.github.io/brainfilter/>**
 
@@ -37,8 +37,8 @@ t1w = ds["sub-01"]["anat"]["sub-01_T1w.nii.gz"]
 t1w.sidecar["RepetitionTime"]                   # merged sidecars, nearest first
 ds["participants.tsv"]["age"]                   # one typed column of a table
 
-kept = ds.filter(sub=1, datatype="anat")
-[str(p.relative_to(ds)) for p in kept]          # the files and their sidecars
+kept = ds.with_filter(sub=1, datatype="anat")  # the dataset, filtered
+[str(p.relative_to(ds)) for p in kept.rglob("*", type="file")]
 
 ds = ds.with_mode("w")                          # opt in to writing
 with ds:                                        # written together on exit

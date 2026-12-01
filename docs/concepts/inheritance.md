@@ -149,8 +149,12 @@ dictionary, that dictionary replaces the farther one as a whole.
 ## The dataset root
 
 The search upwards stops at the dataset root, which is the nearest ancestor
-directory that holds a `dataset_description.json`. A sidecar that sits above
-the root, in a directory that merely contains the dataset, is never considered.
+directory that holds a `dataset_description.json`, or that is a
+`derivatives/<pipeline>/` folder: BIDS reserves those for derivative
+datasets, so each is a root, with a description or without, and a sidecar
+of the raw dataset does not apply to a derivative file. A sidecar that sits
+above the root, in a directory that merely contains the dataset, is never
+considered.
 This keeps a stray `bold.json` in your home directory from leaking into every
 dataset below it.
 
@@ -176,35 +180,15 @@ directory above becomes a dataset.
 ['scratch/bold.json', 'bold.json']
 ```
 
-## What a filter keeps
+## Inheritance and filters
 
-A [`BidsFilter`](../api/filtering.md#brainfilter.BidsFilter) works on a list of file
-names, and it needs the same rules to know which metadata files belong with
-the data files it keeps. A metadata file is kept when it applies to at least
-one kept data file, so a filter that selects `run-1` of subject `01` also keeps
-the sidecars above those images and drops the ones that describe only other
-runs, other subjects or other tasks.
-
-The rules of a filter are the ones above with a wider notion of "applies".
-Besides the sidecar of the same suffix, a data file also receives its
-*companion* files, which have a different suffix: `events.tsv`, `channels.tsv`,
-`scans.tsv`, `sessions.tsv`, `physio` and `blood` recordings, the `photo` of a
-recording's set-up, the `headshape` and `markers` of a MEG session, and a few
-others. They are matched in the same way, by directory, by a subset of the
-entities and by index numbers. A companion may also have an entity that the
-data file cannot have when that entity names the companion's own space or
-recording, so that `sub-01_space-CapTrak_electrodes.tsv` still goes with an EEG
-recording that has no `space` in its name. The fine-calibration and crosstalk
-files of a MEG system are the one exception to matching by entities: they are
-named like a MEG recording with an acquisition of their own
-(`sub-01_acq-crosstalk_meg.fif`), and they go with every MEG recording of
-their subject or session, whatever acquisition the recording names. The
-`sidecar` property leaves companions out, since an `events.json` describes the
-events table and not the image, and the `companions` property of a data file
-lists them instead; see
-[Companions and fieldmaps](../tutorials/associated-files.md). A companion is
-a file of its own as well, so a filter that names it (`suffix="events"`)
-selects it with its own sidecars, and not the recordings it describes.
+A [`BidsFilter`](../api/filtering.md#brainfilter.BidsFilter) is a pattern on
+names: it matches a file on its own name, as a glob does, whatever its kind,
+and, unless it is asked to, it does not add the metadata files that apply to
+the files it matches. A
+filter on `run-1` of subject `01` matches the image of that run, and the
+sidecars and companions whose names have the same entities, but not the
+sidecars above them that name no subject or no run.
 
 ```pycon
 >>> from brainfilter import BidsFilter
@@ -223,6 +207,32 @@ selects it with its own sidecars, and not the recordings it describes.
 ... ]
 >>> for name in BidsFilter(sub="01", task="rest", run="01").select(listing):
 ...     print(name)
+sub-01/func/sub-01_task-rest_run-1_bold.json
+sub-01/func/sub-01_task-rest_run-1_bold.nii.gz
+sub-01/func/sub-01_task-rest_run-1_events.tsv
+>>> for name in BidsFilter(suffix="bold", extension=".json").select(listing):
+...     print(name)
+bold.json
+sub-01/func/sub-01_task-rest_run-1_bold.json
+sub-01/sub-01_task-rest_bold.json
+sub-02/sub-02_task-rest_bold.json
+task-other_bold.json
+task-rest_bold.json
+```
+
+The filter asked for `run="01"` and matched `run-1`, for the numeric reason
+given earlier. The sidecars at the subject and root levels apply to that
+run, by the rules on this page, but their names have no run, so the filter
+does not match them. Adding the files that apply to the matched ones is the
+job of the `associated` option, which follows these rules: here the image
+brings its sidecars at every level, its events and the `scans.tsv` of its
+subject, and the tables and description of the dataset come too (see
+[Associated files](associated-files.md)).
+
+```pycon
+>>> image = BidsFilter(sub="01", task="rest", run="01", extension=".nii.gz")
+>>> for name in image.select(listing, associated=True):
+...     print(name)
 bold.json
 dataset_description.json
 participants.tsv
@@ -234,42 +244,31 @@ sub-01/sub-01_task-rest_bold.json
 task-rest_bold.json
 ```
 
-The filter asked for `run="01"` and matched `run-1`, for the numeric reason
-given earlier. Along with the one image and its events file, it kept the
-sidecars at the subject and root levels and the subject's `scans.tsv`. It
-dropped the anatomical image, the second run, the other subject, and the
-sidecars of the other task. Dataset-level files such as `participants.tsv` are
-always kept. The filtering rules in full, and the cases where a metadata file
-applies to no data file at all, are in
-[Filtering a local dataset](../tutorials/filter-local.md).
+The rules decide one more thing: the values a sidecar filter, such
+as `RepetitionTime=2.0`, compares. The value of a file is the one its merged
+sidecar holds, found by the rules on this page: the nearest sidecar that has
+the field wins, so a value written once at the top of the dataset counts for
+every file below it that does not override it. A JSON sidecar is its own
+nearest sidecar, so `RepetitionTime=2.0` matches the sidecars that hold the
+value as well as the recordings they describe. A JSON file that is no
+sidecar (in `code/` or `stimuli/`, say) has no sidecar values, and is never
+read for them. The sidecars are those of the
+listing the filter works on, found as `sidecars` finds them, up to the
+dataset root. For a filter, the folder that was listed is always a dataset
+root, and so is each folder of the listing that holds a
+`dataset_description.json` and each `derivatives/<pipeline>/` folder: a
+sidecar above a nested dataset does not apply inside it, as for a path.
+(A path alone, without a dataset root above it, inherits only from its own
+folder, as [the dataset root](#the-dataset-root) explains.) Filtering from a
+folder inside a dataset, such as `sub-01/`, makes that folder the root, so
+nothing is inherited from above it; filter from the dataset root for full
+inheritance.
 
-A filter can also choose recordings by the values in their sidecars, with a
-keyword such as `RepetitionTime=2.0`. The value it compares is the one the
-merged sidecar holds, found by the rules on this page: the nearest sidecar
-that has the field wins, so a value written once at the top of the dataset
-counts for every recording below it that does not override it. The sidecars
-are those of the listing the filter works on, found exactly as `sidecars`
-finds them, up to the [dataset root](#the-dataset-root): the nearest folder of
-the listing that holds a `dataset_description.json`. A listing without one
-has no root, so nothing is inherited from above a recording's own folder, and
-the sidecars up there are neither read for its values nor kept with it.
-Such a sidecar is not kept on its own either: outside every dataset root, a
-metadata file is kept only when it applies to a kept recording in its own
-folder.
-
-The filter sees only the folder it walks from. Walking from a folder inside a
-dataset, such as `sub-01/`, finds no `dataset_description.json` in the listing
-even though the dataset has one higher up, so nothing is inherited from above
-each recording's own folder. Walk from the dataset root, or from a nested
-dataset with its own `dataset_description.json`, for full inheritance.
-
-The dataset's `.bidsignore` decides which files are recordings to select,
-never which metadata applies. A sidecar, a table or a `.bval` file that it
-names still describes the recordings below it, still gives them its values,
-and is still kept with them; it is only never kept on its own. The same goes
-for a companion that it names, such as an events table. Dataset-level
-files, such as `participants.tsv` or `README`, are kept whether it names them
-or not.
+The dataset's `.bidsignore` decides which files a listing considers, never
+which metadata applies. A sidecar that it names is never selected, but it
+still describes the files below it and still gives them its values.
+Dataset-level files, such as `participants.tsv` or `README`, are considered
+whether it names them or not.
 
 To see the merged values of a sidecar, rather than which files apply, read
 [Reading sidecars and tables](../tutorials/read-metadata.md). A write to

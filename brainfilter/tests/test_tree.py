@@ -45,7 +45,8 @@ def _populate(root):
         if isinstance(content, bytes):
             path.write_bytes(content)
         elif isinstance(content, str):
-            path.write_text(content)
+            # as bytes: `write_text` would write `\r\n` on Windows
+            path.write_bytes(content.encode())
         else:
             path.write_text(json.dumps(content))
     return root

@@ -8,6 +8,7 @@ from bagof.paths import AsyncPath, Path
 
 from brainfilter import AsyncBidsPath, BidsFilter, BidsPath, PureBidsPath, ReadOnlyError
 from brainfilter import bidspath as B
+from brainfilter.tests.conftest import awalk, walk
 from brainfilter.tests.test_filter import LISTING, _make
 from brainfilter.tests.test_tree import T1W, _populate
 
@@ -179,10 +180,10 @@ def test_filter_walk_keeps_the_mode(tmp_path, mode):
     for root in (BidsPath(str(tmp_path), mode=mode),
                  PureBidsPath(str(tmp_path), mode=mode),
                  AsyncBidsPath(str(tmp_path), mode=mode)):
-        kept = f.walk(root)
+        kept = walk(f, root)
         assert kept and {p.mode for p in kept} == {mode}
         assert all(isinstance(p, BidsPath) for p in kept)
-    assert {p.mode for p in f.walk(str(tmp_path))} == {"r"}
+    assert {p.mode for p in walk(f, str(tmp_path))} == {"r"}
 
 
 @pytest.mark.anyio
@@ -193,7 +194,7 @@ async def test_filter_awalk_keeps_the_mode(tmp_path, mode):
     for root in (AsyncBidsPath(str(tmp_path), mode=mode),
                  PureBidsPath(str(tmp_path), mode=mode),
                  BidsPath(str(tmp_path), mode=mode)):
-        kept = await f.awalk(root)
+        kept = await awalk(f, root)
         assert kept and {p.mode for p in kept} == {mode}
         assert all(isinstance(p, AsyncBidsPath) for p in kept)
 
@@ -347,12 +348,18 @@ def test_wrapped_bypasses_the_mode(tree):
 
 
 def test_signatures_are_kept():
-    for name in ("write_text", "open", "mkdir", "copy", "move", "staged"):
+    for name in ("write_text", "open", "mkdir", "move", "staged"):
         assert inspect.signature(getattr(BidsPath, name)) == inspect.signature(
             getattr(Path, name))
         assert inspect.signature(getattr(AsyncBidsPath, name)) == (
             inspect.signature(getattr(AsyncPath, name)))
         assert getattr(BidsPath, name).__doc__ == getattr(Path, name).__doc__
+    # the copies take bagof-paths' parameters, and `filter=` (#89)
+    for ours, theirs in ((BidsPath, Path), (AsyncBidsPath, AsyncPath)):
+        for name in ("copy", "copy_into", "download_to"):
+            mine = list(inspect.signature(getattr(ours, name)).parameters)
+            real = list(inspect.signature(getattr(theirs, name)).parameters)
+            assert mine == [*real, "filter"], name
     assert inspect.iscoroutinefunction(AsyncBidsPath.write_text)
     assert not inspect.iscoroutinefunction(AsyncBidsPath.staged)
 

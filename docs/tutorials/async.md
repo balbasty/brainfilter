@@ -204,23 +204,26 @@ worker joins the transaction. The rules are laid out in
 
 ## Selecting files
 
-`await ds.filter(...)` is the asynchronous counterpart of `filter()`. It
-lists the dataset one level at a time, with all the directories of a level
-listed at once, and returns the files to keep as `AsyncBidsPath` objects, with
-the mode of the dataset. A `BidsFilter` that is reused does the same through its
-`awalk()` method, and `await ds.subjects()` and `await ds.sessions()` list
-the labels, the subjects' sessions all at once.
+`ds.with_filter(...)` gives the dataset seen through a filter, as on a
+`BidsPath`, and its listings are asynchronous iterators: `async for` over
+`iterdir()`, `glob()`, `rglob()` and `walk()`. `rglob()` lists the dataset
+one level at a time, with all the directories of a level listed at once (on a
+remote store, a folder below which the filter can rule nothing out is listed
+in one recursive listing, with the others), and yields what the filter keeps
+as `AsyncBidsPath` objects, with the mode of the dataset and its filter. It
+takes a `BidsFilter` too, as `ds.with_filter(f)`, and
+`await ds.with_filter(f).subjects()` and `sessions()` list the labels it
+keeps, the subjects' sessions all at once.
 
 ```python
-kept = await ds.filter(sub="01", suffix="bold")
-[p.name for p in kept]
-# ['dataset_description.json', 'participants.tsv', 'sub-01_task-rest_bold.json',
-#  'sub-01_task-rest_bold.nii.gz', 'task-rest_bold.json']
+selected = ds.with_filter(sub="01", suffix="bold")
+[p.name async for p in selected.rglob("*", type="file")]
+# ['sub-01_task-rest_bold.json', 'sub-01_task-rest_bold.nii.gz']
 ```
 
-The list holds the data files of subject 01, and the metadata that comes with
-them: the dataset description, the participants table, and the sidecars that
-apply.
+The files are those of subject 01 with the `bold` suffix, the image and its
+sidecar: a filter matches every kind of file on its name. The folders that
+hold them are listed too.
 
 Listing every directory of a level at once is where a remote dataset gains most.
 The selection is described in [Selecting files](filter-local.md).

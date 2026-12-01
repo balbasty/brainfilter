@@ -7,7 +7,8 @@ that do not exist yet.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
-from pathlib import PurePath, PurePosixPath
+from functools import lru_cache
+from pathlib import PurePosixPath
 from typing import NamedTuple
 
 # Datatype directories (`sub-<label>[/ses-<label>]/<datatype>/`): the
@@ -395,26 +396,30 @@ def parse_name(name: str) -> ParsedName:
     with an empty key or label, a repeated entity, a hidden name) is not a
     BIDS name: it has no entities and no suffix. Parsing never raises.
     """
-    lead = len(name) - len(name.lstrip("."))
-    stem, dot, ext = name[lead:].partition(".")
-    basename, extension = name[:lead] + stem, dot + ext
-    not_bids = ParsedName(basename, extension, {}, None)
-    if lead or not stem:
-        return not_bids
+    if name[:1] == ".":     # hidden: never a BIDS name
+        lead = len(name) - len(name.lstrip("."))
+        stem, dot, ext = name[lead:].partition(".")
+        return ParsedName(name[:lead] + stem, dot + ext, {}, None)
+    stem, dot, ext = name.partition(".")
+    extension = dot + ext
+    if not stem:
+        return ParsedName(stem, extension, {}, None)
     entities: dict[str, str] = {}
-    suffix = None
-    parts = stem.split("_")
-    for i, part in enumerate(parts):
+    *pairs, last = stem.split("_")
+    for part in pairs:
         key, dash, value = part.partition("-")
-        if dash:
-            if not key or not value or key in entities:
-                return not_bids
-            entities[key] = value
-        elif part and i == len(parts) - 1:
-            suffix = part
-        else:
-            return not_bids
-    return ParsedName(basename, extension, entities, suffix)
+        if not (dash and key and value) or key in entities:
+            return ParsedName(stem, extension, {}, None)
+        entities[key] = value
+    key, dash, value = last.partition("-")
+    if not dash:
+        if not last:
+            return ParsedName(stem, extension, {}, None)
+        return ParsedName(stem, extension, entities, last)
+    if not (key and value) or key in entities:
+        return ParsedName(stem, extension, {}, None)
+    entities[key] = value
+    return ParsedName(stem, extension, entities, None)
 
 
 def sort_entities(entities: dict) -> dict:
@@ -511,31 +516,79 @@ def data_directory(parts: Sequence[str]) -> int | None:
     OME-Zarr `sub-01_BF.ome.zarr/`): every file inside belongs to that one
     data file. It is the first part above the last whose name is a BIDS
     file name with an extension in `DIRECTORY_EXTENSIONS`, or with no
-    extension at all directly in a datatype directory (a MEG directory such
-    as `sub-01_task-x_meg/`). `None` when no part is one.
+    extension at all directly in a datatype folder (a MEG directory such
+    as `sub-01_task-x_meg/`; see `datatype_index`). `None` when no part is
+    one.
     """
     for i, part in enumerate(parts[:-1]):
+        if "_" not in part and "." not in part:
+            # one word or one `key-label`, which is no file name: `sub-01`,
+            # `ses-1`, `anat`, without parsing it (the common case)
+            continue
         parsed = parse_name(part)
         if not parsed.is_file_name:
             continue
         if parsed.extension in DIRECTORY_EXTENSIONS:
             return i
-        if not parsed.extension and i and parts[i - 1] in DATATYPES:
+        if not parsed.extension and i and i - 1 == datatype_index(parts):
             return i
     return None
 
 
-def datatype_of(parts: Sequence[str]) -> str | None:
-    """Return the datatype directory a path is in, from its parts, or `None`.
+def _label_folder(part: str, key: str) -> bool:
+    """Whether `part` is a `<key>-<label>` folder name (`sub-01`, `ses-1`)."""
+    return (
+        part.startswith(key) and len(part) > len(key)
+        and "_" not in part and "." not in part
+    )
 
-    A file inside a directory-shaped data file (see `data_directory`) is in
-    the datatype directory of that data file.
+
+def _root_offset(parts: Sequence[str]) -> int:
+    """Return how many leading parts are above the dataset root.
+
+    None for a relative path, which is relative to its dataset root. For an
+    absolute or store path (`/data/ds/...`, `memory:/ds/...`), the root is
+    guessed (see `guess_root`).
     """
-    i = data_directory(parts)
-    parent = (len(parts) if i is None else i + 1) - 2
-    if parent >= 0 and parts[parent] in DATATYPES:
-        return parts[parent]
-    return None
+    if parts and (parts[0].startswith("/") or parts[0].endswith(":")):
+        return len(parts) - len(guess_root(parts[1:]))
+    return 0
+
+
+def datatype_index(parts: Sequence[str]) -> int | None:
+    """Return the index of the datatype folder a path is in, or `None`.
+
+    The datatype folder is the one BIDS defines: a folder named after a
+    datatype (`anat`, `func`, ...; see `DATATYPES`) directly in a
+    `sub-<label>/` or `sub-<label>/ses-<label>/` folder of the dataset
+    root, or of a `derivatives/<pipeline>/` folder (the innermost one).
+    Every file below it has its datatype, a file of a directory recording
+    in it and a file in a folder nested in it included: a folder of a
+    datatype name elsewhere (`sub-01/anat/func/`) is not a datatype folder.
+    `parts` are relative to the dataset root, or anchored (an absolute or
+    store path), and then the root is guessed (see `guess_root`).
+    """
+    n = len(parts) - 1          # the last part is the file
+    i = _root_offset(parts)
+    while n - i > 2 and parts[i] == "derivatives":
+        i += 2
+    if i >= n or not _label_folder(parts[i], "sub-"):
+        return None
+    i += 1
+    if i < n and _label_folder(parts[i], "ses-"):
+        i += 1
+    return i if i < n and parts[i] in DATATYPES else None
+
+
+def datatype_of(parts: Sequence[str]) -> str | None:
+    """Return the datatype a path has, from its parts, or `None`.
+
+    The name of its datatype folder (see `datatype_index`): the folder BIDS
+    defines at `sub-<label>/` or `sub-<label>/ses-<label>/` depth, whatever
+    is below it (a directory recording, or a folder nested in it).
+    """
+    i = datatype_index(parts)
+    return None if i is None else parts[i]
 
 
 class ParsedPath(NamedTuple):
@@ -699,11 +752,21 @@ def parse_path(path: object) -> ParsedPath:
     `path` is a `/`-separated string or a path object; a `ParsedPath` is
     returned unchanged. Parsing never raises.
     """
+    if isinstance(path, str):
+        parts = path.split("/")
+        if "" not in parts and "." not in parts:
+            # Already in the form `PurePosixPath` gives it (no empty or `.`
+            # part): split once, and build no path object but the cached
+            # directory.
+            return _parse_parts(path, parts)
     if isinstance(path, ParsedPath):
         return path
-    if isinstance(path, PurePath):
-        path = path.as_posix()
-    p = PurePosixPath(str(path))
+    if not isinstance(path, str):
+        # A path object (`pathlib`, `PureBidsPath`, ...): its `/` form, so
+        # that a Windows path splits into its parts too.
+        as_posix = getattr(path, "as_posix", None)
+        path = as_posix() if callable(as_posix) else str(path)
+    p = PurePosixPath(path)
     parts = p.parts
     i = data_directory(parts)
     item = p if i is None else PurePosixPath(*parts[:i + 1])
@@ -712,6 +775,35 @@ def parse_path(path: object) -> ParsedPath:
         p.as_posix(), item.parent, parsed.entities, parsed.suffix,
         parsed.extension, datatype_of(parts), item.as_posix(),
     )
+
+
+def _parse_parts(
+    path: str, parts: list[str], boundary: object = False,
+) -> ParsedPath:
+    """`parse_path` of a normal `/`-separated string, split into `parts`.
+
+    `boundary` is `data_directory(parts)`, when the caller has it.
+    """
+    i = data_directory(parts) if boundary is False else boundary
+    if i is None:
+        item, name, below = path, parts[-1], len(parts) - 1
+    else:
+        item, name, below = "/".join(parts[:i + 1]), parts[i], i
+    parsed = parse_name(name)
+    return ParsedPath(
+        path, _directory("/".join(parts[:below])), parsed.entities,
+        parsed.suffix, parsed.extension, datatype_of(parts), item,
+    )
+
+
+@lru_cache(maxsize=1 << 14)
+def _directory(directory: str) -> PurePosixPath:
+    """Return the `PurePosixPath` of a normal directory string (`""` is `.`).
+
+    Cached: the paths of a listing share their directories, and one object
+    per directory hashes once.
+    """
+    return PurePosixPath(directory)
 
 
 def applies_to(
@@ -754,6 +846,18 @@ def applies_to(
         meta.directory not in data.directory.parents
     ):
         return False
+    return applies_by_name(meta, data, companions, acq)
+
+
+def applies_by_name(
+    meta: ParsedPath, data: ParsedPath, companions: bool = True,
+    acq: bool = True,
+) -> bool:
+    """`applies_to`, for a `meta` known to be in `data`'s directory or above.
+
+    The directories are not compared: the caller has (see `_Scopes` in the
+    filter, which knows the directories inheritance reaches).
+    """
     system = meg_system_file(meta.entities, meta.suffix, meta.extension)
     if system is not None:
         if not companions or data.suffix != meta.suffix or meg_system_file(
@@ -820,3 +924,122 @@ def acq_required(
         ):
             return True
     return False
+
+
+# The kinds of file of `path_kind`, as section 1 of the filter API spec
+# defines them.
+KINDS = ("data", "companion", "sidecar", "table", "dataset", "other")
+
+# Files at the root of a dataset that describe the dataset as a whole.
+DATASET_FILES = frozenset({
+    "dataset_description.json", "CHANGES", "LICENSE", "CITATION.cff",
+})
+
+# Tables of the dataset (`participants.tsv`) and of its subjects and
+# sessions (`sub-01_sessions.tsv`, `sub-01_ses-1_scans.tsv`).
+TABLE_SUFFIXES = frozenset({"participants", "samples", "sessions", "scans"})
+
+
+def path_kind(parts: Sequence[str]) -> str:
+    """Tell the kind of file a path is, from its parts alone.
+
+    `parts` are relative to the dataset root. The kind is one of `KINDS`:
+
+    - `"data"`: a recording, including every file inside a directory
+      recording (see `data_directory`) and the images paired with one
+      (`sbref`, `m0scan`, `magnitude1`, `phasediff`, ...);
+    - `"companion"`: a file that describes recordings without being their
+      sidecar (`events.tsv`, `physio.tsv.gz`, `coordsystem.json`,
+      `photo.jpg`, `.bval`, `.bvec`, a MEG system file; see `is_companion`
+      and `is_companion_file`);
+    - `"sidecar"`: a `.json` file that describes another file
+      (`T1w.json`, `events.json`, `participants.json`, `scans.json`);
+    - `"table"`: `participants.tsv`, `samples.tsv`, `*_sessions.tsv`,
+      `*_scans.tsv`, `phenotype/*.tsv`;
+    - `"dataset"`: `dataset_description.json`, `README*`, `CHANGES`,
+      `LICENSE`, `CITATION.cff` at the root;
+    - `"other"`: everything else (`code/`, `stimuli/`, `derivatives/`,
+      unknown names).
+
+    A `.tsv` recording (`beh`, `motion`, `blood`; see
+    `TABULAR_DATA_SUFFIXES`) is `"data"`. Each `derivatives/<pipeline>/`
+    folder is the root of a derivative dataset, nested ones included; the
+    path is classified from the innermost one. A `dataset_description.json`
+    is `"dataset"` wherever it is.
+    """
+    parts = tuple(parts)
+    # BIDS reserves `derivatives/<pipeline>/` for derivative datasets: the
+    # innermost such folder is the root.
+    while len(parts) > 2 and parts[0] == "derivatives":
+        parts = parts[2:]
+    if not parts:
+        return "other"
+    if data_directory(parts) is not None:
+        return "data"
+    name = parts[-1]
+    if name == "dataset_description.json":
+        return "dataset"
+    top = parts[0]
+    if len(parts) == 1 and (name in DATASET_FILES or name.startswith("README")):
+        return "dataset"
+    if top.startswith(".") or (len(parts) > 1 and top in OPTIONAL_FOLDERS):
+        return "other"
+    parsed = parse_name(name)
+    suffix, ext, entities = parsed.suffix, parsed.extension, parsed.entities
+    if top == "phenotype" and len(parts) == 2:
+        # a measurement tool's table, whatever its name (`NEO_FFI.tsv`)
+        return {".tsv": "table", ".json": "sidecar"}.get(ext, "other")
+    if suffix is None:
+        return "other"
+    if len(parts) > 1 and not top.startswith("sub-"):
+        return "other"
+    if ext == ".json":
+        return "companion" if suffix in JSON_COMPANIONS else "sidecar"
+    if ext == ".tsv" and suffix in TABLE_SUFFIXES:
+        return "table"
+    if ext in (".bval", ".bvec"):
+        return "companion"
+    if ext == ".tsv" and suffix in TABULAR_DATA_SUFFIXES:
+        # a recording (`beh`, `motion`, `blood`), even if a companion too
+        return "data" if len(parts) > 1 and entities else "other"
+    if is_companion(suffix, ext, entities) or is_companion_file(
+        suffix, ext, entities
+    ):
+        return "companion"
+    if len(parts) > 1 and entities and not is_metadata(suffix, ext):
+        return "data"
+    return "other"
+
+
+def recording_index(parts: Sequence[str]) -> int:
+    """Return the index of the last part of the recording a path lies in.
+
+    The directory recording (see `data_directory`) the path is inside, or
+    the path itself.
+    """
+    i = data_directory(parts)
+    return len(parts) - 1 if i is None else i
+
+
+def guess_root(parts: Sequence[str]) -> tuple[str, ...]:
+    """Guess the parts of a path below its dataset root, lexically.
+
+    For a path whose root is unknown (an absolute or store path). The root
+    is the parent of the first `sub-<label>` directory, extended upward
+    through an enclosing `derivatives/<pipeline>/` pair (`path_kind` then
+    reads the path from the innermost pipeline). With no `sub-<label>`
+    directory, the name is read as a top-level name (`participants.tsv`,
+    `T1w.json`), or as `phenotype/<name>` in a `phenotype` folder. This is
+    a guess: a folder named `sub-<label>` above the dataset is mistaken
+    for its first subject.
+    """
+    parts = tuple(parts)
+    for i, part in enumerate(parts[:-1]):
+        parsed = parse_name(part)
+        if parsed.suffix is None and list(parsed.entities) == ["sub"]:
+            while i >= 2 and parts[i - 2] == "derivatives":
+                i -= 2
+            return parts[i:]
+    if len(parts) >= 2 and parts[-2] == "phenotype":
+        return parts[-2:]
+    return parts[-1:]

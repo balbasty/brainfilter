@@ -6,7 +6,6 @@ and `Or` combine conditions; `Globish` and `Regexish` build a single
 condition, or an any-of, from one or several patterns.
 """
 import fnmatch
-import os
 import re
 from functools import reduce
 from pathlib import Path
@@ -55,6 +54,21 @@ class NotARegex(NotACondition):
         raise self.Error("Not a regex:", *args)
 
 
+def _stable_repr(value: object) -> str:
+    """`repr(value)`, with the members of sets sorted.
+
+    A set's own repr follows its iteration order, which can differ between
+    two equal sets (after a pickle or a copy, say), so a filter's repr would
+    not be stable.
+    """
+    if isinstance(value, (set, frozenset)):
+        if not value:
+            return "set()" if isinstance(value, set) else "frozenset()"
+        inner = "{" + ", ".join(sorted(_stable_repr(v) for v in value)) + "}"
+        return inner if isinstance(value, set) else f"frozenset({inner})"
+    return repr(value)
+
+
 class Not:
     """The opposite of a filter value: `BidsFilter(sub=Not("02"))`.
 
@@ -75,8 +89,12 @@ class Not:
         self.value = value
         return self
 
+    def __reduce__(self) -> tuple:
+        # `__new__` takes the value: pickle and copy must hand it over.
+        return Not, (self.value,)
+
     def __repr__(self) -> str:
-        return f"Not({self.value!r})"
+        return f"Not({_stable_repr(self.value)})"
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, Not) and other.value == self.value
@@ -196,8 +214,9 @@ class Globish(Condition):
 class Glob(Globish):
     """A glob condition, matched with `fnmatch`.
 
-    A pattern that starts with `/` is anchored at the filesystem root;
-    any other pattern is relative to the current directory when iterated.
+    An absolute pattern (one that starts with `/`, or with a drive on
+    Windows) is anchored at the filesystem root; any other pattern is
+    relative to the current directory when iterated.
     """
 
     def __init__(self, pattern: str | Path) -> None:
@@ -207,9 +226,12 @@ class Glob(Globish):
         if isinstance(pattern, Glob):
             pattern = str(pattern)
         pattern = str(pattern)
-        if pattern[:1] in ("/", os.sep):
-            root = Path("/")
-            pattern = pattern[1:]
+        # An absolute pattern (`/x/*.json`, `C:\\x\\*.json` on Windows) is
+        # iterated from its anchor: `Path.glob` takes relative patterns only.
+        anchor = Path(pattern).anchor
+        if anchor:
+            root = Path(anchor)
+            pattern = str(Path(pattern).relative_to(anchor))
         else:
             root = Path(".")
         self.pattern = pattern

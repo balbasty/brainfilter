@@ -17,7 +17,8 @@ def in_family(path: object, cls: type) -> Any:  # noqa: ANN401
     from its string and its storage options, so the store is reached by the
     driver `cls` picks for it: an async driver cannot be wrapped by a
     synchronous path, and a synchronous one would be run in a thread. A
-    BIDS path's mode is kept.
+    BIDS path's mode is kept, and so is its filter (with nothing it
+    learnt: see `_filtered._Filtered.for_family`).
     """
     if isinstance(path, cls):
         return path
@@ -34,4 +35,9 @@ def in_family(path: object, cls: type) -> Any:  # noqa: ANN401
             options = {}  # a driver with no storage options (cloudpathlib)
     if options:
         kwargs["storage_options"] = options
-    return cls(str(path), **kwargs)
+    rebuilt = cls(str(path), **kwargs)
+    filt = getattr(path, "_filt", None)
+    if filt is not None:
+        # The same filter, over the paths of `cls` (see `_filtered`).
+        rebuilt._filt = filt.for_family(cls)
+    return rebuilt

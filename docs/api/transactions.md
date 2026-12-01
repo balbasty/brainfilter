@@ -9,3 +9,5 @@ Group edits into a transaction, and catch what goes wrong.
 ::: brainfilter.TransactionError
 
 ::: brainfilter.ReadOnlyError
+
+::: brainfilter.FilteredOutError

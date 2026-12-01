@@ -7,9 +7,11 @@ import pytest
 import typing_extensions
 
 import brainfilter.filter as filter_module
+from brainfilter._names import parse_path
 from brainfilter.bidspath import AsyncBidsPath, BidsPath, PureBidsPath
 from brainfilter.conditions import Glob, Not
 from brainfilter.filter import BidsFilter
+from brainfilter.tests.conftest import awalk, walk
 
 Any = typing.Any
 Never = typing_extensions.Never
@@ -142,11 +144,24 @@ def _all(paths, root):
     ({"sidecar": {"RepetitionTime": 2}, "EchoTime": Any}, {BOLD["01"]}),
 ])
 def test_sidecar_values(ds, kwargs, expected):
-    assert _data(BidsFilter(**kwargs).walk(ds), ds) == expected
+    assert _data(walk(BidsFilter(**kwargs), ds), ds) == expected
+
+
+def test_sidecar_filters_match_every_kind_of_file(ds):
+    # the image and its sidecar, whose merged value is 1.5; not the
+    # sidecar above, whose value is 2
+    kept = _all(walk(BidsFilter(RepetitionTime=1.5), ds), ds)
+    assert kept == ["sub-02/func/sub-02_task-rest_bold.json", BOLD["02"]]
+    kept = _all(walk(BidsFilter(RepetitionTime=2), ds), ds)
+    assert "task-rest_bold.json" in kept
+    assert "sub-02/func/sub-02_task-rest_bold.json" not in kept
+    # a file no sidecar applies to has none of the fields
+    assert "README" not in _all(walk(BidsFilter(EchoTime=Any), ds), ds)
+    assert "participants.tsv" in _all(walk(BidsFilter(EchoTime=Never), ds), ds)
 
 
 def test_sidecar_filters_keep_the_metadata_of_the_kept_data(ds):
-    kept = _all(BidsFilter(RepetitionTime=1.5).walk(ds), ds)
+    kept = _all(walk(BidsFilter(RepetitionTime=1.5), ds, associated=True), ds)
     assert kept == [
         "dataset_description.json", "participants.json", "participants.tsv",
         "sub-02/func/sub-02_task-rest_bold.json", BOLD["02"],
@@ -160,9 +175,9 @@ def test_a_test_that_raises_on_a_wrong_value_fails(ds):
         ("TaskName", lambda v: v < 3),                    # TypeError
         ("TaskName", lambda v: int(v) == 0),              # ValueError
     ]:
-        assert _data(BidsFilter(**{field: test}).walk(ds), ds) == set()
+        assert _data(walk(BidsFilter(**{field: test}), ds), ds) == set()
     with pytest.raises(KeyError):
-        BidsFilter(TaskName=lambda v: {}[v]).walk(ds)
+        walk(BidsFilter(TaskName=lambda v: {}[v]), ds)
 
 
 @pytest.mark.parametrize("keyword, meant", [
@@ -197,23 +212,24 @@ def test_sidecars_are_read_once_and_only_for_passing_data(ds, monkeypatch):
         return real(path)
 
     monkeypatch.setattr(filter_module, "_read_json", counting)
-    BidsFilter(EchoTime=Any).walk(ds)
+    walk(BidsFilter(EchoTime=Any), ds)
+    # each sidecar once, `participants.json` as its own sidecar
     assert sorted(read) == sorted({
         "task-rest_bold.json", "sub-01_task-rest_bold.json",
-        "sub-02_task-rest_bold.json",
+        "sub-02_task-rest_bold.json", "participants.json",
     })
     read.clear()
-    BidsFilter(sub="02", EchoTime=Any).walk(ds)
+    walk(BidsFilter(sub="02", EchoTime=Any), ds)
     assert sorted(read) == ["sub-02_task-rest_bold.json", "task-rest_bold.json"]
     read.clear()
-    BidsFilter(sub="02").walk(ds)
+    walk(BidsFilter(sub="02"), ds)
     assert read == []
 
 
 def test_select_reads_sidecars_from_path_objects(ds):
     f = BidsFilter(RepetitionTime=2)
     listing = [p for p in ds.rglob("*") if p.is_file()]
-    assert f.select(listing, root=ds) == f.walk(ds)
+    assert f.select(listing, root=ds) == walk(f, ds)
     with pytest.raises(TypeError, match="path objects"):
         f.select([p.relative_to(ds).as_posix() for p in listing])
     pure = [PureBidsPath(p.relative_to(ds).as_posix()) for p in listing]
@@ -242,13 +258,27 @@ def test_select_reads_sidecars_from_path_objects(ds):
     ({"participants": {}}, {"01", "02", "03", "04"}),   # no filter
 ])
 def test_participants(ds, kwargs, expected):
-    kept = BidsFilter(**kwargs).walk(ds)
+    kept = walk(BidsFilter(**kwargs), ds)
     subjects = {p.subject for p in kept if p.name.endswith(".nii.gz")}
     assert subjects == expected
 
 
+def test_participants_match_the_files_of_the_subjects(ds):
+    kept = _all(walk(BidsFilter(participants={"group": "control"}), ds), ds)
+    assert kept == [
+        T1W["01"], T1W["01mp"],
+        "sub-01/func/sub-01_task-rest_bold.json", BOLD["01"],
+        "sub-01/func/sub-01_task-rest_events.tsv",
+    ]
+    # a file without a subject has no row: each column is missing
+    kept = _all(walk(BidsFilter(participants={"weight": Never}), ds), ds)
+    assert "participants.tsv" in kept and "task-rest_bold.json" in kept
+    assert T1W["04"] not in kept        # sub-04 has no row
+
+
 def test_participants_keep_the_metadata_of_the_kept_data(ds):
-    kept = _all(BidsFilter(participants={"group": "control"}).walk(ds), ds)
+    kept = _all(walk(BidsFilter(participants={"group": "control"}), ds,
+                     associated=True), ds)
     assert kept == [
         "dataset_description.json", "participants.json", "participants.tsv",
         T1W["01"], T1W["01mp"],
@@ -266,7 +296,7 @@ def test_participants_are_read_once(ds, monkeypatch):
         return real(path)
 
     monkeypatch.setattr(filter_module, "_read_rows", counting)
-    BidsFilter(participants={"age": Any}).walk(ds)
+    walk(BidsFilter(participants={"age": Any}), ds)
     assert read == ["participants.tsv"]
 
 
@@ -275,20 +305,20 @@ def test_participants_need_a_table(tmp_path):
     _write(root, {k: v for k, v in DATASET.items() if k != "participants.tsv"})
     f = BidsFilter(participants={"age": Any})
     with pytest.raises(FileNotFoundError, match="participants.tsv"):
-        f.walk(root)
+        walk(f, root)
     listing = [p for p in root.rglob("*") if p.is_file()]
     with pytest.raises(FileNotFoundError, match="participants.tsv"):
         f.select(listing, root=root)
     with pytest.raises(FileNotFoundError, match="participants.tsv"):
-        f.walk(str(tmp_path / "missing"))
-    assert BidsFilter().walk(root)                      # no filter, no need
+        walk(f, str(tmp_path / "missing"))
+    assert walk(BidsFilter(), root)                      # no filter, no need
 
 
 def test_participants_need_an_id_column(tmp_path):
     root = BidsPath(str(tmp_path))
     _write(root, {**DATASET, "participants.tsv": "id\tage\nsub-01\t3\n"})
     with pytest.raises(ValueError, match="participant_id"):
-        BidsFilter(participants={"age": 3}).walk(root)
+        walk(BidsFilter(participants={"age": 3}), root)
 
 
 def test_select_with_participants_needs_a_root(ds):
@@ -299,21 +329,28 @@ def test_select_with_participants_needs_a_root(ds):
         f.select(listing)
     # path strings under a root that can be read
     under = [f"{ds}/{rel}" for rel in listing]
-    assert f.select(under, root=str(ds)) == [str(p) for p in f.walk(ds)]
+    assert f.select(under, root=str(ds)) == [
+        f"{ds}/{p.relative_to(ds).as_posix()}" for p in walk(f, ds)
+    ]
 
 
 @pytest.mark.parametrize("suffix", ["beh.json", "events.tsv"])
 def test_participants_with_orphan_metadata(suffix):
     # a metadata file that applies to no data file is judged on its subject,
-    # and so is a companion with no recording, as any data file
+    # and so is a companion with no recording, as any file
     listing = ["dataset_description.json", "participants.tsv",
                f"sub-01/beh/sub-01_task-x_{suffix}",
                f"sub-02/beh/sub-02_task-x_{suffix}"]
-    plan = filter_module._Plan(BidsFilter(participants={"age": Any}), listing,
-                               subjects={"01"})
-    assert plan.finish({}) == [
-        "dataset_description.json", "participants.tsv",
-        f"sub-01/beh/sub-01_task-x_{suffix}",
+    f = BidsFilter(participants={"age": Any})
+    selection = filter_module._Selection(f, listing, frozenset(),
+                                         subjects=[{"01"}])
+    assert selection.finish({}) == [f"sub-01/beh/sub-01_task-x_{suffix}"]
+    # with the dataset's files, by association
+    selection = filter_module._Selection(f, listing, frozenset(),
+                                         subjects=[{"01"}],
+                                         associated=frozenset({"dataset"}))
+    assert selection.finish({}) == [
+        "dataset_description.json", f"sub-01/beh/sub-01_task-x_{suffix}",
     ]
 
 
@@ -430,59 +467,79 @@ def test_an_empty_filter_still_keeps_everything():
     assert _images(BidsFilter(acq=[])) == set(range(len(PRESENCE)))
 
 
+@pytest.mark.parametrize("empty", [set(), [], (), frozenset(), {}.keys(),
+                                   iter([])])
+def test_an_empty_collection_is_no_filter(empty):
+    listing = ["dataset_description.json", *PRESENCE]
+    assert BidsFilter(sub=empty).select(listing) == BidsFilter().select(listing)
+
+
+def test_not_of_an_empty_collection_keeps_nothing():
+    listing = ["dataset_description.json", "participants.tsv", *PRESENCE,
+               "sub-01/anat/sub-01_T1w.json"]
+    for f in (BidsFilter(sub=Not(set())), BidsFilter(acq=Not([])),
+              BidsFilter(kind=Not(set()))):
+        assert f.select(listing) == []
+        assert all(f.matches(p) is False for p in listing)
+
+
+def test_an_empty_collection_walks_the_whole_dataset(tmp_path):
+    root = BidsPath(str(tmp_path / "ds"))
+    _write(root, DATASET)
+    assert _all(walk(BidsFilter(sub=set()), root), root) == (
+        _all(walk(BidsFilter(), root), root)
+    )
+    assert _data(walk(BidsFilter(sub=Not(set())), root), root) == set()
+    assert _data(walk(BidsFilter(Flag=Not(set())), root), root) == set()
+
+
+def test_the_docstring_says_what_an_empty_collection_does():
+    doc = " ".join(BidsFilter.__doc__.split())
+    assert "An empty collection (`sub=set()`) is no filter" in doc
+    assert "`sub=Not(set())`" in doc
+
+
 # A sidecar that describes no data file of the listing.
 ORPHAN = ["sub-01/beh/sub-01_task-x_beh.json"]
 ORPHAN_LISTING = ["dataset_description.json", *ORPHAN]
-# A companion with no recording to describe, which is judged as data.
+# A companion with no recording to describe.
 LONE_EVENTS = ["dataset_description.json", "sub-01/beh/sub-01_task-x_events.tsv"]
 
 
+@pytest.mark.parametrize("listing", [ORPHAN_LISTING, LONE_EVENTS])
 @pytest.mark.parametrize("value, kept", [
-    ("x", True),             # a filter on an entity it does not have passes
-    (Never, True),           # it does not have it
-    ({Never, "x"}, True),
-    (Any, False),            # ... unless it asks for the entity to be there
-    (Required, False),
-    ({Any, "x"}, False),     # ... beside values too
-    ({Any, Never}, True),    # ... but for one that admits it is not
-])
-def test_presence_on_metadata_judged_on_its_own_name(value, kept):
-    kept_files = BidsFilter(acq=value).select(ORPHAN_LISTING)
-    assert kept_files == ["dataset_description.json"] + (ORPHAN if kept else [])
-    # outside every dataset root, never kept on its own
-    assert BidsFilter(acq=value).select(ORPHAN) == []
-
-
-@pytest.mark.parametrize("value, kept", [
-    ("x", False),            # a filter on an entity it does not have fails
-    (Never, True),           # ... unless it admits a file without it
+    ("x", False),            # a filter on an entity a name lacks fails
+    (Never, True),           # ... unless it admits a name without it
     ({Never, "x"}, True),
     (Any, False),
+    (Required, False),
+    ({Any, "x"}, False),
     ({Any, Never}, True),
 ])
-def test_presence_on_a_lone_companion_is_judged_as_on_data(value, kept):
-    # a companion that describes no recording is a data file all the same
-    assert BidsFilter(acq=value).select(LONE_EVENTS) == (
-        LONE_EVENTS if kept else LONE_EVENTS[:1]
-    )
-    # ... with no dataset root too
-    assert BidsFilter(acq=value).select(LONE_EVENTS[1:]) == (
-        LONE_EVENTS[1:] if kept else []
+def test_presence_on_a_name_without_the_entity(listing, value, kept):
+    # every kind of file is judged the same way, the dataset's files too
+    assert BidsFilter(acq=value).select(listing) == (listing if kept else [])
+    assert BidsFilter(acq=value).select(listing[1:]) == (
+        listing[1:] if kept else []
     )
 
 
-@pytest.mark.parametrize("value, kept", [
-    (2, True), ({2, None}, True), (None, True), (Never, True), ({Never, 2}, True),
-    (Any, False), (Required, False), ({Any, 2}, False), ({Any, Never}, True),
+@pytest.mark.parametrize("value, content, kept", [
+    (2, {"RepetitionTime": 2}, ORPHAN), (2, {}, []),
+    ({2, None}, {"RepetitionTime": None}, ORPHAN),
+    (Never, {}, ORPHAN_LISTING), (Never, {"RepetitionTime": 2}, ORPHAN_LISTING[:1]),
+    (Any, {"RepetitionTime": 2}, ORPHAN), (Any, {}, []),
+    ({Any, Never}, {}, ORPHAN_LISTING),
 ])
-def test_sidecar_filters_on_metadata_judged_on_its_own_name(value, kept):
-    plan = filter_module._Plan(BidsFilter(RepetitionTime=value), ORPHAN_LISTING)
-    assert plan.reads == set()
-    assert plan.finish({}) == ["dataset_description.json"] + (
-        ORPHAN if kept else []
-    )
-    plan = filter_module._Plan(BidsFilter(RepetitionTime=value), ORPHAN)
-    assert plan.finish({}) == []
+def test_sidecar_filters_on_an_orphan_sidecar_read_its_own_values(
+    value, content, kept,
+):
+    # a sidecar that describes no file is its own nearest sidecar; the
+    # dataset's description is no sidecar, and has no value
+    selection = filter_module._Selection(BidsFilter(RepetitionTime=value),
+                                         ORPHAN_LISTING, frozenset())
+    assert selection.reads == set(ORPHAN)
+    assert selection.finish({ORPHAN[0]: content}) == kept
 
 
 @pytest.mark.parametrize("content, error, message", [
@@ -494,7 +551,7 @@ def test_a_sidecar_that_cannot_be_read(tmp_path, content, error, message):
     _write(root, DATASET)
     _write(root, {"sub-01/func/sub-01_task-rest_bold.json": content})
     with pytest.raises(error, match=message):
-        BidsFilter(EchoTime=Any).walk(root)
+        walk(BidsFilter(EchoTime=Any), root)
     listing = [p for p in root.rglob("*") if p.is_file()]
     with pytest.raises(error, match=message):
         BidsFilter(EchoTime=Any).select(listing, root=root)
@@ -509,7 +566,7 @@ async def test_awalk_a_sidecar_that_cannot_be_read(tmp_path, content, error):
     _write(BidsPath(str(tmp_path)),
            {"sub-01/func/sub-01_task-rest_bold.json": content})
     with pytest.raises(error, match="sub-01_task-rest_bold.json"):
-        await BidsFilter(EchoTime=Any).awalk(str(tmp_path))
+        await awalk(BidsFilter(EchoTime=Any), str(tmp_path))
 
 
 # -- the dataset root ------------------------------------------------------------
@@ -528,30 +585,33 @@ def _selects(f, root):
     """What walk keeps, after checking that select and awalk keep it too."""
     import asyncio
 
-    kept = _all(f.walk(root), root)
+    kept = _all(walk(f, root), root)
     listing = [p for p in root.rglob("*") if p.is_file()]
     assert _all(f.select(listing, root=root), root) == kept
     aroot = AsyncBidsPath(str(root))
-    assert _all(asyncio.run(f.awalk(aroot)), aroot) == kept
+    assert _all(asyncio.run(awalk(f, aroot)), aroot) == kept
     return kept
 
 
-def test_without_a_description_nothing_is_inherited(tmp_path):
+def test_the_listing_root_is_a_dataset_root(tmp_path):
     root = BidsPath(str(tmp_path / "rootless"))
     _write(root, ROOTLESS)
     bold = "sub-01/func/sub-01_task-rest_bold.nii.gz"
+    # (a path alone, without a description, finds the sidecars beside it)
     assert [s.name for s in (root / bold).sidecars] == [
         "sub-01_task-rest_bold.json"
     ]
-    # the sidecar beside the file still applies; the ones above do not
-    assert _data(BidsFilter(Flag=True).walk(root), root) == {bold}
-    assert _data(BidsFilter(RepetitionTime=2).walk(root), root) == set()
-    assert _data(BidsFilter(EchoTime=Any).walk(root), root) == set()
-    # outside every dataset root, the sidecars above are never kept on
-    # their own (rule 3)
-    assert _selects(BidsFilter(EchoTime=Any), root) == []
-    assert _selects(BidsFilter(RepetitionTime=2), root) == []
-    # and they do not come along with the data either
+    # a selection inherits from its listing root: every sidecar applies
+    assert _data(walk(BidsFilter(Flag=True), root), root) == {bold}
+    assert _data(walk(BidsFilter(RepetitionTime=2), root), root) == {
+        bold, "sub-02/func/sub-02_task-rest_bold.nii.gz",
+    }
+    assert _selects(BidsFilter(EchoTime=Any), root) == [
+        "sub-01/func/sub-01_task-rest_bold.json", bold,
+        "sub-01/sub-01_task-rest_bold.json",
+    ]
+    assert "task-rest_bold.json" in _selects(BidsFilter(RepetitionTime=2), root)
+    # the sidecars match on their own names
     kept = _selects(BidsFilter(datatype="func"), root)
     assert kept == [
         "sub-01/func/sub-01_task-rest_bold.json", bold,
@@ -567,15 +627,21 @@ def test_with_a_description_sidecars_are_inherited(tmp_path):
     root = BidsPath(str(tmp_path / "rooted"))
     _write(root, {**ROOTLESS, **DESCRIPTION})
     bold = "sub-01/func/sub-01_task-rest_bold.nii.gz"
-    assert _data(BidsFilter(RepetitionTime=2).walk(root), root) == {
+    assert _data(walk(BidsFilter(RepetitionTime=2), root), root) == {
         bold, "sub-02/func/sub-02_task-rest_bold.nii.gz",
     }
     assert _selects(BidsFilter(EchoTime=Any), root) == [
-        "dataset_description.json",
         "sub-01/func/sub-01_task-rest_bold.json", bold,
-        "sub-01/sub-01_task-rest_bold.json", "task-rest_bold.json",
+        "sub-01/sub-01_task-rest_bold.json",
     ]
-    assert "task-rest_bold.json" in _selects(BidsFilter(datatype="func"), root)
+    assert _selects(BidsFilter(RepetitionTime=2), root) == [
+        "sub-01/func/sub-01_task-rest_bold.json", bold,
+        "sub-01/sub-01_task-rest_bold.json",
+        "sub-02/func/sub-02_task-rest_bold.nii.gz", "task-rest_bold.json",
+    ]
+    assert "task-rest_bold.json" not in _selects(
+        BidsFilter(datatype="func"), root
+    )
 
 
 def test_a_nested_description_is_the_root_of_what_is_below_it(tmp_path):
@@ -587,13 +653,17 @@ def test_a_nested_description_is_the_root_of_what_is_below_it(tmp_path):
     assert [s.name for s in (root / bold).sidecars] == [
         "sub-01_task-rest_bold.json", "sub-01_task-rest_bold.json",
     ]
-    assert _data(BidsFilter(RepetitionTime=2).walk(root), root) == {
+    assert _data(walk(BidsFilter(RepetitionTime=2), root), root) == {
         "sub-02/func/sub-02_task-rest_bold.nii.gz",
     }
-    assert _data(BidsFilter(EchoTime=0.03).walk(root), root) == {bold}
-    kept = _selects(BidsFilter(sub="01", datatype="func"), root)
-    assert "task-rest_bold.json" not in kept
-    assert "sub-01/sub-01_task-rest_bold.json" in kept
+    assert _data(walk(BidsFilter(EchoTime=0.03), root), root) == {bold}
+    assert _selects(BidsFilter(RepetitionTime=2), root) == [
+        "sub-02/func/sub-02_task-rest_bold.nii.gz", "task-rest_bold.json",
+    ]
+    # the names below it are judged as before: it roots inheritance only
+    assert _selects(BidsFilter(sub="01", datatype="func"), root) == [
+        "sub-01/func/sub-01_task-rest_bold.json", bold,
+    ]
 
 
 SHAPES = {
@@ -623,13 +693,13 @@ def test_the_sidecars_a_filter_reads_are_path_sidecars(tmp_path, shape):
     _write(root, SHAPES[shape])
     listing = sorted(p.relative_to(root).as_posix()
                      for p in root.rglob("*") if p.is_file())
-    ignore = filter_module._BidsIgnore.parse(
-        (root / ".bidsignore").read_text() if ".bidsignore" in listing else ""
-    )
-    plan = filter_module._Plan(BidsFilter(), listing, ignore)
-    chains = filter_module._sidecar_chains(
-        plan.data.values(), plan.meta, plan.scopes
-    )
+    # whatever `.bidsignore` names: the scopes are those of the listing
+    scopes = filter_module._Scopes()
+    for rel in listing:
+        scopes.note(rel)
+    parsed = [parse_path(rel) for rel in listing]
+    data = [p for p in parsed if PureBidsPath(p.path).kind == "data"]
+    chains = filter_module._sidecar_chains(data, parsed, scopes)
     assert chains
     for item, chain in chains.items():
         expected = tuple(s.relative_to(root).as_posix()
@@ -664,9 +734,9 @@ async def test_awalk_values(ads, tmp_path, monkeypatch):
     local = BidsPath(str(tmp_path / "expected"))   # what walk keeps
     _write(local, DATASET)
     for f in ASYNC_FILTERS:
-        kept = await f.awalk(ads)
+        kept = await awalk(f, ads)
         assert all(isinstance(p, AsyncBidsPath) for p in kept)
-        assert _all(kept, ads) == _all(f.walk(local), local)
+        assert _all(kept, ads) == _all(walk(f, local), local)
     read = []
     real = filter_module._aread_json
 
@@ -675,10 +745,10 @@ async def test_awalk_values(ads, tmp_path, monkeypatch):
         return await real(path)
 
     monkeypatch.setattr(filter_module, "_aread_json", counting)
-    await BidsFilter(EchoTime=Any).awalk(ads)
+    await awalk(BidsFilter(EchoTime=Any), ads)
     assert sorted(read) == sorted({
         "task-rest_bold.json", "sub-01_task-rest_bold.json",
-        "sub-02_task-rest_bold.json",
+        "sub-02_task-rest_bold.json", "participants.json",
     })
 
 
@@ -709,7 +779,7 @@ async def test_awalk_reads_and_lists_a_few_at_a_time(tmp_path, monkeypatch):
     for name in ("_aread_json", "_alist"):
         monkeypatch.setattr(filter_module, name,
                             counting(name, getattr(filter_module, name)))
-    kept = await BidsFilter(EchoTime=Any).awalk(str(tmp_path))
+    kept = await awalk(BidsFilter(EchoTime=Any), str(tmp_path))
     assert len(_data(kept, AsyncBidsPath(str(tmp_path)))) == 12
     assert most == {"_aread_json": 3, "_alist": 3}
 
@@ -719,7 +789,7 @@ async def test_awalk_participants_need_a_table(tmp_path):
     _write(BidsPath(str(tmp_path)),
            {k: v for k, v in DATASET.items() if k != "participants.tsv"})
     with pytest.raises(FileNotFoundError, match="participants.tsv"):
-        await BidsFilter(participants={"age": Any}).awalk(str(tmp_path))
+        await awalk(BidsFilter(participants={"age": Any}), str(tmp_path))
 
 
 def test_present_and_missing_are_the_typing_markers():

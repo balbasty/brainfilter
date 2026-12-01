@@ -305,7 +305,15 @@ def test_an_acq_tag_above_the_recordings(tmp_path, other_acq, applies):
     assert (shape in _rel((root / b).companions, root)) is (
         applies or other_acq == "X"
     )
-    kept = BidsFilter(sub="01", task="a", ses="1").select(
+
+
+@pytest.mark.parametrize("other_acq, applies", [("X", False), ("Y", True)])
+def test_an_acq_tag_above_the_recordings_comes_along(other_acq, applies):
+    shape = "sub-01/ses-1/sub-01_ses-1_acq-X_headshape.pos"
+    a = "sub-01/ses-1/meg/sub-01_ses-1_task-a_meg.fif"
+    b = f"sub-01/ses-1/meg/sub-01_ses-1_task-b_acq-{other_acq}_meg.fif"
+    elsewhere = "sub-01/ses-2/meg/sub-01_ses-2_task-a_acq-X_meg.fif"
+    kept = BidsFilter(sub="01", task="a", ses="1", associated=True).select(
         sorted(["dataset_description.json", shape, a, b, elsewhere])
     )
     assert (shape in kept) is applies
@@ -712,37 +720,117 @@ def _is_data(rel):
 
     path, parsed = PureBidsPath(rel), parse_path(rel)
     data = rel.startswith("sub-") and path.suffix is not None and (
-        not path.is_metadata or parsed.is_companion
+        not parsed.is_metadata or parsed.is_companion
     )
     return data, data and parsed.has_companions
 
 
+def _datasets(rel, listing):
+    """The dataset roots `rel` is in, as folders ("" for the top), outermost
+    first: a folder with a `dataset_description.json`, and each leading
+    `derivatives/<pipeline>/` folder, with a description or without."""
+    parts = rel.split("/")[:-1]
+    roots = [""]
+    for i in range(1, len(parts) + 1):
+        folder = "/".join(parts[:i])
+        pipeline = i % 2 == 0 and all(
+            parts[j] == "derivatives" for j in range(0, i, 2)
+        )
+        if pipeline or f"{folder}/dataset_description.json" in listing:
+            roots.append(folder)
+    return roots
+
+
+def _with_derivatives(rng, listing):
+    """`listing`, with a derivative dataset and one nested in it, each with a
+    description or without, holding some of the raw files and top-level
+    files of their own."""
+    files = set(listing)
+    raw = [p for p in listing if p.startswith("sub-")]
+    for prefix in ("derivatives/prep/", "derivatives/prep/derivatives/qc/"):
+        if rng.random() < .6:
+            files |= {prefix + p for p in rng.sample(raw, min(len(raw), 15))}
+            for top in ("dataset_description.json", "README", "T1w.json",
+                        "task-rest_bold.json", "participants.tsv", "dwi.bval"):
+                if rng.random() < .5:
+                    files.add(prefix + top)
+    return sorted(files)
+
+
+def _brings(root, rel, listing):
+    """What file `rel` brings by association, found with the path API:
+    the rows of the table of section 4 of the spec."""
+    path = root / rel
+    kind = PureBidsPath(rel).kind
+    datasets = _datasets(rel, listing)
+    below = rel[len(datasets[-1]):].lstrip("/").split("/")
+    top = (datasets[-1] + "/").lstrip("/")
+    sub = below[0] if below[0].startswith("sub-") and len(below) > 1 else None
+    ses = below[1] if sub and len(below) > 2 and below[1].startswith("ses-") else None
+    found = set()
+    if kind != "sidecar":
+        found |= set(_rel(path.sidecars, root))
+    if kind == "data":
+        found |= set(_rel(path.companions, root))
+        for name in ("sbref", "m0scan", "mrsref"):
+            image = path.companion(name)
+            if image is not None:
+                found.add(image.relative_to(root).as_posix())
+        # the other parts of a recording in several files
+        stem = rel.split(".")[0]
+        found |= {p for p in listing if p.split(".")[0] == stem
+                  and PureBidsPath(p).kind == "data"}
+        if sub:
+            found.add(f"{top}{sub}/{ses}/{sub}_{ses}_scans.tsv" if ses
+                      else f"{top}{sub}/{sub}_scans.tsv")
+        found |= {f"{d}/participants.tsv".lstrip("/") for d in datasets}
+    if sub and (kind in ("data", "companion")
+                or kind == "table" and below[-1] != "participants.tsv"):
+        found.add(f"{top}{sub}/{sub}_sessions.tsv")
+    for d in datasets:
+        found |= {p for p in listing if p.rpartition("/")[0] == d
+                  and PureBidsPath(p).kind == "dataset"}
+    return found & set(listing)
+
+
 @pytest.mark.parametrize("seed", range(40))
-def test_companions_and_sidecars_are_what_the_filter_keeps(memory_store, seed):
-    """For each data file, `companions` and `sidecars` together are exactly
-    what `BidsFilter` keeps with it, beyond what it keeps whatever it selects.
+def test_the_association_of_a_data_file_is_its_sidecars_and_companions(
+    tmp_path, seed,
+):
+    """For each data file, what `associated=True` adds is its `sidecars` and
+    `companions`, the other rows of the table of section 4 of the spec, and
+    what those bring in turn: what the path API finds, from the names alone.
     """
-    listing = _random_dataset(random.Random(seed))
-    _write(BidsPath("memory://fuzz"), dict.fromkeys(listing, b""))
-    root = BidsPath("memory://fuzz")
-    nothing = BidsFilter(include=re.compile("^$"), bidsignore=False)
-    always = set(nothing.select(listing))
+    rng = random.Random(seed)
+    listing = _with_derivatives(rng, sorted({
+        *_random_dataset(rng), "dataset_description.json",
+    }))
+    _write(BidsPath(str(tmp_path)), dict.fromkeys(listing, b""))
+    root = BidsPath(str(tmp_path))
     for rel in listing:
         path = root / rel
         data, recording = _is_data(rel)
         if not recording and rel.startswith("sub-"):
             # a companion has no companions; a top-level file is the dataset's
             assert path.companions == ()
-        if not data:
+        if PureBidsPath(rel).kind != "data":
             continue
         only = BidsFilter(include=re.compile(f"^{re.escape(rel)}$"),
-                          bidsignore=False)
+                          associated=True, folders="derivatives")
         selected = set(only.select(listing))
         assert rel in selected
-        kept = selected - {rel}
+        # the sidecars and companions of the data file come along
         companions = _rel(path.companions, root)
         sidecars = _rel(path.sidecars, root)
         found = set(companions) | set(sidecars)
         assert len(found) == len(companions) + len(sidecars)
-        assert found <= kept, (rel, found - kept)
-        assert kept - always <= found, (rel, kept - always - found)
+        assert found <= selected, (rel, found - selected)
+        # and, until nothing more comes, what each file brings
+        expected, todo = {rel}, [rel]
+        while todo:
+            for other in _brings(root, todo.pop(), listing) - expected:
+                expected.add(other)
+                todo.append(other)
+        assert selected == expected, (
+            rel, selected - expected, expected - selected,
+        )

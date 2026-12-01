@@ -74,7 +74,11 @@ from brainfilter._associated import (
     search_sidecars,
 )
 from brainfilter._content import Table, json_object
-from brainfilter._mode import require_writable
+from brainfilter._mode import (
+    arequire_listable,
+    require_listable,
+    require_writable,
+)
 from brainfilter.transaction import (
     AsyncTransaction,
     Transaction,
@@ -458,6 +462,51 @@ def _with_pending(
     return sorted(listed, key=lambda child: child.name)
 
 
+def _bare(path: Any) -> Any:  # noqa: ANN401
+    """Return a path without its filter (see `BidsPath.with_filter`)."""
+    bare = getattr(path, "_bare", None)
+    return path if bare is None else bare()
+
+
+def _virtual(path: Any) -> bool:  # noqa: ANN401
+    """Whether a path has a virtual filter (see `BidsPath.with_filter`)."""
+    filt = getattr(path, "_filt", None)
+    return filt is not None and filt.virtual
+
+
+def _shown(directory: Any, names: set[str]) -> set[str]:  # noqa: ANN401
+    """Keep the names a search sees in `directory`: in virtual mode, those listed.
+
+    Outside virtual mode, navigation sees the whole store (see
+    `BidsPath.with_filter`). Where the dataset starts is not filtered.
+    """
+    filt = getattr(directory, "_filt", None)
+    if filt is None or not filt.virtual:
+        return names
+    return _with_root_marker(names, names & filt.child_names(directory))
+
+
+async def _ashown(directory: Any, names: set[str]) -> set[str]:  # noqa: ANN401
+    """Keep the names a search sees in `directory` (see `_shown`), async."""
+    filt = getattr(directory, "_filt", None)
+    if filt is None or not filt.virtual:
+        return names
+    return _with_root_marker(
+        names, names & await filt.achild_names(directory)
+    )
+
+
+def _with_root_marker(names: set[str], shown: set[str]) -> set[str]:
+    """Keep a `dataset_description.json` the store has among the names shown.
+
+    It tells a search where the dataset starts (see `_associated._levels`),
+    which a virtual listing does not change, and no search returns it.
+    """
+    if DATASET_DESCRIPTION in names:
+        shown.add(DATASET_DESCRIPTION)
+    return shown
+
+
 def _known_description(directory: object) -> bool | None:
     """Whether `directory` holds a `dataset_description.json`, if known here.
 
@@ -728,10 +777,12 @@ class TreeMixin:
     """A directory as a mapping `child name -> path`; a file's sidecars.
 
     Indexing, `in`, `keys()`, `values()`, `items()` and iteration list the
-    directory each time they are called; nothing is cached. Inside a
+    directory each time they are called; nothing is cached, but the
+    selection a filtered path may keep (see `BidsPath.with_filter`). Inside a
     transaction, the files it holds are listed too, before they are written,
     and `dataset[name] = content` creates or replaces a JSON or TSV file.
-    `iterdir()`, `glob()` and `walk()` list the store itself, without them.
+    `iterdir()`, `glob()` and `walk()` list the store itself, without them,
+    unless the path has a filter (see `BidsPath.with_filter`).
     """
 
     __slots__ = ()
@@ -748,32 +799,35 @@ class TreeMixin:
         def __truediv__(self, other: object) -> Self: ...  # noqa: D105
 
     # -- listings ------------------------------------------------------------
-    def filter(self, *args: BidsFilter, **kwargs: object) -> list[Self]:
-        """Return the files of this dataset that a filter keeps, sorted.
-
-        `ds.filter(sub=1, suffix="bold")` builds the
-        `brainfilter.BidsFilter` from its keywords; `ds.filter(f)` uses a
-        filter already made. It lists the dataset as `BidsFilter.walk` does.
-        """
-        return _make_filter(args, kwargs).walk(self)
-
-    def subjects(self) -> list[str]:
+    def subjects(
+        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+    ) -> list[str]:
         """Return the subject labels of this dataset, sorted.
 
         The labels are those of the `sub-<label>` directories directly
         below this path, without the `sub-` prefix. Numeric labels are
         sorted as numbers. Inside a transaction, a folder that holds a new
-        file counts before the file is written.
+        file counts before the file is written. On a filtered path, those
+        its listing shows; `filter=` (a `BidsFilter` or a mapping of its
+        keywords) selects further for this call, as `iterdir`'s does:
+        `ds.subjects(filter=BidsFilter(participants={"group": "patient"}))`.
         """
+        if filter is not None:
+            return self._for_call(filter).subjects()  # type: ignore[attr-defined]
         return _sorted_labels(_entity_labels(self, "sub"))
 
-    def sessions(self) -> list[str]:
+    def sessions(
+        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+    ) -> list[str]:
         """Return the session labels below this path, sorted.
 
         On a subject directory, the labels of its `ses-<label>`
         directories; on a dataset, every label any subject has, once.
         Inside a transaction, a folder that holds a new file counts.
+        `filter=` selects further for this call (see `subjects`).
         """
+        if filter is not None:
+            return self._for_call(filter).sessions()  # type: ignore[attr-defined]
         if _entity_label(self.name, "sub") is not None:
             return _sorted_labels(_entity_labels(self, "ses"))
         labels: set[str] = set()
@@ -833,7 +887,11 @@ class TreeMixin:
         if not _is_child_name(name):
             raise KeyError(name)
         child = self / name
-        if name not in pending_names(self) and not child.exists():
+        if _virtual(self):
+            # the files of a block it lists are listed: it alone tells
+            if not child.exists():
+                raise KeyError(name)
+        elif name not in pending_names(self) and not child.exists():
             raise KeyError(name)
         return child
 
@@ -849,6 +907,9 @@ class TreeMixin:
 
     def values(self) -> list[Self]:
         """Return the children, sorted by name."""
+        if getattr(self, "_filt", None) is not None:
+            # A filtered listing has the files a block holds already.
+            return sorted(self.iterdir(), key=lambda child: child.name)
         pending = pending_names(self)
         try:
             listed = list(self.iterdir())
@@ -891,8 +952,10 @@ class TreeMixin:
         suffix, its entities are a subset of this file's (same labels), and
         it is in this file's directory or an ancestor up to the dataset
         root (BIDS inheritance): the nearest ancestor that holds a
-        `dataset_description.json`. If no ancestor holds one, only the
-        sidecars in this file's own directory count. Within one directory,
+        `dataset_description.json` or is a `derivatives/<pipeline>/` folder
+        (the root of a derivative dataset, with a description or without).
+        If no ancestor is one, only the sidecars in this file's own
+        directory count. Within one directory,
         a sidecar with more entities comes first. Inside a transaction, new
         sidecars count.
 
@@ -1055,11 +1118,17 @@ class TreeMixin:
 
     @staticmethod
     def _list_names(directory: TreeMixin) -> set[str]:
+        """List `directory` for a search: the names of its children.
+
+        A filtered directory is listed without its filter (navigation sees
+        the whole store, but in virtual mode the listed files alone).
+        """
         pending = pending_names(directory)
         try:
-            return {child.name for child in directory.iterdir()} | pending
+            names = {child.name for child in _bare(directory).iterdir()}
         except OSError:
-            return pending
+            return _shown(directory, pending)
+        return _shown(directory, names | pending)
 
     @staticmethod
     def _sidecar_names(directory: TreeMixin) -> set[str]:
@@ -1076,21 +1145,25 @@ class TreeMixin:
         if names is None:
             count = _transaction.changes()
             try:
-                names = {child.name for child in directory.iterdir()}
+                names = {child.name for child in _bare(directory).iterdir()}
             except (FileNotFoundError, NotADirectoryError):
                 names = set()
             except OSError:
-                return pending_names(directory)
+                return _shown(directory, pending_names(directory))
             tx.remember_names(directory, count, names)
-        return set(names) | pending_names(directory)
+        return _shown(directory, set(names) | pending_names(directory))
 
     @staticmethod
     def _has_description(directory: TreeMixin) -> bool:
-        """Whether `directory` holds a `dataset_description.json`."""
+        """Whether `directory` holds a `dataset_description.json`.
+
+        Asked of the store, without a filter: where a dataset starts is
+        not filtered.
+        """
         known = _known_description(directory)
         if known is not None:
             return known
-        return (directory / DATASET_DESCRIPTION).exists()
+        return (_bare(directory) / DATASET_DESCRIPTION).exists()
 
 
 class _ContentMixin:
@@ -1113,8 +1186,11 @@ class _ContentMixin:
 
     def _load(self, buffer: _Buffer, create: bool) -> _Entry:
         """Read this file into `buffer`; held empty if missing and `create`."""
-        # Read through the name the file is written with (no `..`).
+        # Read through the name the file is written with (no `..`); to
+        # write it, without a filter (a virtual one was asked already).
         source = buffer.source(self)
+        if create:
+            source = _bare(source)
         try:
             text = source.read_text(encoding=_ENCODING)
         except FileNotFoundError:
@@ -1181,6 +1257,7 @@ class _ContentMixin:
         nothing.
         """
         require_writable(self, _WRITE)
+        require_listable(self, _WRITE, False)
         tx = active_for(self, write=True)
         if tx is not None:
             entry = self._tx_entry(create=True, tx=tx)
@@ -1192,6 +1269,7 @@ class _ContentMixin:
                 raise
             finally:
                 _sync_live(entry)
+                _transaction.edited()
             return
         # One read-change-write at a time per file, so that two writes to
         # the same file (from two threads) do not lose one of them.
@@ -1503,7 +1581,8 @@ class AsyncTreeMixin:
     `values()`, `items()`, `get()`, and `async for name in ds`. Each call
     lists the directory again; nothing is cached. Inside a transaction
     (`async with ds:`) the files it holds are listed too; `iterdir()`,
-    `glob()` and `walk()` list the store itself, without them.
+    `glob()` and `walk()` list the store itself, without them, unless the
+    path has a filter.
     """
 
     __slots__ = ()
@@ -1520,27 +1599,28 @@ class AsyncTreeMixin:
         def __truediv__(self, other: object) -> Self: ...  # noqa: D105
 
     # -- listings ------------------------------------------------------------
-    async def filter(self, *args: BidsFilter, **kwargs: object) -> list[Self]:
-        """Return the files of this dataset that a filter keeps, sorted.
-
-        The coroutine counterpart of `BidsPath.filter`, listing the dataset
-        as `BidsFilter.awalk` does.
-        """
-        return await _make_filter(args, kwargs).awalk(self)
-
-    async def subjects(self) -> list[str]:
+    async def subjects(
+        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+    ) -> list[str]:
         """Return the subject labels of this dataset, sorted.
 
-        The coroutine counterpart of `BidsPath.subjects`.
+        The coroutine counterpart of `BidsPath.subjects`, `filter=`
+        included.
         """
+        if filter is not None:
+            return await self._for_call(filter).subjects()  # type: ignore[attr-defined]
         return _sorted_labels(await _aentity_labels(self, "sub"))
 
-    async def sessions(self) -> list[str]:
+    async def sessions(
+        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+    ) -> list[str]:
         """Return the session labels below this path, sorted.
 
-        The coroutine counterpart of `BidsPath.sessions`; the subjects of a
-        dataset are listed at once.
+        The coroutine counterpart of `BidsPath.sessions`, `filter=`
+        included; the subjects of a dataset are listed at once.
         """
+        if filter is not None:
+            return await self._for_call(filter).sessions()  # type: ignore[attr-defined]
         if _entity_label(self.name, "sub") is not None:
             return _sorted_labels(await _aentity_labels(self, "ses"))
         subjects = await _aentity_dirs(self, "sub")
@@ -1581,7 +1661,10 @@ class AsyncTreeMixin:
         if not _is_child_name(name):
             raise KeyError(name)
         child = self / name
-        if name not in pending_names(self) and not await child.exists():
+        if _virtual(self):
+            if not await child.exists():
+                raise KeyError(name)
+        elif name not in pending_names(self) and not await child.exists():
             raise KeyError(name)
         return child
 
@@ -1599,6 +1682,10 @@ class AsyncTreeMixin:
 
     async def values(self) -> list[Self]:
         """Return the children, sorted by name."""
+        if getattr(self, "_filt", None) is not None:
+            # A filtered listing has the files a block holds already.
+            listed = [child async for child in self.iterdir()]
+            return sorted(listed, key=lambda child: child.name)
         pending = pending_names(self)
         try:
             listed = [child async for child in self.iterdir()]
@@ -1720,11 +1807,15 @@ class AsyncTreeMixin:
 
     @staticmethod
     async def _list_names(directory: AsyncTreeMixin) -> set[str]:
+        """List `directory` for a search (see `TreeMixin._list_names`)."""
         pending = pending_names(directory)
         try:
-            return {child.name async for child in directory.iterdir()} | pending
+            names = {
+                child.name async for child in _bare(directory).iterdir()
+            }
         except OSError:
-            return pending
+            return await _ashown(directory, pending)
+        return await _ashown(directory, names | pending)
 
     @staticmethod
     async def _sidecar_names(directory: AsyncTreeMixin) -> set[str]:
@@ -1736,21 +1827,23 @@ class AsyncTreeMixin:
         if names is None:
             count = _transaction.changes()
             try:
-                names = {child.name async for child in directory.iterdir()}
+                names = {
+                    child.name async for child in _bare(directory).iterdir()
+                }
             except (FileNotFoundError, NotADirectoryError):
                 names = set()
             except OSError:
-                return pending_names(directory)
+                return await _ashown(directory, pending_names(directory))
             tx.remember_names(directory, count, names)
-        return set(names) | pending_names(directory)
+        return await _ashown(directory, set(names) | pending_names(directory))
 
     @staticmethod
     async def _has_description(directory: AsyncTreeMixin) -> bool:
-        """Whether `directory` holds a `dataset_description.json`."""
+        """Whether `directory` holds a `dataset_description.json` (unfiltered)."""
         known = _known_description(directory)
         if known is not None:
             return known
-        return await (directory / DATASET_DESCRIPTION).exists()
+        return await (_bare(directory) / DATASET_DESCRIPTION).exists()
 
 
 class _AsyncContentMixin:
@@ -1768,6 +1861,8 @@ class _AsyncContentMixin:
 
     async def _load(self, buffer: _Buffer, create: bool) -> _Entry:
         source = buffer.source(self)
+        if create:
+            source = _bare(source)
         try:
             text = await source.read_text(encoding=_ENCODING)
         except FileNotFoundError:
@@ -1817,6 +1912,7 @@ class _AsyncContentMixin:
 
     async def _change(self, change: Callable[[_Entry], None]) -> None:
         require_writable(self, _WRITE)
+        await arequire_listable(self, _WRITE, False)
         tx = active_for(self, write=True)
         if tx is not None:
             entry = await self._tx_entry(create=True, tx=tx)
@@ -1828,6 +1924,7 @@ class _AsyncContentMixin:
                 raise
             finally:
                 _sync_live(entry)
+                _transaction.edited()
             return
         # One read-change-write at a time per file, across the tasks of
         # this event loop (see `_ContentMixin._change`).
@@ -2080,21 +2177,6 @@ class AsyncTSVContentMixin(_AsyncContentMixin):
 
 # -- listings --------------------------------------------------------------------
 
-def _make_filter(args: tuple, kwargs: dict) -> BidsFilter:
-    """Return the `BidsFilter` given by position, or built from keywords."""
-    from brainfilter.filter import BidsFilter
-
-    if not args:
-        return BidsFilter(**kwargs)
-    if len(args) == 1 and not kwargs and isinstance(args[0], BidsFilter):
-        return args[0]
-    raise TypeError(
-        "filter() takes either one BidsFilter or BidsFilter keywords, not both"
-        if kwargs and args
-        else "filter() takes one BidsFilter, or BidsFilter keywords"
-    )
-
-
 def _entity_label(name: str, key: str) -> str | None:
     """Return the label of a `<key>-<label>` name, or None."""
     prefix = f"{key}-"
@@ -2114,8 +2196,14 @@ def _sorted_labels(labels: Iterable[str]) -> list[str]:
 def _entity_dirs(directory: TreeMixin, key: str) -> list:
     """Return the `<key>-<label>` directories in `directory`.
 
-    Inside a block, those it holds new files in are among them.
+    Inside a block, those it holds new files in are among them. A filtered
+    directory gives those its filtered listing shows (see `_filtered`).
     """
+    if getattr(directory, "_filt", None) is not None:
+        return [
+            child for child, is_dir in directory._listing()  # type: ignore[attr-defined]
+            if is_dir and _entity_label(child.name, key) is not None
+        ]
     pending = pending_kinds(directory)
     found = []
     try:
@@ -2154,6 +2242,11 @@ def _entity_labels(directory: TreeMixin, key: str) -> set[str]:
 
 async def _aentity_dirs(directory: AsyncTreeMixin, key: str) -> list:
     """Return the `<key>-<label>` directories in `directory`."""
+    if getattr(directory, "_filt", None) is not None:
+        return [
+            child for child, is_dir in await directory._alisting()  # type: ignore[attr-defined]
+            if is_dir and _entity_label(child.name, key) is not None
+        ]
     pending = pending_kinds(directory)
     found = []
     try:
