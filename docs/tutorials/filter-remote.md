@@ -164,7 +164,7 @@ the raw dataset, and apply each filter to that listing with `select()`. The
 paths do not have to be converted to strings first.
 
 ```pycon
->>> everything = ds.with_filter(BidsFilter())
+>>> everything = ds.with_filter()
 >>> files = list(everything.rglob("*", type="file"))
 >>> len(files)
 133
@@ -214,7 +214,7 @@ from brainfilter import AsyncBidsPath, BidsFilter
 
 async def main():
     ds = AsyncBidsPath("s3://openneuro.org/ds000001", storage_options={"anon": True})
-    selected = ds.with_filter(BidsFilter(sub=[1, 2, 3], datatype="anat"))
+    selected = ds.with_filter(sub=[1, 2, 3], datatype="anat")
     return [p async for p in selected.rglob("*", type="file")]
 
 

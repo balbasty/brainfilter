@@ -20,9 +20,9 @@ reads nothing to do so. `ds.with_filter(f)` applies it: it returns the
 dataset seen through the filter, whose listings (`iterdir()`, `glob()`,
 `rglob()`, `walk()`) keep exactly the files whose names match, and the
 folders that may hold some. `ds.with_filter(...)` also builds the filter from
-keywords, which would do as well since the examples below each try a new
-pattern once; the tutorial spells out `BidsFilter` because the filter itself
-is the subject. A filter ranges over every kind of file, the sidecars and
+keywords: `ds.with_filter(sub="01")` is `ds.with_filter(BidsFilter(sub="01"))`.
+The examples below each try a new pattern once, so they pass keywords, and
+build a `BidsFilter` only to reuse or combine one. A filter ranges over every kind of file, the sidecars and
 tables as much as the images, so to keep the output short the examples below
 print only the image files of `rglob("*")`, sorted, through a small helper.
 Later in the tutorial the helper is dropped, to look at the other files.
@@ -41,7 +41,7 @@ for repeated listings keep the path `with_filter` returns.
 ```pycon
 >>> images(ds.rglob("*", filter=BidsFilter(sub="01", suffix="T2w")))
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
->>> images(ds.with_filter(BidsFilter(sub="01", suffix="T2w")).rglob("*"))
+>>> images(ds.with_filter(sub="01", suffix="T2w").rglob("*"))
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
 ```
 
@@ -53,9 +53,9 @@ labels can come in any iterable but a string -- a list, a tuple, a set, a
 label can be written with or without its `sub-` or `ses-` prefix.
 
 ```pycon
->>> images(ds.with_filter(BidsFilter(sub="01", datatype="anat", suffix="T2w")).rglob("*"))
+>>> images(ds.with_filter(sub="01", datatype="anat", suffix="T2w").rglob("*"))
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
->>> images(ds.with_filter(BidsFilter(sub=["sub-01", "sub-02"], datatype="anat", suffix="T2w")).rglob("*"))
+>>> images(ds.with_filter(sub=["sub-01", "sub-02"], datatype="anat", suffix="T2w").rglob("*"))
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
 ```
@@ -66,9 +66,9 @@ Labels in BIDS are text, and a subject called `01` is not the same text as
 `sub-1a`. A string, in contrast, matches exactly.
 
 ```pycon
->>> images(ds.with_filter(BidsFilter(sub=1, datatype="anat", suffix="T2w")).rglob("*"))
+>>> images(ds.with_filter(sub=1, datatype="anat", suffix="T2w").rglob("*"))
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
->>> images(ds.with_filter(BidsFilter(sub="1", datatype="anat", suffix="T2w")).rglob("*"))
+>>> images(ds.with_filter(sub="1", datatype="anat", suffix="T2w").rglob("*"))
 ```
 
 The second call prints nothing, because the dataset has no subject whose label
@@ -80,7 +80,7 @@ Sessions work in the same way, and combine with subjects. The filter below asks
 for the second session of subjects 1 and 10, and only subject 10 has one.
 
 ```pycon
->>> images(ds.with_filter(BidsFilter(sub=[1, 10], ses=2, suffix="T2w")).rglob("*"))
+>>> images(ds.with_filter(sub=[1, 10], ses=2, suffix="T2w").rglob("*"))
 sub-10/ses-2/anat/sub-10_ses-2_acq-fse_T2w.nii.gz
 ```
 
@@ -89,7 +89,7 @@ whatever the value it is given does not:
 
 ```pycon
 >>> from brainfilter import Not
->>> images(ds.with_filter(BidsFilter(sub=Not([1, 10]), datatype="anat", suffix="T2w")).rglob("*"))
+>>> images(ds.with_filter(sub=Not([1, 10]), datatype="anat", suffix="T2w").rglob("*"))
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
 ```
 
@@ -101,12 +101,12 @@ take a value or a list, and `task` selects on the `task-` entity of
 functional recordings.
 
 ```pycon
->>> images(ds.with_filter(BidsFilter(sub=2, datatype="func")).rglob("*"))
+>>> images(ds.with_filter(sub=2, datatype="func").rglob("*"))
 sub-02/ses-1/func/sub-02_ses-1_task-nback_bold.nii.gz
 sub-02/ses-1/func/sub-02_ses-1_task-rest_bold.nii.gz
->>> images(ds.with_filter(BidsFilter(sub=2, task="rest")).rglob("*"))
+>>> images(ds.with_filter(sub=2, task="rest").rglob("*"))
 sub-02/ses-1/func/sub-02_ses-1_task-rest_bold.nii.gz
->>> images(ds.with_filter(BidsFilter(sub=2, suffix=["T1w", "T2w"])).rglob("*"))
+>>> images(ds.with_filter(sub=2, suffix=["T1w", "T2w"]).rglob("*"))
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-01_T1w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-02_T1w.nii.gz
@@ -126,10 +126,10 @@ Any other entity of the BIDS specification can be given as a keyword of its
 own name, such as `acq`, `run`, `echo`, `dir` or `space`.
 
 ```pycon
->>> images(ds.with_filter(BidsFilter(sub=2, datatype="anat", acq="mprage")).rglob("*"))
+>>> images(ds.with_filter(sub=2, datatype="anat", acq="mprage").rglob("*"))
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-01_T1w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-02_T1w.nii.gz
->>> images(ds.with_filter(BidsFilter(sub=2, datatype="anat", run=[2])).rglob("*"))
+>>> images(ds.with_filter(sub=2, datatype="anat", run=[2]).rglob("*"))
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-02_T1w.nii.gz
 ```
 
@@ -145,18 +145,27 @@ part of the specification, pass a dictionary:
 
 ## Globs and regexes
 
-A label can also be matched against a pattern. [`Glob`][brainfilter.Glob]
-accepts the usual wildcards, and a regular expression is given as a compiled
-`re.Pattern` or as a [`Regex`][brainfilter.Regex].
+A label can also be matched against a pattern. On a name (an entity label,
+the datatype, suffix, extension or kind), a string with `*`, `?` or `[` is a
+glob, matched on the whole label, case-sensitively as BIDS names are. A BIDS
+label is alphanumeric, so it never holds these characters, and a plain label
+matches as before. A regular expression is given as a compiled `re.Pattern`
+or as a [`Regex`][brainfilter.Regex].
 
 ```pycon
->>> from brainfilter import Glob
->>> images(ds.with_filter(BidsFilter(datatype="anat", suffix="T2w", sub=Glob("0*"))).rglob("*"))
+>>> images(ds.with_filter(datatype="anat", suffix="T2w", sub="0*").rglob("*"))
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
->>> images(ds.with_filter(BidsFilter(sub=2, datatype="anat", acq=Glob("mp*"), run=1)).rglob("*"))
+>>> images(ds.with_filter(sub=2, datatype="anat", acq="mp*", run=1).rglob("*"))
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-01_T1w.nii.gz
 ```
+
+Sidecar values and `participants.tsv` cells are another matter: there, a
+string is always literal text, because values do hold these characters (a
+Siemens `SequenceName` starts with `*`, a `SeriesDescription` may read
+`T1 [ND]`). To match a value against a glob, ask for one with
+[`Glob`][brainfilter.Glob]: `SequenceName=Glob("*tfl*")`. `Glob` works on
+labels too, where it is the same as the plain string.
 
 A pattern is matched against the label without its entity key. For a subject,
 that means `01` and not `sub-01`. A regular expression must match the *whole*
@@ -166,10 +175,10 @@ nothing else; it does not match `01`, and it certainly does not match `10`.
 
 ```pycon
 >>> import re
->>> images(ds.with_filter(BidsFilter(sub=re.compile("0[12]"), datatype="anat", suffix="T2w")).rglob("*"))
+>>> images(ds.with_filter(sub=re.compile("0[12]"), datatype="anat", suffix="T2w").rglob("*"))
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
->>> images(ds.with_filter(BidsFilter(sub=re.compile("1"), datatype="anat", suffix="T2w")).rglob("*"))
+>>> images(ds.with_filter(sub=re.compile("1"), datatype="anat", suffix="T2w").rglob("*"))
 ```
 
 When a partial match is what you want, say so with `Regex(..., full=False)`,
@@ -177,7 +186,7 @@ which finds the pattern anywhere in the label.
 
 ```pycon
 >>> from brainfilter import Regex
->>> images(ds.with_filter(BidsFilter(sub=Regex("1", full=False), datatype="anat", suffix="T2w")).rglob("*"))
+>>> images(ds.with_filter(sub=Regex("1", full=False), datatype="anat", suffix="T2w").rglob("*"))
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
 sub-10/ses-1/anat/sub-10_ses-1_acq-fse_T2w.nii.gz
 sub-10/ses-2/anat/sub-10_ses-2_acq-fse_T2w.nii.gz
@@ -199,11 +208,11 @@ with no run number, and then those with one.
 
 ```pycon
 >>> from brainfilter import Missing, Present
->>> images(ds.with_filter(BidsFilter(sub=2, run=Missing)).rglob("*"))
+>>> images(ds.with_filter(sub=2, run=Missing).rglob("*"))
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
 sub-02/ses-1/func/sub-02_ses-1_task-nback_bold.nii.gz
 sub-02/ses-1/func/sub-02_ses-1_task-rest_bold.nii.gz
->>> images(ds.with_filter(BidsFilter(sub=2, run=Present)).rglob("*"))
+>>> images(ds.with_filter(sub=2, run=Present).rglob("*"))
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-01_T1w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-02_T1w.nii.gz
 ```
@@ -220,7 +229,7 @@ can sit in a set beside ordinary values. The filter below keeps the images that 
 acquisition label, together with those acquired with the `fse` sequence.
 
 ```pycon
->>> images(ds.with_filter(BidsFilter(sub=2, acq={Missing, "fse"})).rglob("*"))
+>>> images(ds.with_filter(sub=2, acq={Missing, "fse"}).rglob("*"))
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
 sub-02/ses-1/func/sub-02_ses-1_task-nback_bold.nii.gz
 sub-02/ses-1/func/sub-02_ses-1_task-rest_bold.nii.gz
@@ -234,7 +243,7 @@ keeps the images with no acquisition label as well as the others, while
 the sidecar and participants filters as well.
 
 ```pycon
->>> images(ds.with_filter(BidsFilter(sub=2, acq=Not("fse"))).rglob("*"))
+>>> images(ds.with_filter(sub=2, acq=Not("fse")).rglob("*"))
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-01_T1w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-02_T1w.nii.gz
 sub-02/ses-1/func/sub-02_ses-1_task-nback_bold.nii.gz
@@ -259,9 +268,9 @@ recordings take their repetition time of 2 seconds from the top-level
 own that say 1.5.
 
 ```pycon
->>> images(ds.with_filter(BidsFilter(sub=2, RepetitionTime=1.5)).rglob("*"))
+>>> images(ds.with_filter(sub=2, RepetitionTime=1.5).rglob("*"))
 sub-02/ses-1/func/sub-02_ses-1_task-nback_bold.nii.gz
->>> images(ds.with_filter(BidsFilter(sub=2, RepetitionTime=2)).rglob("*"))
+>>> images(ds.with_filter(sub=2, RepetitionTime=2).rglob("*"))
 sub-02/ses-1/func/sub-02_ses-1_task-rest_bold.nii.gz
 ```
 
@@ -271,10 +280,10 @@ expresses a condition, and the markers of the previous section ask whether a
 field is there at all.
 
 ```pycon
->>> images(ds.with_filter(BidsFilter(sub=2, EchoTime=lambda echo: echo < 0.01)).rglob("*"))
+>>> images(ds.with_filter(sub=2, EchoTime=lambda echo: echo < 0.01).rglob("*"))
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-01_T1w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-02_T1w.nii.gz
->>> images(ds.with_filter(BidsFilter(sub=2, RepetitionTime=Missing)).rglob("*"))
+>>> images(ds.with_filter(sub=2, RepetitionTime=Missing).rglob("*"))
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-01_T1w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-02_T1w.nii.gz
@@ -319,10 +328,10 @@ values take the same forms as for sidecars, and they are compared with the
 typed values of the table, so the ages below are numbers.
 
 ```pycon
->>> images(ds.with_filter(BidsFilter(participants={"age": lambda age: age > 28}, suffix="T2w")).rglob("*"))
+>>> images(ds.with_filter(participants={"age": lambda age: age > 28}, suffix="T2w").rglob("*"))
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
->>> images(ds.with_filter(BidsFilter(participants={"sex": "F"}, suffix="T2w")).rglob("*"))
+>>> images(ds.with_filter(participants={"sex": "F"}, suffix="T2w").rglob("*"))
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
 sub-10/ses-1/anat/sub-10_ses-1_acq-fse_T2w.nii.gz
 sub-10/ses-2/anat/sub-10_ses-2_acq-fse_T2w.nii.gz
@@ -346,10 +355,10 @@ relative to the dataset root. A string is a glob, which must match the entire
 path, and a compiled regex is searched for anywhere in it.
 
 ```pycon
->>> images(ds.with_filter(BidsFilter(sub=2, include="*/func/*")).rglob("*"))
+>>> images(ds.with_filter(sub=2, include="*/func/*").rglob("*"))
 sub-02/ses-1/func/sub-02_ses-1_task-nback_bold.nii.gz
 sub-02/ses-1/func/sub-02_ses-1_task-rest_bold.nii.gz
->>> images(ds.with_filter(BidsFilter(sub=2, exclude=re.compile("run-02|task-nback"))).rglob("*"))
+>>> images(ds.with_filter(sub=2, exclude=re.compile("run-02|task-nback")).rglob("*"))
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-mprage_run-01_T1w.nii.gz
 sub-02/ses-1/func/sub-02_ses-1_task-rest_bold.nii.gz
@@ -466,7 +475,7 @@ default selection to the raw data. Hidden files and folders, such as
 other, and their files are matched on their names as any file is.
 
 ```pycon
->>> files = ds.with_filter(BidsFilter(sub=1, include="derivatives/*", folders="derivatives")).rglob("*", type="file")
+>>> files = ds.with_filter(sub=1, include="derivatives/*", folders="derivatives").rglob("*", type="file")
 >>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 derivatives/fmriprep/sub-01/anat/sub-01_desc-preproc_T1w.nii.gz
 derivatives/fmriprep/sub-01/anat/sub-01_space-MNI152NLin2009cAsym_desc-preproc_T1w.nii.gz
@@ -537,7 +546,7 @@ of the dataset as it matches the images. Here is the complete result for the
 *n*-back recording of one subject.
 
 ```pycon
->>> files = ds.with_filter(BidsFilter(sub=1, task="nback")).rglob("*", type="file")
+>>> files = ds.with_filter(sub=1, task="nback").rglob("*", type="file")
 >>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.json
 sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.nii.gz
@@ -556,7 +565,7 @@ their sidecars (events tables, `.bval`, the `*_photo.jpg` of a set-up, ...),
 like, and `other` for the rest.
 
 ```pycon
->>> files = ds.with_filter(BidsFilter(sub=1, kind=Not("data"))).rglob("*", type="file")
+>>> files = ds.with_filter(sub=1, kind=Not("data")).rglob("*", type="file")
 >>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.json
 sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-02_T1w.json
@@ -621,7 +630,7 @@ file, brings the `sessions.tsv` of its subject alone: the `scans.tsv` lists
 recordings, not their events.
 
 ```pycon
->>> files = ds.with_filter(BidsFilter(sub=10, suffix="events"), associated={"table"}).rglob("*", type="file")
+>>> files = ds.with_filter(sub=10, suffix="events", associated={"table"}).rglob("*", type="file")
 >>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 sub-10/ses-1/func/sub-10_ses-1_task-nback_events.tsv
 sub-10/ses-1/func/sub-10_ses-1_task-rest_events.tsv
@@ -680,7 +689,7 @@ file, a database or a previous call.
 ...     "sub-01/anat/sub-01_acq-mprage_run-1_T1w.nii.gz",
 ...     "sub-02/anat/sub-02_acq-mprage_run-1_T1w.nii.gz",
 ... ]
->>> BidsFilter(sub="01", datatype="anat", acq=Glob("mp*"), run=[1, 2]).select(listing)
+>>> BidsFilter(sub="01", datatype="anat", acq="mp*", run=[1, 2]).select(listing)
 ['sub-01/anat/sub-01_acq-mprage_run-1_T1w.nii.gz']
 ```
 
