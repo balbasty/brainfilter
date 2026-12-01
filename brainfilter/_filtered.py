@@ -1050,23 +1050,142 @@ def _again(path: Any, filt: _Filtered, target: object = None) -> Any:  # noqa: A
     return path
 
 
-def _no_tree(path: object, member: str, is_dir: bool) -> None:
-    """Refuse to copy a filtered folder (its files are copied in #89).
+_COPY_DOC = """
 
-    `is_dir` comes from the path's `pathinfo`, which a path a listing gave
-    answers without a request.
+        On a filtered folder (or with `filter=`), the files its
+        `rglob("*", type="file")` lists are copied, each to the same path
+        relative to the folder under the destination, across stores (local,
+        memory, fsspec): a directory recording (`.ds`, `.ome.zarr`) whole,
+        and only the folders of copied files are made, so no folder is
+        left empty. Existing files are overwritten. The files are copied
+        concurrently, a bounded number at a time. When the destination is
+        a virtual filtered path, every file is checked first, and if its
+        listing would not show one of them, `FilteredOutError` is raised
+        and nothing is written. When a copy fails part way, the files
+        copied stay, the other copies under way finish, and the first
+        error is raised.
+
+        Parameters
+        ----------
+        filter
+            A `BidsFilter` (or a mapping of its keywords) to copy with:
+            `p.copy(t, filter=g)` is `p.with_filter(g, **the options g
+            sets).copy(t)`. `None` (the default): the path's own filter.
+            A folder without a filter, and without `filter=`, is copied by
+            `bagof.paths` as it is.
+
+        Returns
+        -------
+        The destination. It has the filter of the destination given when
+        that is a filtered BIDS path; otherwise the filter of the path
+        copied when it lies in that filter's dataset tree, and none
+        elsewhere.
+        """
+
+
+def _with_doc(text: str) -> Callable[[Callable], Callable]:
+    """Give an override of a copy member its documentation (see `_COPY_DOC`)."""
+    def documented(member: Callable) -> Callable:
+        member.__doc__ = text + _COPY_DOC
+        return member
+    return documented
+
+
+def _copy_destination(path: Any, target: object) -> Any:  # noqa: ANN401
+    """Return `target` as a writable path of the family of `path`, filter kept.
+
+    A BIDS path keeps its filter (the guard has refused a read-only one);
+    a string, a `pathlib` or a bagof path is a writable path without one.
     """
-    if is_dir:
-        from bagof.paths import UnsupportedPathOperation
+    from brainfilter._family import in_family
 
-        raise UnsupportedPathOperation(
-            f"{member} of a filtered folder",
-            driver=getattr(path, "wrapped", None),
-            hint=(
-                "copy it without its filter (path.with_filter(None)), or "
-                "copy the files its rglob('*') lists"
-            ),
+    if isinstance(target, FilterStateMixin):
+        dest = in_family(target, type(path))
+        return dest if dest.mode == "w" else dest.with_mode("w")
+    return in_family(target, type(path)).with_mode("w")
+
+
+def _copied(path: Any, filt: Any, dest: Any, target: object) -> Any:  # noqa: ANN401
+    """Return the destination of a folder copied, as `copy` returns it."""
+    result = dest._bare()
+    if result.mode != path.mode:
+        result = result.with_mode(path.mode)
+    return _again(result, filt, target)
+
+
+def _onto(path: Any, member: str, target: object) -> list:  # noqa: ANN401
+    """Return the destinations a copy member of `path` writes, and its verb."""
+    from brainfilter._mode import _ONTO, _destinations
+
+    return [
+        (written, _ONTO[member])
+        for written in _destinations(member, path, target)
+    ]
+
+
+def _first_error(outcomes: list) -> None:
+    """Raise the first error among the outcomes of the copies, if any."""
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            raise outcome
+
+
+def _copy_file(
+    source: Any, dest: Any, follow_symlinks: bool, preserve_metadata: bool,  # noqa: ANN401
+) -> BaseException | None:
+    """Copy the bare file `source` to the bare path `dest`; return the error.
+
+    Within one store, bagof-paths copies it; across stores, it is
+    streamed. Its folder is made first. The listeners of the destination
+    are told of a file written (see `transaction.changed`), or, when the
+    copy fails, of a change not known to be done.
+    """
+    import shutil
+
+    from brainfilter.transaction import changed
+
+    try:
+        super(FilteredMixin, dest.parent).mkdir(parents=True, exist_ok=True)
+        if source._store() == dest._store():
+            super(FilteredMixin, source).copy(
+                dest, follow_symlinks=follow_symlinks,
+                preserve_metadata=preserve_metadata,
+            )
+        else:
+            with super(FilteredMixin, source).open("rb") as read, (
+                super(FilteredMixin, dest).open("wb")
+            ) as write:
+                shutil.copyfileobj(read, write)
+    except Exception as error:  # noqa: BLE001
+        changed(dest)
+        return error
+    changed(dest, "write_bytes")
+    return None
+
+
+async def _acopy_file(
+    source: Any, dest: Any, follow_symlinks: bool, preserve_metadata: bool,  # noqa: ANN401
+) -> BaseException | None:
+    """Copy the bare file `source` to the bare path `dest` (see `_copy_file`)."""
+    from brainfilter.transaction import changed
+
+    try:
+        await super(AsyncFilteredMixin, dest.parent).mkdir(
+            parents=True, exist_ok=True
         )
+        if source._store() == dest._store():
+            await super(AsyncFilteredMixin, source).copy(
+                dest, follow_symlinks=follow_symlinks,
+                preserve_metadata=preserve_metadata,
+            )
+        else:
+            data = await super(AsyncFilteredMixin, source).read_bytes()
+            await super(AsyncFilteredMixin, dest).write_bytes(data)
+    except Exception as error:  # noqa: BLE001
+        changed(dest)
+        return error
+    changed(dest, "write_bytes")
+    return None
 
 
 def _held_text(path: Any) -> str | None:  # noqa: ANN401
@@ -1694,70 +1813,93 @@ class FilteredMixin(FilterStateMixin):
             keep_on_failure=keep_on_failure,
         )
 
-    @_same(_Path)
+    @_with_doc("Copy the file or the folder to `target`, as `bagof.paths.Path.copy`.")
     def copy(
         self,
         target: Any,  # noqa: ANN401
         *,
         follow_symlinks: bool = True,
         preserve_metadata: bool = False,
+        filter: BidsFilter | Mapping[str, object] | None = None,  # noqa: A002
     ) -> Self:
-        """Copy the file, as `bagof.paths.Path.copy`.
+        return self._copy(
+            "copy", target, filter, follow_symlinks, preserve_metadata,
+        )
 
-        A filtered folder is not copied yet: copy it without its filter
-        (`path.with_filter(None)`), or copy its files.
-        """
-        filt = _filt(self)
-        if filt is None:
-            return super().copy(  # type: ignore[misc]
-                target, follow_symlinks=follow_symlinks,
-                preserve_metadata=preserve_metadata,
-            )
-        if self._absent():
-            raise _not_found(self)
-        bare = self._bare()
-        _no_tree(bare, "copy", self.pathinfo.is_dir())
-        return _again(super(FilteredMixin, bare).copy(  # type: ignore[misc]
-            target, follow_symlinks=follow_symlinks,
-            preserve_metadata=preserve_metadata,
-        ), filt, target)
-
-    @_same(_Path)
+    @_with_doc("Copy into `target_dir`, as `bagof.paths.Path.copy_into`.")
     def copy_into(
         self,
         target_dir: Any,  # noqa: ANN401
         *,
         follow_symlinks: bool = True,
         preserve_metadata: bool = False,
+        filter: BidsFilter | Mapping[str, object] | None = None,  # noqa: A002
     ) -> Self:
-        """Copy the file into `target_dir`, as `bagof.paths.Path.copy_into`."""
-        filt = _filt(self)
-        if filt is None:
-            return super().copy_into(  # type: ignore[misc]
-                target_dir, follow_symlinks=follow_symlinks,
-                preserve_metadata=preserve_metadata,
-            )
-        if self._absent():
-            raise _not_found(self)
-        bare = self._bare()
-        _no_tree(bare, "copy_into", self.pathinfo.is_dir())
-        return _again(super(FilteredMixin, bare).copy_into(  # type: ignore[misc]
-            target_dir, follow_symlinks=follow_symlinks,
-            preserve_metadata=preserve_metadata,
-        ), filt, target_dir)
-
-    @_same(_Path)
-    def download_to(self, destination: Any) -> Any:  # noqa: ANN401
-        """Download the file, as `bagof.paths.Path.download_to`."""
-        if _filt(self) is None:
-            return super().download_to(destination)  # type: ignore[misc]
-        if self._absent():
-            raise _not_found(self)
-        bare = self._bare()
-        _no_tree(bare, "download_to", self.pathinfo.is_dir())
-        return super(FilteredMixin, bare).download_to(  # type: ignore[misc]
-            destination
+        return self._copy(
+            "copy_into", target_dir, filter, follow_symlinks,
+            preserve_metadata,
         )
+
+    @_with_doc("Download to `destination`, as `bagof.paths.Path.download_to`.")
+    def download_to(
+        self,
+        destination: Any,  # noqa: ANN401
+        *,
+        filter: BidsFilter | Mapping[str, object] | None = None,  # noqa: A002
+    ) -> Any:  # noqa: ANN401
+        return self._copy("download_to", destination, filter, True, False)
+
+    def _copy(
+        self, member: str, target: Any, given: object,  # noqa: ANN401
+        follow_symlinks: bool, preserve_metadata: bool,
+    ) -> Any:  # noqa: ANN401
+        """Copy, as `member` (`copy`, `copy_into`, `download_to`) does."""
+        options = (
+            {} if member == "download_to" else {
+                "follow_symlinks": follow_symlinks,
+                "preserve_metadata": preserve_metadata,
+            }
+        )
+        path = self if given is None else self._for_call(given)
+        filt = _filt(path)
+        if filt is None:
+            return getattr(super(), member)(target, **options)  # type: ignore[misc]
+        if path._absent():
+            from brainfilter._mode import require_listable
+
+            for written, verb in _onto(self, member, target):
+                require_listable(written, verb)
+            raise _not_found(path)
+        bare = path._bare()
+        if not path.pathinfo.is_dir():
+            result = getattr(bare, member)(target, **options)
+            return result if member == "download_to" else _again(
+                result, filt, target
+            )
+        from brainfilter import filter as _filter
+        from brainfilter._mode import _ONTO, require_listable
+
+        dest = _copy_destination(self, target)
+        if member == "copy_into":
+            dest = dest / self.name
+        pairs = [
+            (source._bare(), dest.joinpath(*source.relative_to(path).parts))
+            for source in path.rglob("*", type="file")
+        ]
+        for _, written in pairs:
+            require_listable(written, _ONTO[member], False)
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=_filter._CONCURRENCY) as pool:
+            outcomes = list(pool.map(
+                lambda pair: _copy_file(
+                    pair[0], pair[1]._bare(), follow_symlinks,
+                    preserve_metadata,
+                ),
+                pairs,
+            ))
+        _first_error(outcomes)
+        return _copied(self, filt, dest, target)
 
 
 class AsyncFilteredMixin(FilterStateMixin):
@@ -2144,66 +2286,89 @@ class AsyncFilteredMixin(FilterStateMixin):
         )
         return _CheckedStage(stage, self) if filt.virtual else stage
 
-    @_same(_AsyncPath)
+    @_with_doc("Copy the file or the folder to `target`, as `AsyncPath.copy`.")
     async def copy(
         self,
         target: Any,  # noqa: ANN401
         *,
         follow_symlinks: bool = True,
         preserve_metadata: bool = False,
+        filter: BidsFilter | Mapping[str, object] | None = None,  # noqa: A002
     ) -> Self:
-        """Copy the file, as `bagof.paths.AsyncPath.copy` (see `BidsPath.copy`)."""
-        filt = _filt(self)
-        if filt is None:
-            return await super().copy(  # type: ignore[misc]
-                target, follow_symlinks=follow_symlinks,
-                preserve_metadata=preserve_metadata,
-            )
-        if await self._absent():
-            raise _not_found(self)
-        bare = self._bare()
-        _no_tree(bare, "copy", await self.pathinfo.is_dir())
-        return _again(await super(AsyncFilteredMixin, bare).copy(  # type: ignore[misc]
-            target, follow_symlinks=follow_symlinks,
-            preserve_metadata=preserve_metadata,
-        ), filt, target)
+        return await self._copy(
+            "copy", target, filter, follow_symlinks, preserve_metadata,
+        )
 
-    @_same(_AsyncPath)
+    @_with_doc("Copy into `target_dir`, as `AsyncPath.copy_into`.")
     async def copy_into(
         self,
         target_dir: Any,  # noqa: ANN401
         *,
         follow_symlinks: bool = True,
         preserve_metadata: bool = False,
+        filter: BidsFilter | Mapping[str, object] | None = None,  # noqa: A002
     ) -> Self:
-        """Copy the file into `target_dir`, as `AsyncPath.copy_into`."""
-        filt = _filt(self)
-        if filt is None:
-            return await super().copy_into(  # type: ignore[misc]
-                target_dir, follow_symlinks=follow_symlinks,
-                preserve_metadata=preserve_metadata,
-            )
-        if await self._absent():
-            raise _not_found(self)
-        bare = self._bare()
-        _no_tree(bare, "copy_into", await self.pathinfo.is_dir())
-        return _again(await super(AsyncFilteredMixin, bare).copy_into(  # type: ignore[misc]
-            target_dir, follow_symlinks=follow_symlinks,
-            preserve_metadata=preserve_metadata,
-        ), filt, target_dir)
-
-    @_same(_AsyncPath)
-    async def download_to(self, destination: Any) -> Any:  # noqa: ANN401
-        """Download the file, as `bagof.paths.AsyncPath.download_to`."""
-        if _filt(self) is None:
-            return await super().download_to(destination)  # type: ignore[misc]
-        if await self._absent():
-            raise _not_found(self)
-        bare = self._bare()
-        _no_tree(bare, "download_to", await self.pathinfo.is_dir())
-        return await super(AsyncFilteredMixin, bare).download_to(  # type: ignore[misc]
-            destination
+        return await self._copy(
+            "copy_into", target_dir, filter, follow_symlinks,
+            preserve_metadata,
         )
+
+    @_with_doc("Download to `destination`, as `AsyncPath.download_to`.")
+    async def download_to(
+        self,
+        destination: Any,  # noqa: ANN401
+        *,
+        filter: BidsFilter | Mapping[str, object] | None = None,  # noqa: A002
+    ) -> Any:  # noqa: ANN401
+        return await self._copy("download_to", destination, filter, True, False)
+
+    async def _copy(
+        self, member: str, target: Any, given: object,  # noqa: ANN401
+        follow_symlinks: bool, preserve_metadata: bool,
+    ) -> Any:  # noqa: ANN401
+        """Copy, as `member` (`copy`, `copy_into`, `download_to`) does."""
+        options = (
+            {} if member == "download_to" else {
+                "follow_symlinks": follow_symlinks,
+                "preserve_metadata": preserve_metadata,
+            }
+        )
+        path = self if given is None else self._for_call(given)
+        filt = _filt(path)
+        if filt is None:
+            return await getattr(super(), member)(target, **options)  # type: ignore[misc]
+        if await path._absent():
+            from brainfilter._mode import arequire_listable
+
+            for written, verb in _onto(self, member, target):
+                await arequire_listable(written, verb)
+            raise _not_found(path)
+        bare = path._bare()
+        if not await path.pathinfo.is_dir():
+            result = await getattr(bare, member)(target, **options)
+            return result if member == "download_to" else _again(
+                result, filt, target
+            )
+        from brainfilter._mode import _ONTO, arequire_listable
+        from brainfilter.filter import _gather
+
+        dest = _copy_destination(self, target)
+        if member == "copy_into":
+            dest = dest / self.name
+        pairs = [
+            (source._bare(), dest.joinpath(*source.relative_to(path).parts))
+            async for source in path.rglob("*", type="file")
+        ]
+        for _, written in pairs:
+            await arequire_listable(written, _ONTO[member], False)
+        outcomes = await _gather(
+            lambda pair: _acopy_file(
+                pair[0], pair[1]._bare(), follow_symlinks, preserve_metadata,
+            ),
+            pairs,
+        )
+        _first_error(outcomes)
+        return _copied(self, filt, dest, target)
 
 
 class _CheckedStage:

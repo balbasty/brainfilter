@@ -348,12 +348,18 @@ def test_wrapped_bypasses_the_mode(tree):
 
 
 def test_signatures_are_kept():
-    for name in ("write_text", "open", "mkdir", "copy", "move", "staged"):
+    for name in ("write_text", "open", "mkdir", "move", "staged"):
         assert inspect.signature(getattr(BidsPath, name)) == inspect.signature(
             getattr(Path, name))
         assert inspect.signature(getattr(AsyncBidsPath, name)) == (
             inspect.signature(getattr(AsyncPath, name)))
         assert getattr(BidsPath, name).__doc__ == getattr(Path, name).__doc__
+    # the copies take bagof-paths' parameters, and `filter=` (#89)
+    for ours, theirs in ((BidsPath, Path), (AsyncBidsPath, AsyncPath)):
+        for name in ("copy", "copy_into", "download_to"):
+            mine = list(inspect.signature(getattr(ours, name)).parameters)
+            real = list(inspect.signature(getattr(theirs, name)).parameters)
+            assert mine == [*real, "filter"], name
     assert inspect.iscoroutinefunction(AsyncBidsPath.write_text)
     assert not inspect.iscoroutinefunction(AsyncBidsPath.staged)
 
