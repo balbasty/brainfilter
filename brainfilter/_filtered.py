@@ -16,7 +16,7 @@ import os
 import posixpath
 import threading
 import weakref
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from pathlib import PurePath, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -1162,7 +1162,7 @@ class FilterStateMixin:
 
     def with_filter(
         self,
-        f: BidsFilter | None = _UNSET,
+        f: BidsFilter | Mapping[str, object] | None = _UNSET,
         /,
         *,
         virtual: bool | None = None,
@@ -1190,7 +1190,8 @@ class FilterStateMixin:
         Parameters
         ----------
         f
-            A `BidsFilter`, or `None` to remove the filter. With
+            A `BidsFilter` (or a mapping of its keywords: `{"sub": 1}` is
+            `BidsFilter(sub=1)`), or `None` to remove the filter. With
             `conditions`, both apply (`f & BidsFilter(**conditions)`).
         virtual
             Whether a file the filter does not list does not exist. By
@@ -1206,11 +1207,12 @@ class FilterStateMixin:
         Raises
         ------
         TypeError
-            If `f` is not a `BidsFilter`, or is `None` with anything else.
+            If `f` is not a `BidsFilter`, a mapping or `None`, or is `None`
+            with anything else.
         ValueError
             If the filters combined give an option two different values.
         """
-        from brainfilter.filter import BidsFilter
+        from brainfilter.filter import BidsFilter, _as_filter
 
         old = _filt(self)
         options = {
@@ -1226,13 +1228,7 @@ class FilterStateMixin:
                     "other argument"
                 )
             return self._bare()
-        if f is not _UNSET and not isinstance(f, BidsFilter):
-            raise TypeError(
-                f"with_filter() takes a BidsFilter or None, not "
-                f"{type(f).__name__}; give conditions as keywords "
-                "(with_filter(sub=1))"
-            )
-        new = None if f is _UNSET else f
+        new = None if f is _UNSET else _as_filter(f, "with_filter()")
         if conditions:
             given = BidsFilter(**conditions)
             new = given if new is None else new & given
@@ -1260,6 +1256,19 @@ class FilterStateMixin:
         path = copy.copy(self)
         path._filt = None
         return path
+
+    def _for_call(self, given: object) -> Self:
+        """Return the path a listing given `filter=` lists (see `iterdir`).
+
+        `p.iterdir(filter=g)` is `p.with_filter(g, **the options g sets)
+        .iterdir()`: the options `g` sets override the path's for the call,
+        and `virtual` is the path's. Its filter is a new one, with its own
+        listing: the path's cache is not used.
+        """
+        from brainfilter.filter import _as_filter
+
+        f = _as_filter(given)
+        return self.with_filter(f, **f._options)  # type: ignore[arg-type,union-attr]
 
     def __repr__(self) -> str:
         text = super().__repr__()
@@ -1304,13 +1313,27 @@ class FilteredMixin(FilterStateMixin):
             for child, is_dir, _ in children
         ]
 
-    def iterdir(self) -> Iterator[Self]:
+    def iterdir(
+        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+    ) -> Iterator[Self]:
         """Yield the children of this directory, filtered by the path's filter.
 
         Without a filter, `bagof.paths.Path.iterdir`. With one, the folders
         the filter may keep something in (`BidsFilter.could_match`, the
         cheap rule: a folder may turn out empty) and the files it selects.
+
+        `filter=g` (a `BidsFilter`, or a mapping of its keywords) selects
+        further for this call: `p.iterdir(filter=g)` is
+        `p.with_filter(g).iterdir()`, the options `g` sets (`associated`,
+        `folders`, `bidsignore`) overriding the path's, and `virtual`
+        the path's. The paths it yields have the path's own filter. Each
+        such call lists the dataset again (the path's cache is not used):
+        for repeated listings, use `with_filter`. `glob`, `rglob`,
+        `walk`, `subjects` and `sessions` take `filter=` too.
         """
+        if filter is not None:
+            call = self._for_call(filter)
+            return _owned(self, call, call.iterdir())
         if _filt(self) is None:
             return super().iterdir()  # type: ignore[misc]
         return iter([child for child, _ in self._listing()])
@@ -1321,19 +1344,52 @@ class FilteredMixin(FilterStateMixin):
         *,
         case_sensitive: bool | None = None,
         recurse_symlinks: bool = False,
+        type: str | None = None,
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> Iterator[Self]:
         """Yield the paths below this one that match `pattern`, filtered.
 
         Without a filter, `bagof.paths.Path.glob`. With one, the paths a
         filtered listing shows (see `iterdir`) that match.
+
+        `type="file"` yields the files alone, `type="dir"` the folders
+        alone, and `None` (the default) both, as pathlib does; any other
+        value raises `ValueError`. What each path is comes from its
+        listing, so it costs no request: `ds.with_filter(f).rglob("*",
+        type="file")` is what `f` selects below `ds`, with the files a
+        block open on the dataset holds (see `Transaction`).
+        A file inside a directory recording (`*_meg.ds/`, `*.ome.zarr/`)
+        is a file, the recording a folder. On a filtered path,
+        `type="dir"` gives the folders the listing shows, which the
+        filter may keep something in (the cheap rule of `could_match`):
+        one may turn out empty, as with a pattern ending in `/`.
+
+        A symbolic link counts as what it leads to, as pathlib's
+        `is_file()` and `is_dir()` say: a link to a folder is a `"dir"`
+        (shown, never walked into), a link to a file a `"file"`, and a
+        link that leads nowhere neither. A link is the one entry asked
+        what it leads to (a `stat` on a local store); every other answer
+        is the listing's. Without a filter, the answer is the path's
+        `pathinfo`, which holds what the listing said where the store
+        reports it, and is asked of the store otherwise.
+
+        `filter=` selects further for this call (see `iterdir`).
         """
+        kind = _glob_type(type)
+        if filter is not None:
+            call = self._for_call(filter)
+            return _owned(self, call, call.glob(
+                pattern, case_sensitive=case_sensitive,
+                recurse_symlinks=recurse_symlinks, type=kind,
+            ))
         if _filt(self) is None:
-            return super().glob(  # type: ignore[misc]
+            return _of_type(super().glob(  # type: ignore[misc]
                 pattern, case_sensitive=case_sensitive,
                 recurse_symlinks=recurse_symlinks,
-            )
+            ), kind)
         return self._globbed(
-            _pattern(self, pattern, case_sensitive, recurse_symlinks, False)
+            _pattern(self, pattern, case_sensitive, recurse_symlinks, False),
+            kind,
         )
 
     def rglob(
@@ -1342,61 +1398,72 @@ class FilteredMixin(FilterStateMixin):
         *,
         case_sensitive: bool | None = None,
         recurse_symlinks: bool = False,
+        type: str | None = None,
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> Iterator[Self]:
-        """Like `glob`, recursively: `glob("**/" + pattern)`."""
+        """Like `glob`, recursively: `glob("**/" + pattern)`.
+
+        `rglob("*", type="file")` lists the files below the path (of its
+        selection, on a filtered path).
+        """
+        kind = _glob_type(type)
+        if filter is not None:
+            call = self._for_call(filter)
+            return _owned(self, call, call.rglob(
+                pattern, case_sensitive=case_sensitive,
+                recurse_symlinks=recurse_symlinks, type=kind,
+            ))
         if _filt(self) is None:
-            return super().rglob(  # type: ignore[misc]
+            return _of_type(super().rglob(  # type: ignore[misc]
                 pattern, case_sensitive=case_sensitive,
                 recurse_symlinks=recurse_symlinks,
-            )
+            ), kind)
         return self._globbed(
-            _pattern(self, pattern, case_sensitive, recurse_symlinks, True)
+            _pattern(self, pattern, case_sensitive, recurse_symlinks, True),
+            kind,
         )
 
-    def _globbed(self, pattern: _GlobPattern) -> Iterator[Self]:
-        for rel, path, _ in self._entries(pattern):
-            yield self if not rel else path
+    def _globbed(
+        self, pattern: _GlobPattern, kind: str | None = None
+    ) -> Iterator[Self]:
+        for rel, path, is_dir, is_link in self._entries(pattern):
+            if kind is None or _is_kind(kind, path, is_dir, is_link):
+                yield self if not rel else path
 
     def _entries(
         self, pattern: _GlobPattern
-    ) -> Iterator[tuple[tuple[str, ...], Self, bool]]:
-        """Yield `(rel, path, is_dir)` for the paths below that match `pattern`."""
+    ) -> Iterator[tuple[tuple[str, ...], Self, bool, bool]]:
+        """Yield `(rel, path, is_dir, is_link)` for the paths that match `pattern`."""
         from brainfilter.filter import _stream
 
         filt: _Filtered = self._filt  # type: ignore[assignment]
         known = filt.prepare()
-        for rel, path, is_dir in _stream(
+        for rel, path, is_dir, is_link in _stream(
             filt, self._bare(), known=known, descend=pattern.descend
         ):
             if pattern.match(rel, is_dir):
-                yield rel, _handed(path, filt, self.mode), is_dir
-
-    def _listed_files(self) -> list[Self]:
-        """Return the files of `rglob("*")`, sorted, as their listing gave them.
-
-        Each holds what the listing said of it (its `pathinfo`).
-        """
-        from brainfilter.filter import _GlobPattern
-
-        found = [
-            ("/".join(rel), path)
-            for rel, path, is_dir in self._entries(_GlobPattern("**/*", True))
-            if not is_dir
-        ]
-        return [path for _, path in sorted(found, key=lambda item: item[0])]
+                yield rel, _handed(path, filt, self.mode), is_dir, is_link
 
     def walk(
         self,
         top_down: bool = True,
         on_error: Callable | None = None,
         follow_symlinks: bool = False,
+        *,
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> Iterator[tuple[Self, list[str], list[str]]]:
         """Walk the tree, filtered: `(path, dirnames, filenames)` per folder.
 
         Without a filter, `bagof.paths.Path.walk`. With one, each folder
         holds what a filtered listing shows (see `iterdir`); with
         `top_down`, removing names from `dirnames` prunes the walk.
+        `filter=` selects further for this call (see `iterdir`).
         """
+        if filter is not None:
+            call = self._for_call(filter)
+            return _owned_rows(self, call, call.walk(
+                top_down, on_error, follow_symlinks
+            ))
         if _filt(self) is None:
             return super().walk(  # type: ignore[misc]
                 top_down, on_error, follow_symlinks
@@ -1719,8 +1786,16 @@ class AsyncFilteredMixin(FilterStateMixin):
             for child, is_dir, _ in children
         ]
 
-    def iterdir(self) -> AsyncIterator[Self]:
-        """Yield the children of this directory, filtered (see `BidsPath.iterdir`)."""
+    def iterdir(
+        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+    ) -> AsyncIterator[Self]:
+        """Yield the children of this directory, filtered (see `BidsPath.iterdir`).
+
+        `filter=` selects further for this call, as `BidsPath.iterdir`'s.
+        """
+        if filter is not None:
+            call = self._for_call(filter)
+            return _aowned(self, call, call.iterdir())
         if _filt(self) is None:
             return super().iterdir()  # type: ignore[misc]
         return self._aiterdir()
@@ -1735,15 +1810,30 @@ class AsyncFilteredMixin(FilterStateMixin):
         *,
         case_sensitive: bool | None = None,
         recurse_symlinks: bool = False,
+        type: str | None = None,
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> AsyncIterator[Self]:
-        """Yield the paths below this one that match `pattern`, filtered."""
+        """Yield the paths below this one that match `pattern`, filtered.
+
+        See `BidsPath.glob`, `type=` and `filter=` included: `"file"` or
+        `"dir"` yields the files or the folders alone, as their listing
+        says.
+        """
+        kind = _glob_type(type)
+        if filter is not None:
+            call = self._for_call(filter)
+            return _aowned(self, call, call.glob(
+                pattern, case_sensitive=case_sensitive,
+                recurse_symlinks=recurse_symlinks, type=kind,
+            ))
         if _filt(self) is None:
-            return super().glob(  # type: ignore[misc]
+            return _aof_type(super().glob(  # type: ignore[misc]
                 pattern, case_sensitive=case_sensitive,
                 recurse_symlinks=recurse_symlinks,
-            )
+            ), kind)
         return self._aglobbed(
-            _pattern(self, pattern, case_sensitive, recurse_symlinks, False)
+            _pattern(self, pattern, case_sensitive, recurse_symlinks, False),
+            kind,
         )
 
     def rglob(
@@ -1752,55 +1842,62 @@ class AsyncFilteredMixin(FilterStateMixin):
         *,
         case_sensitive: bool | None = None,
         recurse_symlinks: bool = False,
+        type: str | None = None,
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> AsyncIterator[Self]:
         """Like `glob`, recursively: `glob("**/" + pattern)`."""
+        kind = _glob_type(type)
+        if filter is not None:
+            call = self._for_call(filter)
+            return _aowned(self, call, call.rglob(
+                pattern, case_sensitive=case_sensitive,
+                recurse_symlinks=recurse_symlinks, type=kind,
+            ))
         if _filt(self) is None:
-            return super().rglob(  # type: ignore[misc]
+            return _aof_type(super().rglob(  # type: ignore[misc]
                 pattern, case_sensitive=case_sensitive,
                 recurse_symlinks=recurse_symlinks,
-            )
+            ), kind)
         return self._aglobbed(
-            _pattern(self, pattern, case_sensitive, recurse_symlinks, True)
+            _pattern(self, pattern, case_sensitive, recurse_symlinks, True),
+            kind,
         )
 
-    async def _aglobbed(self, pattern: _GlobPattern) -> AsyncIterator[Self]:
-        async for rel, path, _ in self._aentries(pattern):
-            yield self if not rel else path
+    async def _aglobbed(
+        self, pattern: _GlobPattern, kind: str | None = None
+    ) -> AsyncIterator[Self]:
+        async for rel, path, is_dir, is_link in self._aentries(pattern):
+            if kind is None or await _ais_kind(kind, path, is_dir, is_link):
+                yield self if not rel else path
 
     async def _aentries(
         self, pattern: _GlobPattern
-    ) -> AsyncIterator[tuple[tuple[str, ...], Self, bool]]:
-        """Yield `(rel, path, is_dir)` for the paths below that match `pattern`."""
+    ) -> AsyncIterator[tuple[tuple[str, ...], Self, bool, bool]]:
+        """Yield `(rel, path, is_dir, is_link)` for the paths that match `pattern`."""
         from brainfilter.filter import _astream
 
         filt: _Filtered = self._filt  # type: ignore[assignment]
         known = await filt.aprepare()
-        async for rel, path, is_dir in _astream(
+        async for rel, path, is_dir, is_link in _astream(
             filt, self._bare(), known=known, descend=pattern.descend
         ):
             if pattern.match(rel, is_dir):
-                yield rel, _handed(path, filt, self.mode), is_dir
-
-    async def _alisted_files(self) -> list[Self]:
-        """Return the files of `rglob("*")`, sorted (see `BidsPath._listed_files`)."""
-        from brainfilter.filter import _GlobPattern
-
-        found = [
-            ("/".join(rel), path)
-            async for rel, path, is_dir in self._aentries(
-                _GlobPattern("**/*", True)
-            )
-            if not is_dir
-        ]
-        return [path for _, path in sorted(found, key=lambda item: item[0])]
+                yield rel, _handed(path, filt, self.mode), is_dir, is_link
 
     def walk(
         self,
         top_down: bool = True,
         on_error: Callable | None = None,
         follow_symlinks: bool = False,
+        *,
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> AsyncIterator[tuple[Self, list[str], list[str]]]:
         """Walk the tree, filtered (see `BidsPath.walk`), a folder at a time."""
+        if filter is not None:
+            call = self._for_call(filter)
+            return _aowned_rows(self, call, call.walk(
+                top_down, on_error, follow_symlinks
+            ))
         if _filt(self) is None:
             return super().walk(  # type: ignore[misc]
                 top_down, on_error, follow_symlinks
@@ -2158,6 +2255,116 @@ def _pattern(
     if recursive:
         pattern = "**/" + _pattern_text(pattern)
     return _GlobPattern(pattern, _case_sensitive(path, case_sensitive))
+
+
+def _owned(owner: Any, call: Any, paths: Iterator[Any]) -> Iterator[Any]:  # noqa: ANN401
+    """Yield what a listing given `filter=` yields, with the owner's filter.
+
+    `call` is the path that listing was made on (`_for_call`): it is
+    yielded as `owner`, and every other path gets the owner's own filter
+    (none, on a path without one), as an entry of its listing.
+    """
+    filt = _filt(owner)
+    for path in paths:
+        yield owner if path is call else _given(path, filt)
+
+
+async def _aowned(
+    owner: Any, call: Any, paths: AsyncIterator[Any],  # noqa: ANN401
+) -> AsyncIterator[Any]:
+    """Yield what an async listing given `filter=` yields (see `_owned`)."""
+    filt = _filt(owner)
+    async for path in paths:
+        yield owner if path is call else _given(path, filt)
+
+
+def _owned_rows(
+    owner: Any, call: Any, rows: Iterator[tuple],  # noqa: ANN401
+) -> Iterator[tuple]:
+    """Yield the rows of a walk given `filter=`, with the owner's filter.
+
+    The lists of names are the walk's own, so pruning `dirnames` top-down
+    prunes it.
+    """
+    filt = _filt(owner)
+    for path, dirnames, filenames in rows:
+        yield (
+            owner if path is call else _given(path, filt), dirnames, filenames
+        )
+
+
+async def _aowned_rows(
+    owner: Any, call: Any, rows: AsyncIterator[tuple],  # noqa: ANN401
+) -> AsyncIterator[tuple]:
+    """Yield the rows of an async walk given `filter=` (see `_owned_rows`)."""
+    filt = _filt(owner)
+    async for path, dirnames, filenames in rows:
+        yield (
+            owner if path is call else _given(path, filt), dirnames, filenames
+        )
+
+
+def _given(path: Any, filt: _Filtered | None) -> Any:  # noqa: ANN401
+    """Give a path a per-call listing yielded the filter `filt`."""
+    path._filt = filt
+    return path
+
+
+_GLOB_TYPES = ("file", "dir")
+
+
+def _glob_type(kind: object) -> str | None:
+    """Read the `type=` of `glob` and `rglob`: `"file"`, `"dir"` or `None`."""
+    if kind is None or (isinstance(kind, str) and kind in _GLOB_TYPES):
+        return kind  # type: ignore[return-value]
+    raise ValueError(
+        f"glob type= must be 'file', 'dir' or None, not {kind!r}"
+    )
+
+
+def _of_type(paths: Iterator[Any], kind: str | None) -> Iterator[Any]:
+    """Keep the paths of an unfiltered glob that are of `kind`.
+
+    Each is asked through its `pathinfo`, which holds what its listing
+    said where the store reports it (a link: what it leads to).
+    """
+    if kind is None:
+        return paths
+    if kind == "dir":
+        return (path for path in paths if path.pathinfo.is_dir())
+    return (path for path in paths if path.pathinfo.is_file())
+
+
+async def _aof_type(
+    paths: AsyncIterator[Any], kind: str | None
+) -> AsyncIterator[Any]:
+    """Keep the paths of an unfiltered async glob that are of `kind`."""
+    async for path in paths:
+        if kind is None or (
+            await path.pathinfo.is_dir() if kind == "dir"
+            else await path.pathinfo.is_file()
+        ):
+            yield path
+
+
+def _is_kind(kind: str, path: Any, is_dir: bool, is_link: bool) -> bool:  # noqa: ANN401
+    """Whether an entry of a filtered listing is of `kind` (see `glob`).
+
+    The listing says what it is; a symbolic link that is not to a folder
+    is asked whether it leads to a file, as pathlib's `is_file()` does.
+    """
+    if kind == "dir":
+        return is_dir
+    return not is_dir and (not is_link or path.pathinfo.is_file())
+
+
+async def _ais_kind(
+    kind: str, path: Any, is_dir: bool, is_link: bool,  # noqa: ANN401
+) -> bool:
+    """Whether an entry of a filtered listing is of `kind`, as a coroutine."""
+    if kind == "dir":
+        return is_dir
+    return not is_dir and (not is_link or await path.pathinfo.is_file())
 
 
 def _row(

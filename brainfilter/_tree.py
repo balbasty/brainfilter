@@ -95,6 +95,7 @@ if TYPE_CHECKING:
     from pandas import DataFrame
     from typing_extensions import Self
 
+    from brainfilter.filter import BidsFilter
     from brainfilter.transaction import _Entry
 
 __all__ = ["DATASET_DESCRIPTION", "AsyncJSONContentMixin",
@@ -798,23 +799,35 @@ class TreeMixin:
         def __truediv__(self, other: object) -> Self: ...  # noqa: D105
 
     # -- listings ------------------------------------------------------------
-    def subjects(self) -> list[str]:
+    def subjects(
+        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+    ) -> list[str]:
         """Return the subject labels of this dataset, sorted.
 
         The labels are those of the `sub-<label>` directories directly
         below this path, without the `sub-` prefix. Numeric labels are
         sorted as numbers. Inside a transaction, a folder that holds a new
-        file counts before the file is written.
+        file counts before the file is written. On a filtered path, those
+        its listing shows; `filter=` (a `BidsFilter` or a mapping of its
+        keywords) selects further for this call, as `iterdir`'s does:
+        `ds.subjects(filter=BidsFilter(participants={"group": "patient"}))`.
         """
+        if filter is not None:
+            return self._for_call(filter).subjects()  # type: ignore[attr-defined]
         return _sorted_labels(_entity_labels(self, "sub"))
 
-    def sessions(self) -> list[str]:
+    def sessions(
+        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+    ) -> list[str]:
         """Return the session labels below this path, sorted.
 
         On a subject directory, the labels of its `ses-<label>`
         directories; on a dataset, every label any subject has, once.
         Inside a transaction, a folder that holds a new file counts.
+        `filter=` selects further for this call (see `subjects`).
         """
+        if filter is not None:
+            return self._for_call(filter).sessions()  # type: ignore[attr-defined]
         if _entity_label(self.name, "sub") is not None:
             return _sorted_labels(_entity_labels(self, "ses"))
         labels: set[str] = set()
@@ -1586,19 +1599,28 @@ class AsyncTreeMixin:
         def __truediv__(self, other: object) -> Self: ...  # noqa: D105
 
     # -- listings ------------------------------------------------------------
-    async def subjects(self) -> list[str]:
+    async def subjects(
+        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+    ) -> list[str]:
         """Return the subject labels of this dataset, sorted.
 
-        The coroutine counterpart of `BidsPath.subjects`.
+        The coroutine counterpart of `BidsPath.subjects`, `filter=`
+        included.
         """
+        if filter is not None:
+            return await self._for_call(filter).subjects()  # type: ignore[attr-defined]
         return _sorted_labels(await _aentity_labels(self, "sub"))
 
-    async def sessions(self) -> list[str]:
+    async def sessions(
+        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+    ) -> list[str]:
         """Return the session labels below this path, sorted.
 
-        The coroutine counterpart of `BidsPath.sessions`; the subjects of a
-        dataset are listed at once.
+        The coroutine counterpart of `BidsPath.sessions`, `filter=`
+        included; the subjects of a dataset are listed at once.
         """
+        if filter is not None:
+            return await self._for_call(filter).sessions()  # type: ignore[attr-defined]
         if _entity_label(self.name, "sub") is not None:
             return _sorted_labels(await _aentity_labels(self, "ses"))
         subjects = await _aentity_dirs(self, "sub")

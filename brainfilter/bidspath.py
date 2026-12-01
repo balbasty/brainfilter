@@ -107,7 +107,7 @@ from brainfilter._tree import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable
+    from collections.abc import Awaitable, Mapping
 
     from typing_extensions import Self
 
@@ -308,7 +308,7 @@ class BidsPathMixin:
         path: object,
         *,
         mode: str | None = None,
-        filter: BidsFilter | None = None,
+        filter: BidsFilter | Mapping[str, object] | None = None,
         virtual: bool | None = None,
         **kwargs,
     ) -> None:
@@ -322,7 +322,8 @@ class BidsPathMixin:
             `"r"` (read-only) or `"w"` (writable). By default, the mode of
             `path` if it is a BIDS path, else `"r"`.
         filter
-            A `BidsFilter` the path carries (`BidsPath`, `AsyncBidsPath`):
+            A `BidsFilter` the path carries (`BidsPath`, `AsyncBidsPath`),
+            or a mapping of its keywords (`{"sub": 1}`):
             `BidsPath(url, filter=f)` is `BidsPath(url).with_filter(f)`. A
             BIDS path given as `path` keeps its own filter, and `filter`
             is combined with it.
@@ -352,6 +353,9 @@ class BidsPathMixin:
                 filt = filt.for_family(family)
         self._filt = filt
         if filter is not None or virtual is not None:
+            from brainfilter.filter import _as_filter
+
+            filter = _as_filter(filter)
             self._filt = self.with_filter(  # type: ignore[attr-defined]
                 *(() if filter is None else (filter,)), virtual=virtual
             )._filt

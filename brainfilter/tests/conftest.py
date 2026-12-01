@@ -177,7 +177,8 @@ def walk(f, root, **options):
     from brainfilter._family import in_family
     from brainfilter.bidspath import BidsPath
 
-    return in_family(root, BidsPath).with_filter(f, **options)._listed_files()
+    filtered = in_family(root, BidsPath).with_filter(f, **options)
+    return sorted(filtered.rglob("*", type="file"), key=lambda p: p.as_posix())
 
 
 async def awalk(f, root, **options):
@@ -186,7 +187,10 @@ async def awalk(f, root, **options):
     from brainfilter.bidspath import AsyncBidsPath
 
     filtered = in_family(root, AsyncBidsPath).with_filter(f, **options)
-    return await filtered._alisted_files()
+    return sorted(
+        [p async for p in filtered.rglob("*", type="file")],
+        key=lambda p: p.as_posix(),
+    )
 
 
 # -- the dataset of the filtered-path tests (#87) ------------------------------------

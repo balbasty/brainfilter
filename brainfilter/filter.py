@@ -1257,8 +1257,8 @@ class BidsFilter:
         cannot always be told from a file by its name: the directories BIDS
         names (`sub-01`, `sub-01/ses-1`, `sub-01/anat`, `phenotype`,
         `derivatives`, ...) are skipped, but any other one (a folder inside
-        `derivatives/`, say) is treated as a file. So filter the output of
-        `root.rglob("*")` on `is_file()` first.
+        `derivatives/`, say) is treated as a file. So list the files of
+        `root` with `root.rglob("*", type="file")`.
 
         Without sidecar and participants filters, without a `.bidsignore`
         to read, and without `associated`, `f.select(L) == [p for p in
@@ -1480,6 +1480,24 @@ def _compile(
         index[id(f)] = len(leaves)
         leaves.append(f)
     return index[id(f)]
+
+
+def _as_filter(value: object, what: str = "filter=") -> BidsFilter | None:
+    """Read a filter given as a `BidsFilter`, a mapping of its keywords, or None.
+
+    A mapping is `BidsFilter(**mapping)`: its option keys (`associated`,
+    `folders`, `bidsignore`) are set explicitly, as on a `BidsFilter`, and
+    a key `BidsFilter` does not take raises what it raises. `what` names
+    the argument in the `TypeError` another value raises.
+    """
+    if value is None or isinstance(value, BidsFilter):
+        return value
+    if isinstance(value, Mapping):
+        return BidsFilter(**value)
+    raise TypeError(
+        f"{what} takes a BidsFilter, a mapping of its keywords or None, "
+        f"not {type(value).__name__}"
+    )
 
 
 def _agreed_options(leaves: Iterable[BidsFilter]) -> dict[str, object]:
@@ -2083,7 +2101,8 @@ class _Cache:
     `missing`: the root could not be listed; `stale`: the store changed in
     a way only a new walk tells. An installed cache is not changed: the
     files written since are applied to a copy (see `_Filtered.view`), and
-    `links` holds the folders that are symbolic links, shown, never walked.
+    `links` holds the paths that are symbolic links: a folder one is shown,
+    never walked; a file one is asked what it leads to by `type="file"`.
     """
 
     __slots__ = (
@@ -2152,6 +2171,8 @@ def _selected(filt: _Filtered, known: Mapping | None = None) -> _Cache:
                 here = (*parts, child.name)
                 if not is_dir:
                     found["/".join(here)] = child
+                    if is_link:
+                        cache.links.add(here)
                 elif is_link:
                     _add_link(f, settings, cache, parts, child)
                 elif _descend(f, settings, parts, child.name, state):
@@ -2306,6 +2327,8 @@ async def _awalk_levels(
                     rel = "/".join(here)
                     found[rel] = child
                     files.append(rel)
+                    if is_link:
+                        cache.links.add(here)
                 elif is_link:
                     if prune:
                         _add_link(f, settings, cache, parts, child)
@@ -2366,6 +2389,8 @@ def _settle(
                     if not is_dir:
                         names.append(child.name)
                         found["/".join((*parts, child.name))] = child
+                        if is_link:
+                            cache.links.add((*parts, child.name))
                     elif not is_link and _descend(
                         f, settings, parts, child.name, state, prune=False
                     ):
@@ -2558,7 +2583,10 @@ def _from_view(
             path = view.dirs[here] = directory / name  # type: ignore[operator]
         children.append((path, True, here in view.links))
     for name in filenames:
-        children.append((view.found["/".join((*at, name))], False, False))
+        here = (*at, name)
+        children.append(
+            (view.found["/".join(here)], False, here in view.links)
+        )
     return sorted(children, key=lambda child: child[0].name)
 
 
@@ -2991,7 +3019,7 @@ async def _achildren(
 def _below_whole(
     filt: _Filtered, rel: tuple[str, ...], parts: tuple[str, ...],
     folder: object, entries: list, state: _Walk,
-) -> Iterator[tuple[tuple[str, ...], object, bool]]:
+) -> Iterator[tuple[tuple[str, ...], object, bool, bool]]:
     """Yield what a filtered listing shows of a folder listed whole.
 
     `folder` is at `rel` below the top of the listing and at `parts` below
@@ -3007,16 +3035,17 @@ def _below_whole(
         if is_dir or _verdict(
             f, settings, "/".join((*parts, *below)), state
         ) is True:
-            yield (*rel, *below), path, is_dir
+            yield (*rel, *below), path, is_dir, False
 
 
 def _stream(
     filt: _Filtered, top: BidsPath, *, known: Mapping | None = None,
     descend: Callable[[tuple[str, ...]], bool | None] | None = None,
-) -> Iterator[tuple[tuple[str, ...], BidsPath, bool]]:
-    """Walk a filtered path top-down: `(rel, path, is_dir)` for what it shows.
+) -> Iterator[tuple[tuple[str, ...], BidsPath, bool, bool]]:
+    """Walk a filtered path top-down: `(rel, path, is_dir, is_link)`.
 
-    `top` is bare, and `rel` is the path's parts below it. The folders a
+    `top` is bare, `rel` is the path's parts below it, and `is_link` says
+    that the listing gave a symbolic link (where it can tell). The folders a
     walk lists (`_descend`) are shown, and the files whose names are kept
     (`_verdict`), a level at a time, in listing order, a folder before
     what it holds, and `top` itself first (`rel == ()`), once it is
@@ -3061,7 +3090,9 @@ def _stream(
 async def _astream(
     filt: _Filtered, top: AsyncBidsPath, *, known: Mapping | None = None,
     descend: Callable[[tuple[str, ...]], bool | None] | None = None,
-) -> typing.AsyncIterator[tuple[tuple[str, ...], AsyncBidsPath, bool]]:
+) -> typing.AsyncIterator[
+    tuple[tuple[str, ...], AsyncBidsPath, bool, bool]
+]:
     """Walk a filtered path top-down, as a coroutine (see `_stream`).
 
     Every directory of a level is listed at once, `_CONCURRENCY` at a
@@ -3129,13 +3160,13 @@ class _Streamer:
     def shown(
         self, rel: tuple[str, ...], where: str, at: tuple[str, ...],
         children: list[tuple],
-    ) -> Iterator[tuple[tuple[str, ...], typing.Any, bool]]:
+    ) -> Iterator[tuple[tuple[str, ...], typing.Any, bool, bool]]:
         if not rel:
-            yield rel, self.top, True
+            yield rel, self.top, True, False
         for child, is_dir, is_link in children:
             here = (*rel, child.name)
             folder = copy.copy(child) if is_dir and not is_link else None
-            yield here, child, is_dir
+            yield here, child, is_dir, is_link
             if folder is None:
                 continue
             go = None if self.descend is None else self.descend(here)

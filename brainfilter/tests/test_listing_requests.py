@@ -515,17 +515,18 @@ def test_m6_a_file_renamed_or_copied_keeps_the_cache(store, kept_root):
     assert "sub-01/anat/sub-01_T1w.json" not in kept
 
 
-def test_listed_files_holds_a_block_with_no_request(store):
+def test_the_files_of_rglob_hold_a_block_with_no_request(store):
     root = BidsPath(URL, mode="w").with_filter(
         BidsFilter(sub="01", associated=True)
     )
-    root._listed_files()
+    list(root.rglob("*", type="file"))
     new = "sub-01/anat/sub-01_acq-n_T1w.json"
     with root:
         (root / new).write({"A": 1})
         store.clear()
         files = [
-            p.relative_to(BidsPath(URL)).as_posix() for p in root._listed_files()
+            p.relative_to(BidsPath(URL)).as_posix()
+            for p in root.rglob("*", type="file")
         ]
         assert store == []
     assert new in files
@@ -537,6 +538,77 @@ def test_listed_files_holds_a_block_with_no_request(store):
         store.clear()
         files = [
             p.relative_to(BidsPath(URL)).as_posix()
-            for p in streaming._listed_files()
+            for p in streaming.rglob("*", type="file")
         ]
     assert new in files
+
+
+# -- type= and filter= of the listings ------------------------------------------
+
+@pytest.fixture
+def asked(store, monkeypatch):
+    """Count the requests a path asked what it is makes too (`info`, `isfile`)."""
+    def counted(name):
+        real = getattr(CountingMemory, name)
+
+        def member(self, path, **kwargs):
+            self.calls.append((name, self._strip_protocol(path).rstrip("/")))
+            return real(self, path, **kwargs)
+        return member
+
+    for name in ("info", "isfile"):
+        monkeypatch.setattr(CountingMemory, name, counted(name))
+    asked = BidsPath(URL) / "README"
+    store.clear()
+    assert asked.is_file() and asked.parent.is_dir() and store
+    store.clear()
+    return store
+
+
+KEPT = [None, BidsFilter(sub="01"), BidsFilter(sub="01", associated=True)]
+
+
+@pytest.mark.parametrize("f", KEPT, ids=["bare", "streaming", "cached"])
+def test_type_costs_what_the_listing_costs(asked, kept_root, f):
+    cls, run = kept_root
+
+    def fresh():
+        return cls(URL) if f is None else cls(URL).with_filter(f)
+
+    asked.clear()
+    everything = run(fresh().rglob("*"))
+    plain = sorted(asked)       # a level's listings run at once, async
+    for kind in ("file", "dir"):
+        asked.clear()
+        root = fresh()
+        typed = run(root.rglob("*", type=kind))
+        assert sorted(asked) == plain, kind
+        assert 0 < len(typed) < len(everything)
+        if f is not None and f.associated:
+            # a second listing comes from the cache
+            asked.clear()
+            assert run(root.rglob("*", type=kind)) == typed
+            assert asked == []
+
+
+G = BidsFilter(datatype="anat", associated=False)
+
+
+@pytest.mark.parametrize("f", KEPT, ids=["bare", "streaming", "cached"])
+def test_a_filter_per_call_costs_a_fresh_listing(asked, kept_root, f):
+    cls, run = kept_root
+    root = cls(URL) if f is None else cls(URL).with_filter(f)
+    run(root.rglob("*"))
+    for g in (G, BidsFilter(suffix="T1w", associated=True)):
+        asked.clear()
+        once = run(root.rglob("*", filter=g))
+        per_call = sorted(asked)
+        asked.clear()
+        fresh = run(root.with_filter(g, **g._options).rglob("*"))
+        assert sorted(asked) == per_call
+        assert [p.as_posix() for p in once] == [p.as_posix() for p in fresh]
+    if f is not None and f.associated:
+        # the path's own cache is left as it was
+        asked.clear()
+        run(root.rglob("*"))
+        assert asked == []

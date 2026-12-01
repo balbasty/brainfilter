@@ -47,8 +47,10 @@ def test_with_filter_takes_a_filter_or_conditions(cls):
     both = p.with_filter(f, datatype="anat").filter
     assert repr(both) == "BidsFilter(sub=1) & BidsFilter(datatype='anat')"
     assert repr(p.with_filter().filter) == "BidsFilter()"
-    with pytest.raises(TypeError, match="BidsFilter or None"):
+    with pytest.raises(TypeError, match="a mapping of its keywords or None"):
         p.with_filter("sub-01")
+    # a mapping is the BidsFilter of its keywords
+    assert repr(p.with_filter({"sub": 1}).filter) == "BidsFilter(sub=1)"
     with pytest.raises(TypeError, match="no other argument"):
         p.with_filter(None, virtual=True)
     with pytest.raises(TypeError, match="no other argument"):
@@ -276,6 +278,21 @@ def test_glob_matches_as_pathlib_does(family, pattern):
         r for r in rel(run(bare.rglob(pattern))) if not r.startswith(".git")
     ]
     assert rel(run(everything.rglob(pattern))) == expected
+    # type=: bagof-paths' glob, each path asked what it is
+    for kind in ("file", "dir"):
+        for glob in ("glob", "rglob"):
+            found = run(getattr(bare, glob)(pattern))
+            expected = rel([
+                p for p in found
+                if run(p.is_file() if kind == "file" else p.is_dir())
+            ])
+            assert rel(run(getattr(bare, glob)(pattern, type=kind))) == (
+                expected
+            ), (glob, kind)
+            expected = [r for r in expected if not r.startswith(".git")]
+            assert rel(run(getattr(everything, glob)(pattern, type=kind))) == (
+                expected
+            ), (glob, kind)
 
 
 def test_glob_is_case_sensitive_as_asked(family):
@@ -583,12 +600,21 @@ def test_members_acting_on_a_tree_work_without_the_filter(family):
         run((ds / "sub-01").copy_into(ds / "derivatives"))
 
 
+# the keyword-only parameters a listing member adds to bagof-paths' own
+EXTRA = {
+    "iterdir": ("filter",), "walk": ("filter",),
+    "glob": ("type", "filter"), "rglob": ("type", "filter"),
+}
+
+
 @pytest.mark.parametrize("mixin,base", [
     ("FilteredMixin", "Path"), ("AsyncFilteredMixin", "AsyncPath"),
 ])
 def test_overrides_keep_the_signatures_of_bagof(mixin, base):
     # guard_members wraps the first definition of each write member: an
-    # override must take what bagof-paths' member takes, sync or async alike
+    # override must take what bagof-paths' member takes, sync or async alike;
+    # a listing member may add keyword-only parameters after them (`type=`
+    # of glob and rglob, the per-call `filter=`), defaulting to None
     import bagof.paths
 
     from brainfilter import _filtered
@@ -607,7 +633,12 @@ def test_overrides_keep_the_signatures_of_bagof(mixin, base):
             return [(p.name, p.kind, p.default)
                     for p in inspect.signature(function).parameters.values()]
 
-        assert shape(member) == shape(real), name
+        mine, bagofs = shape(member), shape(real)
+        assert mine[:len(bagofs)] == bagofs, name
+        for added, kind, default in mine[len(bagofs):]:
+            assert name not in _MEMBERS, name
+            assert added in EXTRA.get(name, ()), (name, added)
+            assert (kind, default) == (inspect.Parameter.KEYWORD_ONLY, None)
         if name in _MEMBERS:
             assert inspect.iscoroutinefunction(member) is (
                 inspect.iscoroutinefunction(real)
@@ -675,7 +706,7 @@ def test_rglob_is_select_on_random_datasets(filtered_store, seed):
                 path = (root / top if top else root).with_filter(
                     f, virtual=virtual, **options
                 )
-                got = rel(path._listed_files(), str(root))
+                got = rel(path.rglob("*", type="file"), str(root))
                 assert got == below, (f, options, top, virtual)
 
 
@@ -691,7 +722,9 @@ async def test_async_rglob_is_select_on_random_datasets(filtered_store, seed):
             path = AsyncBidsPath(str(root / top if top else root)).with_filter(
                 f, virtual=top == folder, **options
             )
-            assert rel(await path._alisted_files(), str(root)) == below
+            assert rel([
+                p async for p in path.rglob("*", type="file")
+            ], str(root)) == below
             assert rel([
                 p async for p in path.rglob("*") if await p.is_file()
             ], str(root)) == below
