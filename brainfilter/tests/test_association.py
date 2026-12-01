@@ -13,6 +13,7 @@ import pytest
 
 from brainfilter import AsyncBidsPath, BidsFilter, BidsPath, Missing, PureBidsPath
 from brainfilter._names import KINDS, parse_path
+from brainfilter.tests.conftest import walk
 from brainfilter.tests.test_pattern import (
     _random_filter,
     _random_folders,
@@ -211,7 +212,7 @@ def test_a_directory_recording_has_its_acq_label_for_an_acq_tag(
     kept = f.select(listing)
     assert (shape in kept) is comes
     assert (shape in _rel((root / fif).companions, root)) is comes
-    assert _rel(root.filter(f), root) == kept
+    assert _rel(walk(f, root), root) == kept
 
 
 def test_a_derivatives_pipeline_folder_is_a_root_without_a_description(tmp_path):
@@ -373,7 +374,7 @@ def _exactly(paths):
     return [re.compile(f"^{re.escape(parse_path(p).item)}$") for p in paths]
 
 
-# -- BidsPath.filter ------------------------------------------------------------------
+# -- filtered paths ------------------------------------------------------------------
 
 @pytest.fixture
 def local_ds(tmp_path):
@@ -387,29 +388,40 @@ def _rel(paths, root):
     return [p.relative_to(root).as_posix() for p in paths]
 
 
-def test_filter_takes_the_options_per_call(local_ds):
+def _files(paths):
+    return sorted((p for p in paths if p.is_file()), key=str)
+
+
+def test_with_filter_takes_the_options(local_ds):
     f = BidsFilter(suffix="asl")
     expected = f.select(LISTING, associated=True)
-    assert _rel(local_ds.filter(f, associated=True), local_ds) == expected
-    assert _rel(local_ds.filter(suffix="asl", associated=True), local_ds) == expected
-    assert _rel(local_ds.filter(BidsFilter(suffix="asl", associated=True),
-                                associated=False), local_ds) == f.select(LISTING)
+    assert _rel(_files(local_ds.with_filter(f, associated=True).rglob("*")),
+                local_ds) == expected
+    assert _rel(_files(local_ds.with_filter(suffix="asl", associated=True)
+                       .rglob("*")), local_ds) == expected
+    assert _rel(_files(local_ds.with_filter(
+        BidsFilter(suffix="asl", associated=True), associated=False,
+    ).rglob("*")), local_ds) == f.select(LISTING)
     assert "code/run.py" in _rel(
-        local_ds.filter(BidsFilter(), folders="code"), local_ds
+        _files(local_ds.with_filter(BidsFilter(), folders="code").rglob("*")),
+        local_ds,
     )
-    with pytest.raises(TypeError, match="associated="):
-        local_ds.filter(f, sub="01")
+    # conditions given with a filter are combined with it
+    assert _rel(_files(local_ds.with_filter(f, sub="02").rglob("*")),
+                local_ds) == (f & BidsFilter(sub="02")).select(LISTING)
 
 
 @pytest.mark.anyio
-async def test_async_filter_takes_the_options_per_call(local_ds):
+async def test_async_with_filter_takes_the_options(local_ds):
     ads = AsyncBidsPath(str(local_ds))
     f = BidsFilter(suffix="phasediff")
-    assert _rel(await ads.filter(f, associated={"data"}), ads) == f.select(
+    listed = [
+        p async for p in ads.with_filter(f, associated={"data"}).rglob("*")
+        if await p.is_file()
+    ]
+    assert _rel(sorted(listed, key=str), ads) == f.select(
         LISTING, associated={"data"}
     )
-    with pytest.raises(TypeError):
-        await ads.filter(f, sub="01")
 
 
 # -- benchmark ------------------------------------------------------------------------

@@ -316,3 +316,299 @@ def test_a_local_store_is_listed_a_level_at_a_time(tmp_path, monkeypatch):
     kept = walk(f, root.with_mode("r"))
     assert [p.relative_to(root).as_posix() for p in kept] == f.select(FILES)
     assert not called
+
+
+# -- filtered paths (#87) -----------------------------------------------------------
+
+@pytest.fixture(params=["sync", "async", "async-native"])
+def filtered(request, store, monkeypatch):
+    """List with a filtered path; return what a call gives, and the requests.
+
+    `run(call)` calls `call(root)` on the filtered dataset of the family,
+    and collects what it gives (a list for an iterator).
+    """
+    if request.param == "async-native":
+        registry = sys.modules["fsspec.registry"]._registry
+        monkeypatch.setitem(registry, PROTOCOL, AsyncCountingMemory)
+    cls = BidsPath if request.param == "sync" else AsyncBidsPath
+
+    def run(f, call):
+        store.clear()
+        root = cls(URL).with_filter(f)
+        result = call(root)
+        if hasattr(result, "__aiter__") or hasattr(result, "__await__"):
+            async def collect():
+                if hasattr(result, "__aiter__"):
+                    return [item async for item in result]
+                return await result
+            result = _run(collect())
+        elif hasattr(result, "__next__"):
+            result = list(result)
+        return result, list(store)
+
+    return run
+
+
+@pytest.mark.parametrize("call", [
+    lambda root: root.iterdir(), lambda root: root.subjects(),
+    lambda root: root.keys(),
+])
+def test_a_filtered_listing_of_the_root_costs_one_request(filtered, call):
+    # the root is found by its own listing, which the listing uses
+    _, calls = filtered(BidsFilter(sub=["01", "07"]), call)
+    assert calls == [("ls", ROOT)]
+
+
+def test_a_filtered_iterdir_lists_only_the_folder(filtered):
+    kept, calls = filtered(
+        BidsFilter(sub="07"), lambda root: (root / "sub-07").iterdir()
+    )
+    assert sorted(p.name for p in kept) == ["ses-1", "ses-2"]
+    # the folder, and the root once, to find it is the dataset root
+    assert sorted(calls) == [("ls", ROOT), ("ls", f"{ROOT}/sub-07")]
+
+
+@pytest.mark.parametrize("subjects", [["99"], ["01"], ["03", "05"],
+                                      ["02", "07", "08"]])
+def test_rglob_costs_what_a_walk_costs(filtered, subjects):
+    kept, calls = filtered(BidsFilter(sub=subjects),
+                           lambda root: root.rglob("*"))
+    found = [s for s in subjects if s != "99"]
+    assert sorted(calls) == sorted([
+        ("ls", ROOT), *(("find", f"{ROOT}/sub-{s}") for s in found),
+    ])
+    files = {p.relative_to(BidsPath(URL)).as_posix() for p in kept} & set(FILES)
+    assert sorted(files) == BidsFilter(sub=subjects).select(FILES)
+
+
+def test_rglob_of_a_datatype_costs_what_a_walk_costs(filtered):
+    _, calls = filtered(BidsFilter(sub=["01", "08"], datatype="func"),
+                        lambda root: root.rglob("*"))
+    assert sorted(calls) == sorted([
+        ("ls", ROOT), ("ls", f"{ROOT}/sub-01"), ("ls", f"{ROOT}/sub-08"),
+        ("ls", f"{ROOT}/sub-08/ses-1"), ("ls", f"{ROOT}/sub-08/ses-2"),
+        ("find", f"{ROOT}/sub-01/func"), ("find", f"{ROOT}/sub-08/ses-1/func"),
+        ("find", f"{ROOT}/sub-08/ses-2/func"),
+    ])
+
+
+def test_a_bounded_glob_lists_no_folder_whole(filtered):
+    # `*/anat/*` goes no deeper than a subject's anat folder
+    kept, calls = filtered(BidsFilter(sub=["01", "02"]),
+                           lambda root: root.glob("*/anat/*"))
+    assert sorted(calls) == [
+        ("ls", ROOT), ("ls", f"{ROOT}/sub-01"), ("ls", f"{ROOT}/sub-01/anat"),
+        ("ls", f"{ROOT}/sub-02"), ("ls", f"{ROOT}/sub-02/anat"),
+    ]
+    assert len(kept) == 4
+
+
+@pytest.fixture(params=["sync", "async", "async-native"])
+def kept_root(request, store, monkeypatch):
+    """A filtered root kept between calls; `run(result)` collects what it gives."""
+    if request.param == "async-native":
+        registry = sys.modules["fsspec.registry"]._registry
+        monkeypatch.setitem(registry, PROTOCOL, AsyncCountingMemory)
+    cls = BidsPath if request.param == "sync" else AsyncBidsPath
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+
+    def run(result):
+        if hasattr(result, "__aiter__") or hasattr(result, "__await__"):
+            async def collect():
+                if hasattr(result, "__aiter__"):
+                    return [item async for item in result]
+                return await result
+            return loop.run_until_complete(collect())
+        if hasattr(result, "__next__"):
+            return list(result)
+        return result
+
+    yield cls, run
+    loop.close()
+
+
+def test_a_second_cached_listing_costs_nothing(store, kept_root):
+    cls, run = kept_root
+    root = cls(URL).with_filter(BidsFilter(sub="01", associated=True))
+    first = run(root.rglob("*"))
+    assert ("ls", ROOT) in store and ("find", f"{ROOT}/sub-01") in store
+    store.clear()
+    assert run(root.rglob("*")) == first
+    run((root / "sub-01").iterdir())
+    run(root.walk())
+    run(root.subjects())
+    run((root / "sub-01" / "anat").glob("*.nii.gz"))
+    assert store == []
+
+
+def test_a_write_to_a_cached_selection_costs_no_listing(store, kept_root):
+    cls, run = kept_root
+    root = cls(URL, mode="w").with_filter(
+        BidsFilter(sub="01", suffix="T1w", associated={"sidecar"})
+    )
+    run(root.rglob("*"))
+    new = "sub-01/anat/sub-01_acq-x_T1w.json"
+    run((root / new).write({"EchoTime": 1}))
+    store.clear()
+    kept = run(root.rglob("*"))
+    assert new in [p.relative_to(BidsPath(URL)).as_posix() for p in kept]
+    assert store == []
+
+
+def test_a_folder_made_has_the_selection_listed_again(store, kept_root):
+    cls, run = kept_root
+    root = cls(URL, mode="w").with_filter(BidsFilter(sub="01", associated=True))
+    run(root.rglob("*"))
+    run((root / "sub-01" / "dwi").mkdir())
+    store.clear()
+    kept = run(root.rglob("*"))
+    assert ("ls", ROOT) in store
+    assert "sub-01/dwi" in [p.relative_to(BidsPath(URL)).as_posix() for p in kept]
+
+
+def test_a_virtual_path_asks_its_cache(store, kept_root):
+    cls, run = kept_root
+    root = cls(URL).with_filter(
+        BidsFilter(sub="01", suffix="T1w", kind="data"), virtual=True
+    )
+    run(root.rglob("*"))
+    store.clear()
+    listed = root / "sub-01/anat/sub-01_T1w.nii.gz"
+    unlisted = root / "sub-01/anat/sub-01_T1w.json"
+    assert run(listed.exists()) and run(listed.is_file())
+    assert not run(unlisted.exists()) and not run((root / "sub-02").is_dir())
+    assert run((root / "sub-01").is_dir())
+    assert store == []
+
+
+def test_m6_a_write_that_failed_keeps_the_cache(store, kept_root):
+    cls, run = kept_root
+    root = cls(URL, mode="w").with_filter(BidsFilter(sub="01", associated=True))
+    run(root.rglob("*"))
+    with pytest.raises(FileNotFoundError):
+        run((root / "sub-01/anat/nope.nii.gz").unlink())
+    with pytest.raises(FileExistsError):
+        run((root / "sub-01").mkdir())
+    store.clear()
+    run(root.rglob("*"))
+    assert store == []
+
+
+def test_m6_a_file_renamed_or_copied_keeps_the_cache(store, kept_root):
+    cls, run = kept_root
+    root = cls(URL, mode="w").with_filter(
+        BidsFilter(sub="01", suffix="T1w", associated={"sidecar"})
+    )
+    run(root.rglob("*"))
+    old = root / "sub-01/anat/sub-01_T1w.json"
+    run(old.rename(root / "sub-01/anat/sub-01_acq-r_T1w.json"))
+    run((root / "sub-01/anat/sub-01_acq-r_T1w.json").copy(
+        str(BidsPath(URL) / "sub-01/anat/sub-01_acq-c_T1w.json")
+    ))
+    store.clear()
+    kept = [p.relative_to(BidsPath(URL)).as_posix() for p in run(root.rglob("*"))]
+    assert store == []
+    assert "sub-01/anat/sub-01_acq-r_T1w.json" in kept
+    assert "sub-01/anat/sub-01_acq-c_T1w.json" in kept
+    assert "sub-01/anat/sub-01_T1w.json" not in kept
+
+
+def test_the_files_of_rglob_hold_a_block_with_no_request(store):
+    root = BidsPath(URL, mode="w").with_filter(
+        BidsFilter(sub="01", associated=True)
+    )
+    list(root.rglob("*", type="file"))
+    new = "sub-01/anat/sub-01_acq-n_T1w.json"
+    with root:
+        (root / new).write({"A": 1})
+        store.clear()
+        files = [
+            p.relative_to(BidsPath(URL)).as_posix()
+            for p in root.rglob("*", type="file")
+        ]
+        assert store == []
+    assert new in files
+    # the streaming listing too, from its walk (no folder holding a file of
+    # the block is listed whole)
+    streaming = BidsPath(URL, mode="w").with_filter(BidsFilter(sub="01"))
+    with streaming:
+        (streaming / new).write({"A": 2})
+        store.clear()
+        files = [
+            p.relative_to(BidsPath(URL)).as_posix()
+            for p in streaming.rglob("*", type="file")
+        ]
+    assert new in files
+
+
+# -- type= and filter= of the listings ------------------------------------------
+
+@pytest.fixture
+def asked(store, monkeypatch):
+    """Count the requests a path asked what it is makes too (`info`, `isfile`)."""
+    def counted(name):
+        real = getattr(CountingMemory, name)
+
+        def member(self, path, **kwargs):
+            self.calls.append((name, self._strip_protocol(path).rstrip("/")))
+            return real(self, path, **kwargs)
+        return member
+
+    for name in ("info", "isfile"):
+        monkeypatch.setattr(CountingMemory, name, counted(name))
+    asked = BidsPath(URL) / "README"
+    store.clear()
+    assert asked.is_file() and asked.parent.is_dir() and store
+    store.clear()
+    return store
+
+
+KEPT = [None, BidsFilter(sub="01"), BidsFilter(sub="01", associated=True)]
+
+
+@pytest.mark.parametrize("f", KEPT, ids=["bare", "streaming", "cached"])
+def test_type_costs_what_the_listing_costs(asked, kept_root, f):
+    cls, run = kept_root
+
+    def fresh():
+        return cls(URL) if f is None else cls(URL).with_filter(f)
+
+    asked.clear()
+    everything = run(fresh().rglob("*"))
+    plain = sorted(asked)       # a level's listings run at once, async
+    for kind in ("file", "dir"):
+        asked.clear()
+        root = fresh()
+        typed = run(root.rglob("*", type=kind))
+        assert sorted(asked) == plain, kind
+        assert 0 < len(typed) < len(everything)
+        if f is not None and f.associated:
+            # a second listing comes from the cache
+            asked.clear()
+            assert run(root.rglob("*", type=kind)) == typed
+            assert asked == []
+
+
+G = BidsFilter(datatype="anat", associated=False)
+
+
+@pytest.mark.parametrize("f", KEPT, ids=["bare", "streaming", "cached"])
+def test_a_filter_per_call_costs_a_fresh_listing(asked, kept_root, f):
+    cls, run = kept_root
+    root = cls(URL) if f is None else cls(URL).with_filter(f)
+    run(root.rglob("*"))
+    for g in (G, BidsFilter(suffix="T1w", associated=True)):
+        asked.clear()
+        once = run(root.rglob("*", filter=g))
+        per_call = sorted(asked)
+        asked.clear()
+        fresh = run(root.with_filter(g, **g._options).rglob("*"))
+        assert sorted(asked) == per_call
+        assert [p.as_posix() for p in once] == [p.as_posix() for p in fresh]
+    if f is not None and f.associated:
+        # the path's own cache is left as it was
+        asked.clear()
+        run(root.rglob("*"))
+        assert asked == []

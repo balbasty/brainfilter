@@ -84,7 +84,7 @@ def test_a_new_sidecar_in_a_block_decides_the_selection(ds):
         assert kept == [
             f"{BOLD.format(s='01')}.json", f"{BOLD.format(s='01')}.nii.gz",
         ]
-        assert _rel(ds.filter(f), ds) == kept
+        assert _rel(walk(f, ds), ds) == kept
         assert all(p.mode == "w" for p in walk(f, ds))
     # Written now: the same walk finds it on the store.
     assert _rel(walk(f, ds), ds) == kept
@@ -104,12 +104,12 @@ def test_new_files_and_folders_in_a_block_are_listed_and_kept(ds):
     with ds:
         (ds / f"{beh}.tsv").write([{"response_time": 0.5}])
         (ds / f"{beh}.json").write({"TaskName": "stroop"})
-        assert _rel(ds.filter(sub="03"), ds) == [f"{beh}.json", f"{beh}.tsv"]
-        assert _rel(ds.filter(suffix="beh"), ds)[-1] == f"{beh}.tsv"
+        assert _rel(walk(BidsFilter(sub="03"), ds), ds) == [f"{beh}.json", f"{beh}.tsv"]
+        assert _rel(walk(BidsFilter(suffix="beh"), ds), ds)[-1] == f"{beh}.tsv"
         assert ds.subjects() == ["01", "02", "03"]
         assert ds["sub-03"].sessions() == []
         # A filter on its label that leaves the folder out still does.
-        assert f"{beh}.tsv" not in _rel(ds.filter(sub="01"), ds)
+        assert f"{beh}.tsv" not in _rel(walk(BidsFilter(sub="01"), ds), ds)
 
 
 def test_a_new_session_folder_in_a_block_is_listed(ds):
@@ -118,7 +118,7 @@ def test_a_new_session_folder_in_a_block_is_listed(ds):
         assert ds.sessions() == ["9"]
         assert ds["sub-02"].sessions() == ["9"]
         assert "sub-02/ses-9/anat/sub-02_ses-9_T1w.json" in _rel(
-            ds.filter(ses="9"), ds
+            walk(BidsFilter(ses="9"), ds), ds
         )
 
 
@@ -127,7 +127,7 @@ def test_a_whole_dataset_made_in_a_block_is_walked(where):
     with new:
         new["dataset_description.json"] = {"Name": "n", "BIDSVersion": "1.10.0"}
         (new / "sub-01/anat/sub-01_T1w.json").write({"Level": 1})
-        assert _rel(new.filter(), new) == [
+        assert _rel(walk(BidsFilter(), new), new) == [
             "dataset_description.json", "sub-01/anat/sub-01_T1w.json",
         ]
         assert new.subjects() == ["01"]
@@ -173,7 +173,7 @@ def test_a_discarded_block_leaves_nothing_to_list(ds):
         (ds / "sub-03/anat/sub-03_T1w.json").write({})
         kept = _rel(walk(f, ds), ds)
         assert f"{BOLD.format(s='01')}.nii.gz" in kept
-        assert "sub-03/anat/sub-03_T1w.json" in _rel(ds.filter(), ds)
+        assert "sub-03/anat/sub-03_T1w.json" in _rel(walk(BidsFilter(), ds), ds)
         1 / 0
     assert _rel(walk(f, ds), ds) == []
     assert ds.subjects() == ["01", "02"]
@@ -238,7 +238,7 @@ async def test_async_a_new_sidecar_in_a_block_decides_the_selection(ads):
         assert kept == [
             f"{BOLD.format(s='01')}.json", f"{BOLD.format(s='01')}.nii.gz",
         ]
-        assert _rel(await ads.filter(f), ads) == kept
+        assert _rel(await awalk(f, ads), ads) == kept
     assert _rel(await awalk(f, ads), ads) == kept
 
 
@@ -251,7 +251,7 @@ async def test_async_new_files_and_participants_in_a_block(ads):
         await (ads / "participants.tsv").write([
             {"participant_id": "sub-03", "group": "patient"},
         ])
-        assert _rel(await ads.filter(sub="03"), ads)[-1] == f"{beh}.tsv"
+        assert _rel(await awalk(BidsFilter(sub="03"), ads), ads)[-1] == f"{beh}.tsv"
         assert _rel(await awalk(f, ads), ads)[-1] == f"{beh}.tsv"
         assert await ads.subjects() == ["01", "02", "03"]
         assert await ads.sessions() == []

@@ -11,7 +11,7 @@ files come along with which, and why.
 ## The option
 
 `associated` is an option of a filter, like `folders` and `bidsignore`, and
-`select()` and `ds.filter()` take it for one call too. It takes:
+`select()` and `ds.with_filter()` take it too, over the filter's own. It takes:
 
 - `False` (the default): nothing is added, and a selection holds exactly the
   matches;
@@ -143,9 +143,9 @@ Fieldmaps (`IntendedFor`, `B0FieldIdentifier`) do not come along yet: the
 ## No file is read
 
 Association works on names alone, as a filter does: the same rules on a
-listing of strings and on a dataset. `ds.filter(f, associated=True)` lists the
-dataset as `ds.filter(f)` does, and leaves out the subject and session
-folders in which nothing can match, since nothing that comes along lies in
+listing of strings and on a dataset. `ds.with_filter(f, associated=True)`
+lists the dataset as `ds.with_filter(f)` does, and leaves out the subject and
+session folders in which nothing can match, since nothing that comes along lies in
 them: a file brings files of its own folders and of the folders above.
 
 One case needs a look into such a folder. A photo, a head shape or markers
@@ -154,8 +154,9 @@ recording it may describe has that label, and to the recordings with the
 label otherwise (see [Companions and fieldmaps](../tutorials/associated-files.md)).
 When such a file comes along for want of a recording with its label, the
 walk lists the folders it left out below that file, until it finds one or
-has listed them all. So `ds.filter(f, associated=True)` is always what
-`f.select()` returns of the whole listing.
+has listed them all. So the files of
+`ds.with_filter(f, associated=True).rglob("*")` are always what `f.select()`
+returns of the whole listing.
 
 This has a cost. A photo of the nasion (`sub-01/sub-01_acq-NAS_photo.jpg`)
 at the level of a subject, whose label no recording has, makes the walk list

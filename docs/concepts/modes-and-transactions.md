@@ -43,8 +43,9 @@ one function needs to write.
 The mode belongs to the path object, and every path derived from it inherits it.
 That covers joining a name with `/`, `parent`, the `with_*` methods, a
 directory's children, the paths that `iterdir()`, `glob()` and `walk()` yield,
-and the paths in `sidecars`. The files that `ds.filter()` returns have the mode
-of the dataset it was called on.
+and the paths in `sidecars`. The files a filtered dataset lists
+(`ds.with_filter(f).rglob("*")`) have the mode of the path they were listed
+from.
 
 ```pycon
 >>> reader = BidsPath("memory://ds")
@@ -262,21 +263,22 @@ Inside a block, brainfilter's own reads show the dataset as the block holds it.
 A new file appears in the directory listing (`keys()`, `in`, indexing) before
 it is written, and so do the folders that hold it. The searches of a file's
 `sidecars`, `companions` and `fieldmaps` find the new files too, and
-`subjects()` and `sessions()` count the new folders. A filter sees the same
-view: `ds.filter()`, and `await ds.filter()` on an `AsyncBidsPath`, list the
-new files with the store's, read every sidecar and `participants.tsv` with the
-block's edits, and keep what `select` would keep of that listing.
+`subjects()` and `sessions()` count the new folders. A filtered dataset sees
+the same view: the listings of `ds.with_filter(f)` (`iterdir()`, `glob()`,
+`rglob()`, `walk()`, sync and async) list the new files with the store's,
+read every sidecar and `participants.tsv` with the block's edits, and keep
+what `select` would keep of that listing.
 
-The members that a path shares with `pathlib` are different. `iterdir()`,
-`glob()`, `rglob()`, `walk()`, `exists()` and `read_text()` read the store
-itself, inside a block as outside, so a new file is not there until the commit
-has written it.
+The members that a path without a filter shares with `pathlib` are
+different. `iterdir()`, `glob()`, `rglob()`, `walk()`, `exists()` and
+`read_text()` read the store itself, inside a block as outside, so a new file
+is not there until the commit has written it.
 
 ```pycon
 >>> with writer:
 ...     t1w = writer / "sub-01" / "anat" / "sub-01_T1w.json"
 ...     t1w.write({"RepetitionTime": 2.3})
-...     kept = writer.filter(RepetitionTime=2.3)
+...     kept = writer.with_filter(RepetitionTime=2.3).rglob("*")
 ...     print("sub-01/anat/sub-01_T1w.json" in [p.relative_to(writer).as_posix() for p in kept])
 ...     print(writer.subjects(), list(writer.glob("sub-01/anat/*")))
 True
@@ -287,7 +289,7 @@ True
 
 `BidsFilter.select` lists nothing itself. It reads the sidecars of the paths it
 is given as the block holds them, so it sees the new files only if they are in
-the listing it is given, such as one returned by `ds.filter()`.
+the listing it is given, such as the files of `ds.with_filter(f).rglob("*")`.
 
 Within a block, the sidecar search lists each directory below the root of the
 block once, and uses that listing again for the rest of the block, with the
@@ -299,7 +301,7 @@ not seen, just as a change that another writer makes to a file the block holds
 is not seen.
 
 These reads join the block under the same rule as writes, described next. A
-`ds.filter()` run in a plain thread does not see the block, and reads the
+filtered listing run in a plain thread does not see the block, and reads the
 store as it is.
 
 ### Who is inside the block

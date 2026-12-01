@@ -87,7 +87,7 @@ def test_any_of_acquisitions_and_a_run_or_a_session(store):
         "sub-02/ses-1/anat/sub-02_ses-1_acq-a_run-1_T1w.nii.gz",
         "sub-02/ses-2/anat/sub-02_ses-2_acq-b_T1w.nii.gz",
     ]
-    assert _rel(store.filter(f), store) == kept
+    assert _rel(walk(f, store), store) == kept
     assert f.select(list(FILES)) == sorted(p for p in FILES if f.matches(p))
     assert [p for p in f.select(list(FILES)) if p.endswith(".nii.gz")] == (
         _images(kept)
@@ -126,7 +126,7 @@ async def test_awalk_keeps_what_walk_keeps(store, request):
     assert type(root.wrapped).__name__ == "AsyncFSPath"
     for f, kept in zip(COMBINATIONS, expected):
         assert _rel(await awalk(f, root), root) == kept
-        assert _rel(await root.filter(f), root) == kept
+        assert _rel(await awalk(f, root), root) == kept
 
 
 # -- what the operators mean ---------------------------------------------------
@@ -337,6 +337,51 @@ def test_disagreeing_options_are_refused():
     f = F(folders="code") | F(folders={"code"}) & F(bidsignore=False)
     assert f.folders == {"code"} and f.bidsignore is False
     assert F().folders == frozenset() and F().bidsignore is True
+
+
+@pytest.mark.parametrize("f", [
+    F(sub=1, RepetitionTime=2, include="*.nii.gz"),
+    F(sub=1, folders="code") | ~F(ses=2, bidsignore=False),
+    F(entities={"acq": "a"}, sidecar={"EchoTime": 1}, participants={"g": "a"}),
+    F(suffix="T1w", associated={"sidecar"}) & F(task=Not("rest")),
+])
+def test_options_replaced_on_every_filter_of_an_expression(f):
+    g = f._with_options(associated=True, folders=["code"], bidsignore=False)
+    assert g._settings() == bf._Settings(
+        frozenset(bf._ASSOCIATED_KINDS), frozenset({"code"}), False
+    )
+    # every leaf agrees, so the combination never raises; its expression
+    # and its conditions are kept
+    for leaf in g._leaves:
+        assert leaf._options == g._options
+    assert len(g._leaves) == len(f._leaves) and g._node == f._node
+    names = [
+        "sub-1/anat/sub-1_acq-a_T1w.nii.gz", "sub-1/ses-2/func/x_bold.json",
+        "sub-2/anat/sub-2_T1w.json", "code/a.py",
+    ]
+    assert [g.matches(n) for n in names] == [f.matches(n) for n in names]
+    for shown in ("associated=True", "folders=['code']", "bidsignore=False"):
+        assert repr(g).count(shown) == len(g._leaves)
+    assert pickle.loads(pickle.dumps(g))._settings() == g._settings()
+    # an option left out keeps the filter's own; none given is the filter
+    assert f._with_options() is f
+    assert f._with_options(bidsignore=False)._settings().folders == (
+        f._settings().folders
+    )
+
+
+def test_options_replace_disagreeing_ones():
+    f = F(sub=1, folders="code")
+    g = f._with_options(folders="derivatives") | F(folders="derivatives")
+    assert g.folders == {"derivatives"}
+    with pytest.raises(ValueError, match="folders="):
+        f | F(folders="derivatives")
+    # a filter shared in an expression stays one filter
+    h = F(sub=1)
+    shared = (h & F(ses=1)) | (h & F(ses=2))
+    assert len(shared._with_options(bidsignore=False)._leaves) == len(
+        shared._leaves
+    ) == 3
 
 
 # -- the combination as an object ----------------------------------------------

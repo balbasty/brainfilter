@@ -225,11 +225,16 @@ A [`BidsFilter`](../api/filtering.md#brainfilter.BidsFilter) is a pattern on
 names: it selects exactly the files whose names match, whatever their kind,
 and unless it is asked to, it does not add the companions or the sidecars of
 the files it selects.
-Selecting the first run shows the files whose names have `run-1` and the
-`bold` suffix: the image alone, since the sidecar of the runs names no run.
+A filtered dataset (`ds.with_filter(...)`) lists what its filter selects;
+the examples below print the files of its `rglob("*")`, sorted, through a
+small helper. Selecting the first run shows the files whose names have
+`run-1` and the `bold` suffix: the image alone, since the sidecar of the runs
+names no run.
 
 ```pycon
->>> for path in ds.filter(run=1, suffix="bold"):
+>>> def files(filtered):
+...     return sorted(filtered.rglob("*", type="file"), key=str)
+>>> for path in files(ds.with_filter(run=1, suffix="bold")):
 ...     print(path.relative_to(ds))
 sub-01/func/sub-01_task-rest_run-1_bold.nii.gz
 ```
@@ -237,12 +242,12 @@ sub-01/func/sub-01_task-rest_run-1_bold.nii.gz
 The `associated` option adds the files that belong with a selection, by the
 rules of this page: the sidecars and companions of each selected file, the
 images acquired with it, and the tables and files that describe its session,
-subject and dataset. It is an option of the filter, and `filter()` and
+subject and dataset. It is an option of the filter, and `with_filter()` and
 `select()` take it for one call too.
 
 ```pycon
 >>> from brainfilter import BidsFilter
->>> for path in ds.filter(BidsFilter(run=1, suffix="bold"), associated=True):
+>>> for path in files(ds.with_filter(BidsFilter(run=1, suffix="bold"), associated=True)):
 ...     print(path.relative_to(ds))
 dataset_description.json
 sub-01/func/sub-01_task-rest_bold.json
@@ -262,8 +267,8 @@ added: here the sidecars and companions alone, without the tables and the
 images.
 
 ```pycon
->>> for path in ds.filter(BidsFilter(run=1, suffix="bold"),
-...                       associated={"sidecar", "companion"}):
+>>> for path in files(ds.with_filter(BidsFilter(run=1, suffix="bold"),
+...                                 associated={"sidecar", "companion"})):
 ...     print(path.relative_to(ds))
 sub-01/func/sub-01_task-rest_bold.json
 sub-01/func/sub-01_task-rest_run-1_bold.nii.gz
@@ -278,9 +283,9 @@ phase-difference fieldmap its magnitude images. These go one way: selecting
 the M0 scan does not bring the series.
 
 ```pycon
->>> [path.name for path in ds.filter(BidsFilter(suffix="asl"), associated={"data"})]
+>>> [path.name for path in files(ds.with_filter(BidsFilter(suffix="asl"), associated={"data"}))]
 ['sub-01_asl.nii.gz', 'sub-01_m0scan.nii.gz']
->>> [path.name for path in ds.filter(BidsFilter(suffix="m0scan"), associated={"data"})]
+>>> [path.name for path in files(ds.with_filter(BidsFilter(suffix="m0scan"), associated={"data"}))]
 ['sub-01_m0scan.nii.gz']
 ```
 
@@ -298,7 +303,7 @@ selects the events of both runs, with the `events.json` at the root, whose
 suffix is `events` too.
 
 ```pycon
->>> for path in ds.filter(datatype="meg"):
+>>> for path in files(ds.with_filter(datatype="meg")):
 ...     print(path.relative_to(ds))
 sub-01/meg/sub-01_acq-calibration_meg.dat
 sub-01/meg/sub-01_acq-crosstalk_meg.fif
@@ -306,9 +311,9 @@ sub-01/meg/sub-01_headshape.pos
 sub-01/meg/sub-01_photo.jpg
 sub-01/meg/sub-01_task-auditory_channels.tsv
 sub-01/meg/sub-01_task-auditory_meg.fif
->>> [path.name for path in ds.filter(acq="crosstalk")]
+>>> [path.name for path in files(ds.with_filter(acq="crosstalk"))]
 ['sub-01_acq-crosstalk_meg.fif']
->>> for path in ds.filter(suffix="events"):
+>>> for path in files(ds.with_filter(suffix="events")):
 ...     print(path.relative_to(ds))
 sub-01/func/sub-01_task-rest_run-1_events.tsv
 sub-01/func/sub-01_task-rest_run-2_events.tsv
@@ -321,11 +326,11 @@ the files of the MEG set-up, while a blood recording, a recording of its
 own, is `data`, and its JSON a `sidecar`.
 
 ```pycon
->>> for path in ds.filter(suffix="blood", kind="data"):
+>>> for path in files(ds.with_filter(suffix="blood", kind="data")):
 ...     print(path.relative_to(ds))
 sub-01/pet/sub-01_trc-FDG_recording-autosampler_blood.tsv
 sub-01/pet/sub-01_trc-FDG_recording-manual_blood.tsv
->>> [path.name for path in ds.filter(kind="companion", datatype="dwi")]
+>>> [path.name for path in files(ds.with_filter(kind="companion", datatype="dwi"))]
 ['sub-01_dwi.bval', 'sub-01_dwi.bvec']
 ```
 
