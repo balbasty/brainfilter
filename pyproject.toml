@@ -21,10 +21,20 @@ dependencies = [
 dynamic = ["version"]
 
 [project.optional-dependencies]
-# universal-pathlib provides the memory:// backend the tests run against;
-# anyio's pytest plugin runs the async tests.
-test = ["pytest", "universal-pathlib", "anyio", "pandas"]
-# The documentation site (zensical + mkdocstrings).
+remote = ["universal-pathlib"]
+remote-all = ["universal-pathlib", "fsspec[full]", "openneurofs", "dandifs"]
+remote-s3 = ["universal-pathlib", "fsspec[s3]"]
+remote-gcs = ["universal-pathlib", "fsspec[gcs]"]
+remote-http = ["universal-pathlib", "fsspec[http]"]
+remote-openneuro = ["universal-pathlib", "openneurofs"]
+remote-dandi = ["universal-pathlib", "dandifs"]
+pandas = ["pandas"]
+test = [
+    "pytest", 
+    "universal-pathlib",     #  memory:// backend
+    "anyio",                 # async tests via anyio's pytest plugin 
+    "pandas"
+]
 docs = [
   "zensical >= 0.0.11",
   "mkdocstrings[python] >= 1.0.0",
