@@ -115,7 +115,19 @@ out, leave `"sidecar"` out of `associated`). Fieldmaps (`IntendedFor`,
 
 Matching values
 ---------------
-Each label filter takes a plain value (matched exactly), several values
+*Globs for names, literal for values.* On a name (an entity label,
+`datatype`, `suffix`, `extension`, `kind`), a plain string with `*`, `?` or
+`[` is a glob, matched on the whole label, case-sensitively
+(`fnmatch.fnmatchcase`): `sub="0*"` keeps `sub-01` and `sub-02`,
+`suffix="T*w"` keeps `T1w` and `T2w`. BIDS labels are alphanumeric, so no
+valid label holds these characters, and a string without them matches as
+below. On a sidecar field or a `participants.tsv` column, a string is
+always literal text, as values may hold these characters (a Siemens
+`SequenceName` starts with `*`; a `SeriesDescription` may hold `[ND]`):
+there, ask for a pattern with [`Glob`][brainfilter.Glob] or
+[`Regex`][brainfilter.Regex].
+
+Each label filter takes a plain value (matched exactly, or as a glob), several values
 (any of them) in any iterable but a string -- a list, a tuple, a set, a
 `range`, the keys of a dict, a generator (read once) -- a glob
 ([`Glob`][brainfilter.Glob]), a regex
@@ -140,13 +152,14 @@ An empty collection (`sub=[]`, `sub=set()`) is no filter, as `None` is, so
 an empty set computed elsewhere keeps every subject; `Not` of one
 (`sub=Not(set())`) matches no name. On a sidecar or participants filter,
 where a list is one value, an empty set is no filter.
-Plain labels may keep their `<key>-` prefix (`"sub-01"` is `"01"`); a
-pattern is matched against the bare label.
+Plain labels and glob strings may keep their `<key>-` prefix (`"sub-01"`
+is `"01"`, `"sub-0*"` is `"0*"`); a pattern is matched against the bare
+label.
 
 Index entities (`run`, `echo`, `flip`, `inv`, `split`, `chunk`) compare
 plain values by number: `run=1`, `run="1"` and `run="01"` all match
-`run-1` and `run-01`. A glob or regex on an index entity matches its label
-as written in the file name.
+`run-1` and `run-01`. A glob (a glob string too, `run="1*"`) or a regex on
+an index entity matches its label as written in the file name.
 Other entities compare strings as exact text, but an `int` by number on any
 entity: `sub=1` matches `sub-1`, `sub-01` and `sub-001` (never `sub-1a`)
 where `sub="1"` matches `sub-1` only.
@@ -154,9 +167,10 @@ where `sub="1"` matches `sub-1` only.
 A filter on a sidecar field or a `participants.tsv` column takes the same
 forms, on the value the JSON or the table holds, with three differences. A
 plain value is compared with `==` (`2` matches `2.0`, a string is exact
-text, and `True` is not `1`). A list is one value, compared whole
-(`SliceTiming=[0.0, 0.5]`), so several values to choose from go in a set.
-And `None` inside a set is a value, the JSON `null` (`n/a` in the table):
+text even with `*`, `?` or `[`, and `True` is not `1`). A list is one
+value, compared whole (`SliceTiming=[0.0, 0.5]`), so several values to
+choose from go in a set. And `None` inside a set is a value, the JSON
+`null` (`n/a` in the table):
 `IntendedFor={None}` keeps the files whose sidecar holds `null`, while
 `IntendedFor=None` on its own is no filter. `Missing`
 matches a file whose sidecars lack the field (a table without the column),
@@ -166,8 +180,8 @@ only, and a function that raises `TypeError`, `ValueError` or
 not match it.
 
 The `kind` filter takes the kinds of `PureBidsPath.kind` (`"data"`,
-`"companion"`, `"sidecar"`, `"table"`, `"dataset"`, `"other"`); another
-plain value is an error.
+`"companion"`, `"sidecar"`, `"table"`, `"dataset"`, `"other"`) and globs
+of them (`kind="d*"`); another plain value is an error.
 
 The `include`/`exclude` patterns are matched against the relative path
 instead, and a regex there is found anywhere in it (`re.search`) unless
@@ -314,6 +328,31 @@ def _guarded(test: Callable[[object], object], value: object) -> bool:
         return False
 
 
+_GLOB_CHARS = frozenset("*?[")
+
+
+def _is_glob(text: str) -> bool:
+    """Whether a plain string of a name filter is a glob.
+
+    BIDS labels, suffixes, datatypes and extensions are alphanumeric (with
+    dots for an extension), so `*`, `?` and `[` never appear in one.
+    """
+    return not _GLOB_CHARS.isdisjoint(text)
+
+
+class _LabelGlob:
+    """A plain string with glob characters, on a name: `fnmatchcase`."""
+
+    def __init__(self, pattern: str) -> None:
+        self.pattern = pattern
+
+    def __call__(self, label: object) -> bool:
+        return fnmatch.fnmatchcase(str(label), self.pattern)
+
+    def __repr__(self) -> str:
+        return f"_LabelGlob({self.pattern!r})"
+
+
 def _as_condition(value: object) -> Condition | None:
     """Return a filter value as a pattern condition; `None` for another value.
 
@@ -332,8 +371,9 @@ class _LabelMatch:
     A plain value loses its `<key>-` prefix (when `key` is given). An `int`
     (not a `bool`) matches any all-digit label equal to it as a number, on
     any entity. With `index`, a plain string and the label compare by number
-    too; otherwise a string compares as exact text. Conditions and tests
-    see the label as written; a regex must match all of it.
+    too; otherwise a string compares as exact text. A string with `*`, `?`
+    or `[` is a glob (`fnmatchcase`) on the whole label as written. Conditions
+    and tests see the label as written; a regex must match all of it.
 
     `None` among the values is refused: "absent" is `Never`.
     """
@@ -371,6 +411,9 @@ class _LabelMatch:
             item = str(item)
             if key and item.startswith(key + "-"):
                 item = item[len(key) + 1:]
+            if _is_glob(item):
+                self.tests.append(_LabelGlob(item))
+                continue
             self.exact.add(index_value(item) if index else item)
 
     def __call__(self, label: object) -> bool:
@@ -669,7 +712,10 @@ class BidsFilter:
     `sub-001`, `acq=3` matches `acq-003`, and a label such as `1a` never
     matches it. A string matches exactly (`sub="01"` does not match
     `sub-1`), but on an index entity (`run`, `echo`, ...) by number, so
-    `run="1"` matches `run-01`. A regex must match the whole label
+    `run="1"` matches `run-01`. A string with `*`, `?` or `[` is a glob on
+    the whole label (`fnmatch.fnmatchcase`): `sub="0*"`, `suffix="T*w"`,
+    `extension=".nii*"`. BIDS labels are alphanumeric, so this never
+    changes how a valid label matches. A regex must match the whole label
     (`re.fullmatch`): `sub=re.compile("1")` matches `sub-1`, not `sub-10`;
     a `Regex(..., full=False)` is found anywhere in the label. A glob or
     regex on an index entity sees the label as written. Any iterable but a
@@ -706,7 +752,9 @@ class BidsFilter:
     value does not match it. `None` alone is no filter; inside a set it is
     the JSON `null` or the table's `n/a` (`IntendedFor={None}`). `Missing`
     matches a field (or column) that is not there, and `Present` one that
-    is. A glob or a regex matches text only. These are the only filters
+    is. A string is literal text there, even with `*`, `?` or `[` (a
+    Siemens `SequenceName` starts with `*`): a glob is asked with `Glob`,
+    and a glob or a regex matches text only. These are the only filters
     a name alone cannot answer: `matches` returns `None` for them, and
     `select` reads the sidecars or the table.
 
@@ -745,7 +793,8 @@ class BidsFilter:
     kind
         Match the names of a kind of file (see `PureBidsPath.kind`):
         `"data"`, `"companion"`, `"sidecar"`, `"table"`, `"dataset"` or
-        `"other"`. `kind={"data", "companion"}`, `kind=Not("sidecar")`.
+        `"other"`. `kind={"data", "companion"}`, `kind=Not("sidecar")`,
+        `kind="d*"`.
     include, exclude
         Patterns matched against the path relative to the dataset root (a
         string is a glob, a `re.Pattern` a regex; a list is any-of; `Not`
@@ -1631,7 +1680,7 @@ def _check_kinds(value: object) -> None:
     if value is None:
         return
     for item in (value if _is_many(value) else [value]):  # type: ignore
-        if isinstance(item, str) and item not in KINDS:
+        if isinstance(item, str) and item not in KINDS and not _is_glob(item):
             raise ValueError(
                 f"BidsFilter got kind={item!r}: a kind of file is one of "
                 f"{', '.join(map(repr, KINDS))}"

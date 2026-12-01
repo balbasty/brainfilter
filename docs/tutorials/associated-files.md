@@ -247,7 +247,7 @@ subject and dataset. It is an option of the filter, and `with_filter()` and
 
 ```pycon
 >>> from brainfilter import BidsFilter
->>> for path in files(ds.with_filter(BidsFilter(run=1, suffix="bold"), associated=True)):
+>>> for path in files(ds.with_filter(run=1, suffix="bold", associated=True)):
 ...     print(path.relative_to(ds))
 dataset_description.json
 sub-01/func/sub-01_task-rest_bold.json
@@ -267,7 +267,7 @@ added: here the sidecars and companions alone, without the tables and the
 images.
 
 ```pycon
->>> for path in files(ds.with_filter(BidsFilter(run=1, suffix="bold"),
+>>> for path in files(ds.with_filter(run=1, suffix="bold",
 ...                                 associated={"sidecar", "companion"})):
 ...     print(path.relative_to(ds))
 sub-01/func/sub-01_task-rest_bold.json
@@ -283,9 +283,9 @@ phase-difference fieldmap its magnitude images. These go one way: selecting
 the M0 scan does not bring the series.
 
 ```pycon
->>> [path.name for path in files(ds.with_filter(BidsFilter(suffix="asl"), associated={"data"}))]
+>>> [path.name for path in files(ds.with_filter(suffix="asl", associated={"data"}))]
 ['sub-01_asl.nii.gz', 'sub-01_m0scan.nii.gz']
->>> [path.name for path in files(ds.with_filter(BidsFilter(suffix="m0scan"), associated={"data"}))]
+>>> [path.name for path in files(ds.with_filter(suffix="m0scan", associated={"data"}))]
 ['sub-01_m0scan.nii.gz']
 ```
 
