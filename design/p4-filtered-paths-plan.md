@@ -1,6 +1,6 @@
 # P4 (#87): filtered paths, implementation plan
 
-This plan is by Fable (plan scope), based on `claude/feat/88-listing` at 968721b, which is now in `main`.
+Implemented in #97. This plan is by Fable (plan scope), based on `claude/feat/88-listing` at 968721b, which is now in `main`.
 The maintainer accepted it on 2026-11-30, and answered the three questions at the end.
 Spec: §5 of `filter-api-spec.md`.
 

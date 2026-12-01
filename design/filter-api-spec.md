@@ -1,7 +1,26 @@
 # Filter API: specification
 
-Status: **agreed with the maintainer (2026-11-30)**. It supersedes the draft notes of PR #82.
-The issues of the implementation plan (section 8) cite the sections below.
+Status: **implemented** (2026-12-01). It was agreed with the maintainer on 2026-11-30, and supersedes the draft
+notes of PR #82. Later decisions are recorded in place, with their dates.
+
+The phases were tracked in #91:
+
+| phase | PR |
+|---|---|
+| P1 | #92 |
+| P2 | #93 |
+| P3 | #94 |
+| P4 | #97 |
+| P5 | #95 |
+| P6 | #98 |
+| plain-string globs | #99 |
+| P7 (openneurofs) | neuroscales/openneurofs#2 |
+| P8 (brainspresso) | balbasty/brainspresso#66 |
+
+The plan for P4 is `p4-filtered-paths-plan.md`. The plan for P8 is in brainspresso, at
+`docs/design/p8-brainfilter-migration.md`.
+
+The open follow-ups are #100, #96, #90 and #8.
 
 ## 0. Principles
 
