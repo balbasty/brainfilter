@@ -139,7 +139,27 @@ ds.virtual      # bool
 - The filter is left out of equality and hashing. The repr shows it.
 - Names are judged from the dataset root: the nearest ancestor with a `dataset_description.json`,
   else the path where `with_filter` was called.
-- The current `ds.filter(...) -> list` becomes `list(ds.rglob("*"))`.
+- The current `ds.filter(...) -> list` becomes `ds.with_filter(...).rglob("*", type="file")`.
+
+**Listing methods: `type=` and per-call `filter=`** (decided 2026-12-01):
+
+- **`type=`:** `glob` and `rglob` take a keyword-only `type=None | "file" | "dir"`, as in `find -type`.
+  - It works on any `BidsPath`, filtered or not.
+  - Whether an entry is a file or a folder comes from the listing, never from a request per path.
+  - Files held by a `with ds:` block, and files inside a directory recording, count as files.
+  - Symbolic links follow pathlib's `is_file()`/`is_dir()`.
+  - On a filtered path, `type="dir"` follows the cheap folder rule, so a folder may turn out empty.
+  - Recursion comes from the pattern (`**`) or from `rglob`, never from a default.
+  - No `files()`/`dirs()` methods are added.
+- **Per-call `filter=`:** `iterdir`, `glob`, `rglob`, `walk`, `subjects()` and `sessions()` take a keyword-only
+  `filter=`; `copy`/`copy_into` get it in P6.
+  - `p.method(..., filter=g)` is `p.with_filter(g).method(...)`: the path's filter `&` `g`.
+  - Options that `g` sets explicitly override the path's options for that call, without raising a conflict.
+  - `virtual` comes from the path.
+  - Each such call builds a temporary view and does not reuse the path's cache, so for repeated listings,
+    use `with_filter`.
+- **Filter values:** wherever `filter=` is accepted (including `BidsPath(..., filter=)`), it takes a `BidsFilter`, a
+  mapping read as `BidsFilter(**mapping)`, or `None`.
 
 **What the filter affects:**
 
