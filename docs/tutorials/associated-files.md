@@ -233,7 +233,7 @@ names no run.
 
 ```pycon
 >>> def files(filtered):
-...     return sorted((p for p in filtered.rglob("*") if p.is_file()), key=str)
+...     return sorted(filtered.rglob("*", type="file"), key=str)
 >>> for path in files(ds.with_filter(run=1, suffix="bold")):
 ...     print(path.relative_to(ds))
 sub-01/func/sub-01_task-rest_run-1_bold.nii.gz

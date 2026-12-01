@@ -38,7 +38,7 @@ t1w.sidecar["RepetitionTime"]                   # merged sidecars, nearest first
 ds["participants.tsv"]["age"]                   # one typed column of a table
 
 kept = ds.with_filter(sub=1, datatype="anat")  # the dataset, filtered
-[str(p.relative_to(ds)) for p in kept.rglob("*") if p.is_file()]
+[str(p.relative_to(ds)) for p in kept.rglob("*", type="file")]
 
 ds = ds.with_mode("w")                          # opt in to writing
 with ds:                                        # written together on exit

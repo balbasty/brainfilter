@@ -182,11 +182,12 @@ Suppose you want only the T1-weighted images of one subject. The dataset's
 `with_filter()` method takes a description of that selection, and returns
 the dataset seen through it: its listings (`iterdir()`, `glob()`, `rglob()`,
 `walk()`) keep the files whose names match, and the folders that may hold
-some. Nothing is read until a listing is asked for.
+some; `type="file"` keeps the files alone. Nothing is read until a listing
+is asked for.
 
 ```pycon
 >>> selection = ds.with_filter(sub=1, datatype="anat", suffix="T1w")
->>> kept = [p for p in selection.rglob("*") if p.is_file()]
+>>> kept = list(selection.rglob("*", type="file"))
 >>> print(*sorted(p.relative_to(ds).as_posix() for p in kept), sep="\n")
 sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.json
 sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.nii.gz
@@ -206,7 +207,7 @@ session, subject and dataset, and the dataset's description and `README`
 
 ```pycon
 >>> described = selection.with_filter(associated=True)
->>> files = [p for p in described.rglob("*") if p.is_file()]
+>>> files = described.rglob("*", type="file")
 >>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 README
 T1w.json
@@ -237,7 +238,7 @@ anything.
 ```pycon
 >>> from brainfilter import BidsFilter
 >>> t1w_of_01 = BidsFilter(sub=1, datatype="anat", suffix="T1w")
->>> {p for p in ds.with_filter(t1w_of_01).rglob("*") if p.is_file()} == set(kept)
+>>> set(ds.with_filter(t1w_of_01).rglob("*", type="file")) == set(kept)
 True
 >>> t1w_of_01.matches("sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.json")
 True

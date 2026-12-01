@@ -217,7 +217,7 @@ keeps, the subjects' sessions all at once.
 
 ```python
 selected = ds.with_filter(sub="01", suffix="bold")
-[p.name async for p in selected.rglob("*") if await p.is_file()]
+[p.name async for p in selected.rglob("*", type="file")]
 # ['sub-01_task-rest_bold.json', 'sub-01_task-rest_bold.nii.gz']
 ```
 

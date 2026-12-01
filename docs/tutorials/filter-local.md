@@ -33,6 +33,18 @@ Later in the tutorial the helper is dropped, to look at the other files.
 ...                   if p.name.endswith(".nii.gz")), sep="\n")
 ```
 
+A listing also takes the filter for one call, as `filter=`:
+`ds.rglob("*", filter=f)` lists what `ds.with_filter(f).rglob("*")` lists.
+It is handy for a one-off question; each call lists the dataset afresh, so
+for repeated listings keep the path `with_filter` returns.
+
+```pycon
+>>> images(ds.rglob("*", filter=BidsFilter(sub="01", suffix="T2w")))
+sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
+>>> images(ds.with_filter(BidsFilter(sub="01", suffix="T2w")).rglob("*"))
+sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
+```
+
 ## Subjects and sessions
 
 The `sub` and `ses` keywords take a label, or several labels. Several
@@ -287,8 +299,8 @@ nearest sidecar, so the filter matches the sidecars that hold the value as
 well as the recordings they describe:
 
 ```pycon
->>> files = ds.with_filter(sub=2, RepetitionTime=1.5).rglob("*")
->>> print(*sorted(p.relative_to(ds).as_posix() for p in files if p.is_file()), sep="\n")
+>>> files = ds.with_filter(sub=2, RepetitionTime=1.5).rglob("*", type="file")
+>>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 sub-02/ses-1/func/sub-02_ses-1_task-nback_bold.json
 sub-02/ses-1/func/sub-02_ses-1_task-nback_bold.nii.gz
 ```
@@ -400,8 +412,8 @@ holds, and it is listed once. Below, the top-level `task-rest_bold.json` has
 no subject, so neither side matches it.
 
 ```pycon
->>> files = ds.with_filter(BidsFilter(sub=1, task="rest") | BidsFilter(sub=2, task="rest")).rglob("*")
->>> print(*sorted(p.relative_to(ds).as_posix() for p in files if p.is_file()), sep="\n")
+>>> files = ds.with_filter(BidsFilter(sub=1, task="rest") | BidsFilter(sub=2, task="rest")).rglob("*", type="file")
+>>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 sub-01/ses-1/func/sub-01_ses-1_task-rest_bold.nii.gz
 sub-01/ses-1/func/sub-01_ses-1_task-rest_events.tsv
 sub-02/ses-1/func/sub-02_ses-1_task-rest_bold.nii.gz
@@ -434,9 +446,9 @@ JSON files alone.
 
 ```pycon
 >>> no_json = BidsFilter(sub=1, task="nback", exclude="*.json")
->>> sorted(p.name for p in ds.with_filter(no_json).rglob("*") if p.is_file())
+>>> sorted(p.name for p in ds.with_filter(no_json).rglob("*", type="file"))
 ['sub-01_ses-1_task-nback_bold.nii.gz', 'sub-01_ses-1_task-nback_events.tsv']
->>> sorted(p.name for p in ds.with_filter(no_json | BidsFilter(sub=1, extension=".json", task="nback")).rglob("*") if p.is_file())
+>>> sorted(p.name for p in ds.with_filter(no_json | BidsFilter(sub=1, extension=".json", task="nback")).rglob("*", type="file"))
 ['sub-01_ses-1_task-nback_bold.json', 'sub-01_ses-1_task-nback_bold.nii.gz', 'sub-01_ses-1_task-nback_events.tsv']
 ```
 
@@ -454,8 +466,8 @@ default selection to the raw data. Hidden files and folders, such as
 other, and their files are matched on their names as any file is.
 
 ```pycon
->>> files = ds.with_filter(BidsFilter(sub=1, include="derivatives/*", folders="derivatives")).rglob("*")
->>> print(*sorted(p.relative_to(ds).as_posix() for p in files if p.is_file()), sep="\n")
+>>> files = ds.with_filter(BidsFilter(sub=1, include="derivatives/*", folders="derivatives")).rglob("*", type="file")
+>>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 derivatives/fmriprep/sub-01/anat/sub-01_desc-preproc_T1w.nii.gz
 derivatives/fmriprep/sub-01/anat/sub-01_space-MNI152NLin2009cAsym_desc-preproc_T1w.nii.gz
 ```
@@ -507,8 +519,8 @@ only derivatives use, such as `space` and `desc`.
 
 ```pycon
 >>> fmriprep = ds["derivatives"]["fmriprep"]
->>> files = fmriprep.with_filter(sub=1, space="MNI152NLin2009cAsym", desc="preproc").rglob("*")
->>> print(*sorted(p.relative_to(fmriprep).as_posix() for p in files if p.is_file()), sep="\n")
+>>> files = fmriprep.with_filter(sub=1, space="MNI152NLin2009cAsym", desc="preproc").rglob("*", type="file")
+>>> print(*sorted(p.relative_to(fmriprep).as_posix() for p in files), sep="\n")
 sub-01/anat/sub-01_space-MNI152NLin2009cAsym_desc-preproc_T1w.nii.gz
 ```
 
@@ -525,8 +537,8 @@ of the dataset as it matches the images. Here is the complete result for the
 *n*-back recording of one subject.
 
 ```pycon
->>> files = ds.with_filter(BidsFilter(sub=1, task="nback")).rglob("*")
->>> print(*sorted(p.relative_to(ds).as_posix() for p in files if p.is_file()), sep="\n")
+>>> files = ds.with_filter(BidsFilter(sub=1, task="nback")).rglob("*", type="file")
+>>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.json
 sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.nii.gz
 sub-01/ses-1/func/sub-01_ses-1_task-nback_events.tsv
@@ -544,8 +556,8 @@ their sidecars (events tables, `.bval`, the `*_photo.jpg` of a set-up, ...),
 like, and `other` for the rest.
 
 ```pycon
->>> files = ds.with_filter(BidsFilter(sub=1, kind=Not("data"))).rglob("*")
->>> print(*sorted(p.relative_to(ds).as_posix() for p in files if p.is_file()), sep="\n")
+>>> files = ds.with_filter(BidsFilter(sub=1, kind=Not("data"))).rglob("*", type="file")
+>>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-01_T1w.json
 sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_run-02_T1w.json
 sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.json
@@ -553,8 +565,8 @@ sub-01/ses-1/func/sub-01_ses-1_task-nback_events.tsv
 sub-01/ses-1/func/sub-01_ses-1_task-rest_events.tsv
 sub-01/ses-1/sub-01_ses-1_scans.tsv
 sub-01/sub-01_sessions.tsv
->>> files = ds.with_filter(BidsFilter(sub=1, task="nback") | BidsFilter(kind="dataset")).rglob("*")
->>> print(*sorted(p.relative_to(ds).as_posix() for p in files if p.is_file()), sep="\n")
+>>> files = ds.with_filter(BidsFilter(sub=1, task="nback") | BidsFilter(kind="dataset")).rglob("*", type="file")
+>>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 README
 dataset_description.json
 sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.json
@@ -579,8 +591,8 @@ in turn. It is an option of the filter, which `ds.with_filter()` and
 
 ```pycon
 >>> nback = BidsFilter(sub=1, task="nback", kind="data")
->>> files = ds.with_filter(nback, associated=True).rglob("*")
->>> print(*sorted(p.relative_to(ds).as_posix() for p in files if p.is_file()), sep="\n")
+>>> files = ds.with_filter(nback, associated=True).rglob("*", type="file")
+>>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 README
 dataset_description.json
 participants.tsv
@@ -596,8 +608,8 @@ those alone: the sidecars and companions of the image, without the tables and
 the dataset's files.
 
 ```pycon
->>> files = ds.with_filter(nback, associated={"sidecar", "companion"}).rglob("*")
->>> print(*sorted(p.relative_to(ds).as_posix() for p in files if p.is_file()), sep="\n")
+>>> files = ds.with_filter(nback, associated={"sidecar", "companion"}).rglob("*", type="file")
+>>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.json
 sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.nii.gz
 sub-01/ses-1/func/sub-01_ses-1_task-nback_events.tsv
@@ -609,8 +621,8 @@ file, brings the `sessions.tsv` of its subject alone: the `scans.tsv` lists
 recordings, not their events.
 
 ```pycon
->>> files = ds.with_filter(BidsFilter(sub=10, suffix="events"), associated={"table"}).rglob("*")
->>> print(*sorted(p.relative_to(ds).as_posix() for p in files if p.is_file()), sep="\n")
+>>> files = ds.with_filter(BidsFilter(sub=10, suffix="events"), associated={"table"}).rglob("*", type="file")
+>>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 sub-10/ses-1/func/sub-10_ses-1_task-nback_events.tsv
 sub-10/ses-1/func/sub-10_ses-1_task-rest_events.tsv
 sub-10/ses-2/func/sub-10_ses-2_task-nback_events.tsv
@@ -644,9 +656,9 @@ The same call accepts path objects together with the `root` they are under,
 and returns the items it was given. That is the tool of choice when one
 listing serves several filters, as the
 [remote tutorial](filter-remote.md#reuse-one-listing-for-several-filters) shows.
-Two details apply to `select()`: it expects files, so a list that includes
-directories must be reduced with `is_file()` first, and it returns the result
-sorted by relative path.
+Two details apply to `select()`: it expects files, as
+`rglob("*", type="file")` lists them, and it returns the result sorted by
+relative path.
 
 Most filters only look at names, so they work on plain strings. The others
 need something to read. A filter on participants reads `participants.tsv`

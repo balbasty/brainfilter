@@ -353,6 +353,27 @@ was called on, that holds a `dataset_description.json` or is a
 `derivatives/<pipeline>/` folder, else that path itself. A path in an
 optional folder (`code/`, `sourcedata/`, ...) asks for that folder.
 
+`glob()` and `rglob()` take `type="file"` or `type="dir"` to keep the files,
+or the folders, alone, as the listing tells them apart (no request per
+path); `rglob("*", type="file")` lists the files of the selection. A
+symbolic link counts as what it leads to, as `is_file()` and `is_dir()` say:
+a link to a folder is a `"dir"`, a link that leads nowhere neither. Every
+listing (`iterdir()`, `glob()`, `rglob()`, `walk()`, `subjects()`,
+`sessions()`) also takes `filter=`, a `BidsFilter` or a dict of its
+keywords, to select further for that call alone: `p.rglob("*", filter=g)`
+is `p.with_filter(g).rglob("*")`, the options `g` sets overriding the
+path's, and the paths it yields keep the path's own filter. Each such call
+lists the dataset afresh; for repeated listings, use `with_filter`.
+
+```pycon
+>>> [p.relative_to(ds).as_posix() for p in anat.rglob("*", type="dir")]
+['sub-01', 'sub-01/ses-1', 'sub-01/ses-1/anat']
+>>> sorted(p.name for p in anat.rglob("*", type="file", filter={"run": 1}))
+['sub-01_ses-1_acq-mprage_run-01_T1w.json', 'sub-01_ses-1_acq-mprage_run-01_T1w.nii.gz']
+>>> ds.subjects(filter=BidsFilter(participants={"sex": "F"}))
+['01', '10']
+```
+
 What the filter changes depends on `virtual`:
 
 | | `virtual=False` (a selection, the default) | `virtual=True` (a virtual dataset) |

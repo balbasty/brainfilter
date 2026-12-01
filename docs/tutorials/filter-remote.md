@@ -61,7 +61,7 @@ The filter is the same one that would be used on a local disk:
 
 ```pycon
 >>> f = BidsFilter(sub=[1, 2, 3], datatype="anat", suffix="T1w")
->>> kept = [p for p in ds.with_filter(f).rglob("*") if p.pathinfo.is_file()]
+>>> kept = list(ds.with_filter(f).rglob("*", type="file"))
 >>> print(*sorted(p.relative_to(ds).as_posix() for p in kept), sep="\n")
 sub-01/anat/sub-01_T1w.nii.gz
 sub-02/anat/sub-02_T1w.nii.gz
@@ -71,8 +71,8 @@ sub-03/anat/sub-03_T1w.nii.gz
 `ds.with_filter(f)` is the dataset seen through the filter, and its
 `rglob("*")` listed it folder by folder and applied the filter to the names
 it found, and no file was opened to do so. It yields the files the filter
-selects and the folders that may hold some, which `pathinfo` tells apart
-from what the listing said, without a request. It did not even list
+selects and the folders that may hold some; `type="file"` keeps the files,
+told apart from the folders by what the listing said, without a request. It did not even list
 the folders of the other subjects, since no file below them could match
 (`f.could_match("sub-04")` is `False`), nor the datatype folders other than
 `anat`. A folder below which nothing more can be ruled out (with `sub=`
@@ -121,7 +121,7 @@ any other BIDS tool (add `dataset_description.json` to the selection, with
 ...     target = out / path.relative_to(ds).as_posix()
 ...     target.parent.mkdir(parents=True, exist_ok=True)
 ...     _ = path.copy(target)
->>> print(*sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()), sep="\n")
+>>> print(*sorted(p.relative_to(out).as_posix() for p in BidsPath(out).rglob("*", type="file")), sep="\n")
 sub-01/anat/sub-01_T1w.nii.gz
 sub-02/anat/sub-02_T1w.nii.gz
 sub-03/anat/sub-03_T1w.nii.gz
@@ -146,7 +146,7 @@ paths do not have to be converted to strings first.
 
 ```pycon
 >>> everything = ds.with_filter(BidsFilter())
->>> files = [p for p in everything.rglob("*") if p.pathinfo.is_file()]
+>>> files = list(everything.rglob("*", type="file"))
 >>> len(files)
 133
 >>> len(BidsFilter(datatype="anat").select(files, root=ds))
@@ -184,7 +184,7 @@ practical on a dataset with hundreds of thousands.
 Two habits keep it that way. Avoid loops that call `exists()`, `is_file()` or
 `stat()` on one path after another when the paths came from a listing (their
 `pathinfo` answers from it), and prefer one filtered listing,
-`ds.with_filter(f).rglob("*")`, to ask about the whole tree. When a dataset
+`ds.with_filter(f).rglob("*", type="file")`, to ask about the whole tree. When a dataset
 is large and deeply nested, the asynchronous interface lists the folders of
 each level concurrently:
 
@@ -196,7 +196,7 @@ from brainfilter import AsyncBidsPath, BidsFilter
 async def main():
     ds = AsyncBidsPath("s3://openneuro.org/ds000001", storage_options={"anon": True})
     selected = ds.with_filter(BidsFilter(sub=[1, 2, 3], datatype="anat"))
-    return [p async for p in selected.rglob("*") if await p.pathinfo.is_file()]
+    return [p async for p in selected.rglob("*", type="file")]
 
 
 kept = asyncio.run(main())
