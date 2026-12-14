@@ -305,5 +305,5 @@ The rules that decide which sidecars apply to a file are written down in
 of this in [Paths and storage backends](../concepts/paths-and-backends.md).
 To keep only part of a dataset, see
 [Filtering a local dataset](filter-local.md). The reference for the classes on
-this page is in [`BidsPath`](../api/paths.md#brainfilter.BidsPath) and
+this page is in [`BidsPath`](../api/bidspath.md#brainfilter.BidsPath) and
 [`Table`](../api/tables.md#brainfilter.Table).

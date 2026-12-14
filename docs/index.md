@@ -55,4 +55,4 @@ first filter. The tutorials cover the common tasks in depth:
 [editing a dataset safely](tutorials/edit-dataset.md) and
 [using the asynchronous interface](tutorials/async.md). The
 [Concepts](concepts/inheritance.md) section explains the ideas behind them, and
-the [API reference](api/paths.md) documents every public name.
+the [API reference](api/bidspath.md) documents every public name.

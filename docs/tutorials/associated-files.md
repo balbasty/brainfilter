@@ -521,7 +521,7 @@ ordinary path, so its own metadata is a `sidecar` away.
 
 ## In async code
 
-On an [`AsyncBidsPath`](../api/paths.md#brainfilter.AsyncBidsPath) all of
+On an [`AsyncBidsPath`](../api/asyncbidspath.md#brainfilter.AsyncBidsPath) all of
 these need I/O, so all of them are awaited, in the same way as `sidecars`:
 the two properties, `companion`, and the shortcuts.
 
@@ -542,4 +542,4 @@ The rules that decide what applies to a file are written down in
 data file with its sidecars and companions in
 [Filtering a local dataset](filter-local.md). The reference for these
 properties and for `companion` is
-[`BidsPath`](../api/paths.md#brainfilter.BidsPath).
+[`BidsPath`](../api/bidspath.md#brainfilter.BidsPath).

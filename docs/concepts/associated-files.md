@@ -17,7 +17,7 @@ files come along with which, and why.
   matches;
 - `True`: files of every kind but `other` are added;
 - a kind, or a set of kinds, among those of
-  [`PureBidsPath.kind`](../api/paths.md#brainfilter.PureBidsPath): `"data"`,
+  [`PureBidsPath.kind`](../api/purebidspath.md#brainfilter.PureBidsPath): `"data"`,
   `"companion"`, `"sidecar"`, `"table"` and `"dataset"`. Only files of those
   kinds are added.
 

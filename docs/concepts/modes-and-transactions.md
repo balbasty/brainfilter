@@ -448,4 +448,4 @@ when that matters.
 The tutorial [Editing a dataset safely](../tutorials/edit-dataset.md) uses these
 rules on a concrete task, and [Async access](../tutorials/async.md) shows the
 same blocks with coroutines. The classes are documented under
-[Transactions and errors](../api/transactions.md) and [Paths](../api/paths.md).
+[Transactions and errors](../api/transactions.md) and [BidsPath](../api/bidspath.md).
