@@ -7,6 +7,8 @@ and asynchronously (natively, and in a worker thread). A walk prunes with
 `could_match` at every level, and lists a folder in one `find` once
 nothing below it can be ruled out.
 """
+from __future__ import annotations
+
 import sys
 
 import pytest

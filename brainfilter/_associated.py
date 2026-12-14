@@ -29,8 +29,8 @@ requests).
 from __future__ import annotations
 
 import posixpath
-from collections.abc import Generator, Iterable
-from typing import Any, TypeVar
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from brainfilter._names import (
     COMPANION_SUFFIXES,
@@ -66,8 +66,11 @@ _FMAP = "fmap"
 # A path of either family (sync or async).
 _P = TypeVar("_P")
 
-# A search: yields `(kind, path)` requests, is sent their answers.
-_Search = Generator[tuple[str, Any], Any, Any]
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    # A search: yields `(kind, path)` requests, is sent their answers.
+    _Search = Generator[tuple[str, Any], Any, Any]
 
 
 def _list(directory: _P, kind: str = "list") -> _Search:
