@@ -3,6 +3,7 @@ import pathlib
 import pytest
 
 from brainfilter import bidspath as B
+from brainfilter import filetypes as T
 from brainfilter._names import format_name, parse_name
 from brainfilter.bidspath import (
     BidsEntities,
@@ -10,6 +11,11 @@ from brainfilter.bidspath import (
     BidsPath,
     PureBidsPath,
 )
+
+
+def _family_class(name):
+    """A class of a path family: its root (`bidspath`) or a file type."""
+    return getattr(T, name, None) or getattr(B, name)
 
 # -- parsing -------------------------------------------------------------------
 
@@ -304,19 +310,19 @@ def no_local_io(monkeypatch):
 @pytest.mark.parametrize("rel,kind", DISPATCH.items())
 def test_dispatch_pure(rel, kind):
     p = PureBidsPath(f"ds/{rel}")
-    assert type(p) is getattr(B, f"PureBids{kind}")
+    assert type(p) is _family_class(f"PureBids{kind}")
     remote = PureBidsPath(f"s3://bucket/ds/{rel}")
-    assert type(remote) is getattr(B, f"PureBids{kind}")
+    assert type(remote) is _family_class(f"PureBids{kind}")
 
 
 @pytest.mark.parametrize("rel,kind", DISPATCH.items())
 def test_dispatch_nonexistent_local(tmp_path, no_local_io, rel, kind):
     p = BidsPath(str(tmp_path / "missing" / rel))
-    assert type(p) is getattr(B, f"Bids{kind}")
+    assert type(p) is _family_class(f"Bids{kind}")
     assert isinstance(p, BidsPath)
     # also when the path is derived rather than constructed
     q = BidsPath(str(tmp_path / "missing")) / rel
-    assert type(q) is getattr(B, f"Bids{kind}")
+    assert type(q) is _family_class(f"Bids{kind}")
 
 
 @pytest.fixture
@@ -341,8 +347,8 @@ def test_dispatch_memory(memory_root, monkeypatch, rel, kind):
     for name in ("info", "ls", "exists", "isdir", "isfile"):
         monkeypatch.setattr(MemoryFileSystem, name, boom)
     p = BidsPath(f"{memory_root}/{rel}")
-    assert type(p) is getattr(B, f"Bids{kind}")
-    assert type(BidsPath(memory_root) / rel) is getattr(B, f"Bids{kind}")
+    assert type(p) is _family_class(f"Bids{kind}")
+    assert type(BidsPath(memory_root) / rel) is _family_class(f"Bids{kind}")
 
 
 def test_memory_listing_dispatches(memory_root):
@@ -351,10 +357,10 @@ def test_memory_listing_dispatches(memory_root):
     (root / "sub-01" / "anat").mkdir(parents=True)
     (root / "sub-01" / "anat" / "sub-01_T1w.json").write_text("{}")
     kinds = {p.name: type(p) for p in root.iterdir()}
-    assert kinds["participants.tsv"] is B.BidsParticipantsFile
+    assert kinds["participants.tsv"] is T.BidsParticipantsFile
     assert kinds["sub-01"] is BidsPath
     sidecar = next((root / "sub-01" / "anat").iterdir())
-    assert type(sidecar) is B.BidsSidecarFile
+    assert type(sidecar) is T.BidsSidecarFile
     assert sidecar.subject == "01" and sidecar.datatype == "anat"
     moved = sidecar.with_subject("02")
     assert str(moved) == f"{memory_root}/sub-02/anat/sub-02_T1w.json"
@@ -363,10 +369,10 @@ def test_memory_listing_dispatches(memory_root):
 
 def test_explicit_class():
     # a specialised class is honoured, and refined when the name calls for it
-    assert type(B.BidsTSVFile("ds/participants.tsv")) is B.BidsParticipantsFile
-    assert type(B.BidsTSVFile("ds/notes.json")) is B.BidsTSVFile
+    assert type(T.BidsTSVFile("ds/participants.tsv")) is T.BidsParticipantsFile
+    assert type(T.BidsTSVFile("ds/notes.json")) is T.BidsTSVFile
     # but a derived path is dispatched on its own name
-    assert type(B.BidsTSVFile("ds/notes.json").parent) is BidsPath
+    assert type(T.BidsTSVFile("ds/notes.json").parent) is BidsPath
 
 
 # -- derived paths -------------------------------------------------------------
@@ -379,26 +385,26 @@ def test_derived_paths_reparse():
     assert parent.name == "anat" and parent.entities == {}
     assert parent.session == "1"
     child = parent / "sub-01_ses-1_T2w.json"
-    assert type(child) is B.BidsSidecarFile
+    assert type(child) is T.BidsSidecarFile
     assert child.suffix == "T2w" and child.datatype == "anat"
     renamed = child.with_name("sub-01_ses-1_scans.tsv")
-    assert type(renamed) is B.BidsScansFile
+    assert type(renamed) is T.BidsScansFile
     assert renamed.entities == {"sub": "01", "ses": "1"}
     assert type(renamed.joinpath("x")) is BidsPath
     assert all(type(q) is BidsPath for q in p.parents)
     assert type(BidsPath("ds") / "dataset_description.json") is (
-        B.BidsDatasetDescriptionFile
+        T.BidsDatasetDescriptionFile
     )
-    assert type(p.with_suffix("scans").with_extension(".tsv")) is B.BidsScansFile
+    assert type(p.with_suffix("scans").with_extension(".tsv")) is T.BidsScansFile
 
 
 def test_derived_pure_paths_reparse():
     p = PureBidsPath("s3://bucket/ds/phenotype/NEO_FFI.tsv")
-    assert type(p) is B.PureBidsPhenotypeFile
+    assert type(p) is T.PureBidsPhenotypeFile
     assert type(p.parent) is PureBidsPath
-    assert type(p.with_extension(".json")) is B.PureBidsPhenotypeSidecarFile
+    assert type(p.with_extension(".json")) is T.PureBidsPhenotypeSidecarFile
     assert type(p.parent.parent / "participants.json") is (
-        B.PureBidsParticipantsSidecarFile
+        T.PureBidsParticipantsSidecarFile
     )
 
 

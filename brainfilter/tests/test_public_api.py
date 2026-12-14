@@ -58,12 +58,23 @@ def test_top_level_names_are_the_submodules_own():
 
 
 def test_specialised_classes_stay_in_their_submodule():
-    from brainfilter.bidspath import BidsJSONFile, BidsParticipantsFile  # noqa: F401
+    from brainfilter.filetypes import BidsJSONFile, BidsParticipantsFile  # noqa: F401
 
     for name in ("BidsJSONFile", "BidsParticipantsFile", "TreeMixin", "Edit",
                  "AsyncEdit", "DATATYPES"):
         assert name not in brainfilter.__all__
         assert not hasattr(brainfilter, name)
+
+
+def test_file_types_are_registered_with_their_root():
+    from brainfilter import bidspath, filetypes
+
+    for name in filetypes.__all__:
+        cls = getattr(filetypes, name)
+        assert not hasattr(bidspath, name)
+        assert cls in cls._root._builtin
+    assert type(brainfilter.BidsPath("ds/participants.tsv")) \
+        is filetypes.BidsParticipantsFile
 
 
 def test_no_optional_dependency_at_import():

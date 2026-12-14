@@ -511,7 +511,7 @@ def test_fieldmaps_see_a_transaction(tmp_path):
 def test_fieldmaps_list_and_read_once(memory_ds, monkeypatch):
     from fsspec.implementations.memory import MemoryFileSystem
 
-    from brainfilter.bidspath import BidsJSONFile
+    from brainfilter.filetypes import BidsJSONFile
 
     listed, read = [], []
     ls, as_dict = MemoryFileSystem.ls, BidsJSONFile.as_dict

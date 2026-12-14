@@ -5,6 +5,7 @@ from collections import ChainMap
 import pytest
 
 from brainfilter import bidspath as B
+from brainfilter import filetypes as T
 from brainfilter.bidspath import AsyncBidsPath, BidsPath
 from brainfilter.tests.test_bidspath import DISPATCH
 from brainfilter.tests.test_tree import (
@@ -18,6 +19,11 @@ from brainfilter.tests.test_tree import (
     _populate,
     _populate_loose,
 )
+
+
+def _family_class(name):
+    """A class of a path family: its root (`bidspath`) or a file type."""
+    return getattr(T, name, None) or getattr(B, name)
 
 pytestmark = pytest.mark.anyio
 
@@ -58,16 +64,16 @@ def ds(request):
 @pytest.mark.parametrize("rel,kind", DISPATCH.items())
 def test_dispatch(rel, kind):
     p = AsyncBidsPath(f"ds/{rel}")
-    assert type(p) is getattr(B, f"AsyncBids{kind}")
-    assert type(AsyncBidsPath("ds") / rel) is getattr(B, f"AsyncBids{kind}")
+    assert type(p) is _family_class(f"AsyncBids{kind}")
+    assert type(AsyncBidsPath("ds") / rel) is _family_class(f"AsyncBids{kind}")
 
 
 @pytest.mark.parametrize("rel,kind", DISPATCH.items())
 def test_dispatch_native_async(async_memory, rel, kind):
     p = AsyncBidsPath(f"memory://ds/{rel}")
     assert type(p.wrapped).__name__ == "AsyncFSPath"
-    assert type(p) is getattr(B, f"AsyncBids{kind}")
-    assert type(AsyncBidsPath("memory://ds") / rel) is getattr(B, f"AsyncBids{kind}")
+    assert type(p) is _family_class(f"AsyncBids{kind}")
+    assert type(AsyncBidsPath("memory://ds") / rel) is _family_class(f"AsyncBids{kind}")
 
 
 def test_unknown_name_is_untyped():
@@ -87,7 +93,7 @@ def test_lexical_surface_is_shared():
     assert type(moved) is AsyncBidsPath
     assert (moved).as_posix() == "ds/sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz"
     assert type(p.with_suffix("scans").with_extension(".tsv")) is (
-        B.AsyncBidsScansFile
+        T.AsyncBidsScansFile
     )
     assert p == BidsPath(str(p))
 
@@ -101,9 +107,9 @@ async def test_navigation(ds):
     assert anat.datatype is None and anat.subject == "01"
     t1w = await anat.child("sub-01_ses-1_acq-mp_T1w.nii.gz")
     assert t1w == ds / T1W
-    assert type(await ds.child("participants.tsv")) is B.AsyncBidsParticipantsFile
+    assert type(await ds.child("participants.tsv")) is T.AsyncBidsParticipantsFile
     assert type(await ds.child("dataset_description.json")) is (
-        B.AsyncBidsDatasetDescriptionFile
+        T.AsyncBidsDatasetDescriptionFile
     )
 
 
@@ -155,7 +161,7 @@ async def test_read_only(ds):
 
 async def test_json_reads_as_mapping(ds):
     sidecar = await ds.child("T1w.json")
-    assert isinstance(sidecar, B.AsyncBidsJSONFile)
+    assert isinstance(sidecar, T.AsyncBidsJSONFile)
     assert await sidecar.as_dict() == FILES["T1w.json"]
     assert type(await sidecar.as_dict()) is dict
     assert await sidecar.get("MagneticFieldStrength") == 3
@@ -244,7 +250,7 @@ async def test_sidecars_nearest_first(ds):
         "sub-01_T1w.json",                # subject
         "T1w.json",                       # dataset root
     ]
-    assert all(isinstance(s, B.AsyncBidsSidecarFile) for s in sidecars)
+    assert all(isinstance(s, T.AsyncBidsSidecarFile) for s in sidecars)
 
 
 async def test_sidecar_chainmap(ds):
