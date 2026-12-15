@@ -159,16 +159,16 @@ ds/sub-01/ses-1/anat/sub-01_ses-1_T1w.json
 ```
 
 `with_entities()` sets any entity. Keywords or a dictionary give the values,
-and a value of `None` removes an entity. By default the entities you pass
-replace all the existing ones; with `keep_existing=True`, they are added to the
-name, and the result is put in the canonical BIDS order.
+and a value of `None` removes an entity. The name keeps its other entities,
+and the result is put in the canonical BIDS order. With `keep_existing=False`,
+the entities you pass replace all the existing ones, in the order you give.
 
 ```pycon
->>> print(p.with_entities(acq="mprage", keep_existing=True))
+>>> print(p.with_entities(acq="mprage"))
 ds/sub-01/ses-1/anat/sub-01_ses-1_acq-mprage_T1w.nii.gz
->>> print(p.with_entities(ses=None, keep_existing=True))
+>>> print(p.with_entities(ses=None))
 ds/sub-01/ses-1/anat/sub-01_T1w.nii.gz
->>> print(p.with_entities({"sub": "01", "run": 2}))
+>>> print(p.with_entities({"sub": "01", "run": 2}, keep_existing=False))
 ds/sub-01/ses-1/anat/sub-01_run-2_T1w.nii.gz
 ```
 
