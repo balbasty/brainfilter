@@ -25,7 +25,7 @@ nav = [
       {"BidsPath" = "api/bidspath.md"},
       {"AsyncBidsPath" = "api/asyncbidspath.md"},
       {"PureBidsPath" = "api/purebidspath.md"},
-      {"File and folder types" = "api/filetypes.md"},
+      {"BIDS types" = "api/filetypes.md"},
       {"BIDS names" = "api/names.md"},
     ]},
     {"Filtering" = "api/filtering.md"},

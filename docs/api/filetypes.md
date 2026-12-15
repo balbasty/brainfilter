@@ -1,4 +1,4 @@
-# File and folder types
+# BIDS types
 
 ::: brainfilter.filetypes
     options:
