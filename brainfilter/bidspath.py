@@ -716,10 +716,15 @@ class BidsPathMixin:
         entity goes at the top of the dataset, a sessions table in the
         subject directory and a scans table in the session directory.
 
-        Some suffixes (`events`, `physio`, `channels`, ...) belong to several
-        datatypes. Name the datatype in front of the file name
+        Some suffixes (`events`, `physio`, `channels`, `dseg`, ...) belong
+        to several datatypes. Name the datatype in front of the file name
         (`dataset // "func/sub-01_task-rest_events.tsv"`), or start from a
-        datatype directory (`dataset / "sub-01" / "func" // name`).
+        datatype directory (`dataset / "sub-01" / "func" // name`). The
+        suffixes known are those of raw and derivative datasets in the BIDS
+        schema, and a few of BIDS Extension Proposals (`xfm`, `boldref`,
+        surfaces; see `brainfilter._names.SUFFIX_DATATYPES`). A name with
+        another suffix is placed in the datatype directory named, or the
+        one the path on the left is in, and gets the family's root class.
 
         The path on the left is the dataset, or a directory on the way to
         the file's place (`sub-01`, `sub-01/ses-1`, `sub-01/ses-1/anat`);
@@ -840,17 +845,21 @@ class BidsPathMixin:
         if target and target[-1][0] == "datatype":
             here = have[-1][1] if len(have) == len(target) else None
             allowed = SUFFIX_DATATYPES.get(suffix)
-            if allowed is None:
-                raise BidsNameError(
-                    f"cannot place {name!r}: BIDS defines no datatype for "
-                    f"the suffix {suffix!r}; {hint}"
-                )
             if given is not None and here is not None and given != here:
                 raise BidsNameError(
                     f"cannot place {text!r} in {str(self)!r}: it is already "
                     f"in the {here!r} directory; write `path // {name!r}`"
                 )
             chosen = given or here
+            if allowed is None:
+                # A suffix of no table: in the datatype directory given.
+                if chosen is None:
+                    raise BidsNameError(
+                        f"cannot place {name!r}: the datatype directory of "
+                        f"the suffix {suffix!r} is not known; name it in "
+                        f"front (`path // \"<datatype>/{name}\"`), or {hint}"
+                    )
+                allowed = frozenset({chosen})
             if chosen is None:
                 if len(allowed) > 1:
                     options = ", ".join(sorted(allowed))

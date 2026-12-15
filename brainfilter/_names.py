@@ -19,13 +19,13 @@ DATATYPES = frozenset({
     "ieeg", "pet", "micr", "nirs", "motion", "mrs",
 })
 
-# The datatype directories each data and metadata suffix may be in: every
-# `suffixes`/`datatypes` pair of `rules.files.raw` in the official BIDS 1.11.2
-# schema (`schema.json` of bidsschematools 2.0.1), merged per suffix. A suffix
-# with several datatypes (`events`, `physio`, `channels`, ...) cannot be
-# placed from the name alone. The subject and session tables (`sessions`,
-# `scans`) are in no datatype directory; see `TABLE_LEVELS`.
-SUFFIX_DATATYPES: dict[str, frozenset[str]] = {
+# The datatype directories each data and metadata suffix of a raw dataset may
+# be in: every `suffixes`/`datatypes` pair of `rules.files.raw` in the official
+# BIDS 1.11.2 schema (`schema.json` of bidsschematools 2.0.1), merged per
+# suffix. A suffix with several datatypes (`events`, `physio`, `channels`,
+# ...) cannot be placed from the name alone. The subject and session tables
+# (`sessions`, `scans`) are in no datatype directory; see `TABLE_LEVELS`.
+RAW_SUFFIX_DATATYPES: dict[str, frozenset[str]] = {
     "2PE": frozenset({"micr"}),
     "ADC": frozenset({"dwi"}),
     "angio": frozenset({"anat"}),
@@ -149,6 +149,61 @@ SUFFIX_DATATYPES: dict[str, frozenset[str]] = {
     "VFA": frozenset({"anat"}),
     "XPCT": frozenset({"micr"}),
 }
+
+# The suffixes that only derivative datasets have, and their datatype
+# directories: the pairs of `rules.files.deriv` of the same schema whose
+# suffix is not in `RAW_SUFFIX_DATATYPES` (the other derivative files have
+# the suffixes of raw ones: a preprocessed `bold`, a `T1map`).
+DERIVATIVE_SUFFIX_DATATYPES: dict[str, frozenset[str]] = {
+    "dseg": frozenset({"anat", "dwi", "func"}),
+    "mask": frozenset({"anat", "dwi", "func"}),
+    "probseg": frozenset({"anat", "dwi", "func"}),
+}
+
+# Suffixes that BIDS Extension Proposals define, and preprocessing pipelines
+# write, but that the official schema does not have yet: those of the
+# structural and functional derivatives (BEP 011, BEP 012) as fMRIPrep and
+# sMRIPrep write them (transforms, surfaces and their shape maps, the BOLD
+# reference and the confound time series), and the diffusion reference of
+# QSIPrep (BEP 016). A suffix here that BIDS adopts moves to the tables above.
+BEP_SUFFIX_DATATYPES: dict[str, frozenset[str]] = {
+    # Transforms (`from-T1w_to-MNI152NLin2009cAsym_mode-image_xfm.h5`).
+    "xfm": frozenset({"anat", "func", "dwi"}),
+    # Surfaces (`hemi-L_white.surf.gii`) and their shape maps
+    # (`hemi-L_thickness.shape.gii`).
+    "white": frozenset({"anat"}),
+    "pial": frozenset({"anat"}),
+    "midthickness": frozenset({"anat"}),
+    "inflated": frozenset({"anat"}),
+    "sphere": frozenset({"anat"}),
+    "thickness": frozenset({"anat"}),
+    "curv": frozenset({"anat"}),
+    "sulc": frozenset({"anat"}),
+    # Functional references and confounds (`desc-confounds_timeseries.tsv`;
+    # `_regressors.tsv` before fMRIPrep 1.4).
+    "boldref": frozenset({"func"}),
+    "timeseries": frozenset({"func"}),
+    "regressors": frozenset({"func"}),
+    # Diffusion references.
+    "dwiref": frozenset({"dwi"}),
+}
+
+
+def _merged(*tables: dict[str, frozenset[str]]) -> dict[str, frozenset[str]]:
+    """Merge suffix tables: a suffix may be in the datatypes of each."""
+    merged: dict[str, frozenset[str]] = {}
+    for table in tables:
+        for suffix, datatypes in table.items():
+            merged[suffix] = merged.get(suffix, frozenset()) | datatypes
+    return merged
+
+
+# Every suffix `//` knows the datatype directories of: raw, derivative and
+# proposed. A name with another suffix is placed only in a datatype directory
+# that is given (see `BidsPathMixin.__floordiv__`).
+SUFFIX_DATATYPES: dict[str, frozenset[str]] = _merged(
+    RAW_SUFFIX_DATATYPES, DERIVATIVE_SUFFIX_DATATYPES, BEP_SUFFIX_DATATYPES,
+)
 
 # The level of the subject and session tables (`rules.files.common.tables`
 # of the official BIDS 1.11.2 schema): `sub-<label>_sessions.tsv` in the
