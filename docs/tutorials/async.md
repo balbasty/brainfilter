@@ -3,7 +3,7 @@
 A dataset on a remote store is mostly waiting. Listing a bucket, reading a
 sidecar and writing a table are each a network round trip, and a loop that does
 them one after the other spends nearly all of its time idle. `AsyncBidsPath` is
-the same path as [`BidsPath`](../api/paths.md#brainfilter.BidsPath), with the same classes, the same
+the same path as [`BidsPath`](../api/bidspath.md#brainfilter.BidsPath), with the same classes, the same
 modes and the same transactions, whose I/O is awaited, so that many such
 operations can be in flight at once.
 
@@ -251,5 +251,5 @@ large tree. For a single file, a short script or a notebook cell, the
 synchronous `BidsPath` is simpler and just as fast. The two share one surface and
 compare equal when they point at the same location, so you can move a piece of
 code from one to the other when its needs change. The reference entries are
-[`AsyncBidsPath`](../api/paths.md#brainfilter.AsyncBidsPath) and
+[`AsyncBidsPath`](../api/asyncbidspath.md#brainfilter.AsyncBidsPath) and
 [`AsyncTransaction`](../api/transactions.md#brainfilter.AsyncTransaction).

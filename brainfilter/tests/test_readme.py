@@ -10,6 +10,8 @@ built by `README_DATASET` below (the one setup the examples need) and holds
 only what they read. The full guide lives on the documentation site; the
 list of operations a read-only path refuses is checked on its modes page.
 """
+from __future__ import annotations
+
 import ast
 import asyncio
 import importlib.metadata

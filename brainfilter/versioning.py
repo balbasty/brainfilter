@@ -27,6 +27,8 @@ share one hash, so comparing with strings would break sets and dicts.
 Convert first: `Version("1.0") == Version("1.0.0")`. This matches
 `packaging.version.Version`.
 """
+from __future__ import annotations
+
 import re
 from functools import total_ordering
 

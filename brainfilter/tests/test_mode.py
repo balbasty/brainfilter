@@ -7,7 +7,7 @@ import pytest
 from bagof.paths import AsyncPath, Path
 
 from brainfilter import AsyncBidsPath, BidsFilter, BidsPath, PureBidsPath, ReadOnlyError
-from brainfilter import bidspath as B
+from brainfilter import filetypes as T
 from brainfilter.tests.conftest import awalk, walk
 from brainfilter.tests.test_filter import LISTING, _make
 from brainfilter.tests.test_tree import T1W, _populate
@@ -134,7 +134,7 @@ def test_listed_paths_inherit_the_mode(local_ds, mode):
     ]
     assert len(listed) > 20
     assert {p.mode for p in listed} == {mode}
-    assert type(ds["participants.tsv"]) is B.BidsParticipantsFile
+    assert type(ds["participants.tsv"]) is T.BidsParticipantsFile
 
 
 @pytest.mark.anyio

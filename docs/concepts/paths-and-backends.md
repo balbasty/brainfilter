@@ -14,9 +14,9 @@ to do with storage.
 
 | Class | Touches storage | Use it for |
 |---|---|---|
-| [`PureBidsPath`](../api/paths.md#brainfilter.PureBidsPath) | never | working with names: building, parsing and editing paths |
-| [`BidsPath`](../api/paths.md#brainfilter.BidsPath) | yes, synchronously | reading a dataset, listing it, and (opt in) writing |
-| [`AsyncBidsPath`](../api/paths.md#brainfilter.AsyncBidsPath) | yes, with `await` | the same, when you want to overlap many remote requests |
+| [`PureBidsPath`](../api/purebidspath.md#brainfilter.PureBidsPath) | never | working with names: building, parsing and editing paths |
+| [`BidsPath`](../api/bidspath.md#brainfilter.BidsPath) | yes, synchronously | reading a dataset, listing it, and (opt in) writing |
+| [`AsyncBidsPath`](../api/asyncbidspath.md#brainfilter.AsyncBidsPath) | yes, with `await` | the same, when you want to overlap many remote requests |
 
 All three are built on the path classes of
 [bagof-paths](https://github.com/bagofseeds/bagof-paths), which give every
@@ -493,6 +493,6 @@ they never wait for anything.
 to read the content of a dataset, and
 [Sidecar inheritance](inheritance.md) explains the rules that connect a file to
 its sidecars. The full list of members is in the reference for
-[`BidsPath`](../api/paths.md#brainfilter.BidsPath),
-[`PureBidsPath`](../api/paths.md#brainfilter.PureBidsPath) and
-[`AsyncBidsPath`](../api/paths.md#brainfilter.AsyncBidsPath).
+[`BidsPath`](../api/bidspath.md#brainfilter.BidsPath),
+[`PureBidsPath`](../api/purebidspath.md#brainfilter.PureBidsPath) and
+[`AsyncBidsPath`](../api/asyncbidspath.md#brainfilter.AsyncBidsPath).

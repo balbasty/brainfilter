@@ -490,6 +490,6 @@ explains how the mode travels with a path, which operations a read-only path
 refuses, and what the atomicity guarantees do and do not cover, in particular
 across processes. If your dataset lives in a bucket and you have many files to
 edit, [Async access](async.md) shows the same edits with coroutines. The
-reference for the classes used here is under [`BidsPath`](../api/paths.md#brainfilter.BidsPath),
+reference for the classes used here is under [`BidsPath`](../api/bidspath.md#brainfilter.BidsPath),
 [`Transaction`](../api/transactions.md#brainfilter.Transaction) and
 [`TransactionError`](../api/transactions.md#brainfilter.TransactionError).

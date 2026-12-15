@@ -12,7 +12,7 @@ import pytest
 
 from brainfilter import AsyncBidsPath, BidsFilter, BidsPath, Not, PureBidsPath
 from brainfilter._family import in_family
-from brainfilter.bidspath import (
+from brainfilter.filetypes import (
     AsyncBidsParticipantsFile,
     BidsParticipantsFile,
     BidsSidecarFile,

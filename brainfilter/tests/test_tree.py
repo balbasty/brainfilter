@@ -4,6 +4,7 @@ from collections import ChainMap
 import pytest
 
 from brainfilter import bidspath as B
+from brainfilter import filetypes as T
 from brainfilter._names import applies_to
 from brainfilter.bidspath import BidsPath
 
@@ -83,8 +84,8 @@ def test_navigation(ds):
     assert anat.datatype is None and anat.subject == "01"
     t1w = anat["sub-01_ses-1_acq-mp_T1w.nii.gz"]
     assert t1w == ds / T1W
-    assert type(ds["participants.tsv"]) is B.BidsParticipantsFile
-    assert type(ds["dataset_description.json"]) is B.BidsDatasetDescriptionFile
+    assert type(ds["participants.tsv"]) is T.BidsParticipantsFile
+    assert type(ds["dataset_description.json"]) is T.BidsDatasetDescriptionFile
 
 
 def test_keys_and_iteration(ds):
@@ -130,7 +131,7 @@ def test_read_only(ds):
 
 def test_json_reads_as_mapping(ds):
     sidecar = ds["T1w.json"]
-    assert isinstance(sidecar, B.BidsJSONFile)
+    assert isinstance(sidecar, T.BidsJSONFile)
     assert sidecar.as_dict() == FILES["T1w.json"]
     assert type(sidecar.as_dict()) is dict
     assert sidecar["MagneticFieldStrength"] == 3

@@ -8,6 +8,12 @@ import pytest
 
 from brainfilter import AsyncBidsPath, BidsPath, PureBidsPath
 from brainfilter import bidspath as B
+from brainfilter import filetypes as T
+
+
+def _family_class(name):
+    """A class of a path family: its root (`bidspath`) or a file type."""
+    return getattr(T, name, None) or getattr(B, name)
 
 FUNC = "sub-01/func/sub-01_"
 DWI_DIR = "sub-01/dwi/sub-01_"
@@ -415,7 +421,7 @@ def test_companion_sees_a_transaction(tmp_path):
 def test_dispatch(rel, kind):
     for family, cls in (("Bids", BidsPath), ("PureBids", PureBidsPath),
                         ("AsyncBids", AsyncBidsPath)):
-        expected = getattr(B, f"{family}{kind}")
+        expected = _family_class(f"{family}{kind}")
         assert type(cls(f"ds/{rel}")) is expected
         assert type(cls("ds") / rel) is expected
         assert type(cls(f"memory://ds/{rel}")) is expected
@@ -423,26 +429,26 @@ def test_dispatch(rel, kind):
 
 def test_derived_paths_are_dispatched_again():
     dwi = BidsPath("ds") / "sub-01" / "dwi" / "sub-01_dwi.nii.gz"
-    assert type(dwi) is B.BidsDwiFile
-    assert isinstance(dwi, (BidsPath, B.BidsFile))
-    assert type(dwi.with_entities(acq="multi", keep_existing=True)) is B.BidsDwiFile
-    assert type(dwi.with_subject("02")) is B.BidsDwiFile
-    assert type(dwi.with_suffix("bold")) is B.BidsBoldFile
-    assert type(dwi.with_name("sub-01_asl.nii.gz")) is B.BidsAslFile
+    assert type(dwi) is T.BidsDwiFile
+    assert isinstance(dwi, (BidsPath, T.BidsFile))
+    assert type(dwi.with_entities(acq="multi", keep_existing=True)) is T.BidsDwiFile
+    assert type(dwi.with_subject("02")) is T.BidsDwiFile
+    assert type(dwi.with_suffix("bold")) is T.BidsBoldFile
+    assert type(dwi.with_name("sub-01_asl.nii.gz")) is T.BidsAslFile
     assert type(dwi.with_suffix("T1w")) is BidsPath
     assert type(dwi.with_extension(".bval")) is BidsPath
-    assert type(dwi.with_extension(".json")) is B.BidsSidecarFile
+    assert type(dwi.with_extension(".json")) is T.BidsSidecarFile
     assert type(dwi.parent) is BidsPath
-    assert type(BidsPath("ds") // "sub-01_dwi.nii.gz") is B.BidsDwiFile
-    assert type(B.BidsFile("ds/sub-01_bold.nii.gz")) is B.BidsBoldFile
+    assert type(BidsPath("ds") // "sub-01_dwi.nii.gz") is T.BidsDwiFile
+    assert type(T.BidsFile("ds/sub-01_bold.nii.gz")) is T.BidsBoldFile
 
 
 def test_families_convert_into_each_other():
     pure = PureBidsPath("ds/sub-01_dwi.nii.gz", mode="w")
-    assert type(BidsPath(pure)) is B.BidsDwiFile
+    assert type(BidsPath(pure)) is T.BidsDwiFile
     assert BidsPath(pure).mode == "w"
-    assert type(AsyncBidsPath(BidsPath(pure))) is B.AsyncBidsDwiFile
-    assert type(PureBidsPath(AsyncBidsPath(pure))) is B.PureBidsDwiFile
+    assert type(AsyncBidsPath(BidsPath(pure))) is T.AsyncBidsDwiFile
+    assert type(PureBidsPath(AsyncBidsPath(pure))) is T.PureBidsDwiFile
 
 
 @pytest.mark.parametrize("cls", [BidsPath, AsyncBidsPath, PureBidsPath])
@@ -454,7 +460,7 @@ def test_copy_and_pickle_keep_the_class_and_mode(cls):
 
 def test_pure_paths_have_no_shortcuts():
     pure = PureBidsPath(DWI)
-    assert type(pure) is B.PureBidsDwiFile
+    assert type(pure) is T.PureBidsDwiFile
     for attr in ("companion", "bval", "bvec", "sbref"):
         assert not hasattr(pure, attr)
     for attr in ("events", "aslcontext", "m0scan"):
@@ -466,7 +472,7 @@ def test_a_subclass_of_ones_own_keeps_its_type(ds):
     class MyPath(BidsPath):
         __slots__ = ()
 
-    class MyDwi(B.BidsDwiFile):
+    class MyDwi(T.BidsDwiFile):
         __slots__ = ()
 
     mine = MyPath(str(ds / DWI))
@@ -527,9 +533,9 @@ async def test_async_matches_sync(ads, tmp_path, rel):
 
 @pytest.mark.anyio
 async def test_async_classes_and_attributes(ads):
-    assert type(ads / DWI) is B.AsyncBidsDwiFile
-    assert type(ads / RUN1) is B.AsyncBidsBoldFile
-    assert type(ads / ASL) is B.AsyncBidsAslFile
+    assert type(ads / DWI) is T.AsyncBidsDwiFile
+    assert type(ads / RUN1) is T.AsyncBidsBoldFile
+    assert type(ads / ASL) is T.AsyncBidsAslFile
     assert not hasattr(ads / T1W, "bval")
     assert not hasattr(ads / RUN1, "bval")
 

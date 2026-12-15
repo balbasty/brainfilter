@@ -1,0 +1,69 @@
+{#- The members of an object, grouped by theme when the object asks for it.
+
+A directive with `group_by_theme: true` in its options renders the members
+of its root object under one heading per theme, in the order of
+`member_themes` (a mapping of theme title to member names, in
+`zensical.toml`), each theme's members in the order listed. A theme none
+of whose members the object has is left out. A public, documented member
+that no theme lists is rendered last, under "Other members", with a
+warning, so that `zensical build --strict` fails until it is given a theme.
+
+Any other object is rendered as mkdocstrings-python renders it.
+-#}
+{% if root_members and config.extra.group_by_theme %}
+
+  {% import "language.html.jinja" as lang with context %}
+
+  {#- A macro does not see the caller's `with` variables: it is given the
+  heading level, and sets it for the member's own template. -#}
+  {% macro render_member(child, level) %}
+    {% with heading_level = level %}
+      {% if child.is_attribute %}
+        {% with attribute = child %}{% include attribute|get_template with context %}{% endwith %}
+      {% elif child.is_class %}
+        {% with class = child %}{% include class|get_template with context %}{% endwith %}
+      {% elif child.is_function %}
+        {% with function = child %}{% include function|get_template with context %}{% endwith %}
+      {% endif %}
+    {% endwith %}
+  {% endmacro %}
+
+  <div class="doc doc-children">
+    {% set ns = namespace(themed=[]) %}
+    {% for title, names in config.extra.member_themes.items() %}
+      {% set ns.themed = ns.themed + names %}
+      {% with members = obj.all_members|filter_objects(
+          members_list=names,
+          inherited_members=config.inherited_members,
+        )|order_members(config.members_order, names) %}
+        {% if not config.show_if_no_docstring %}
+          {% set members = members|selectattr("has_docstrings")|list %}
+        {% endif %}
+        {% if members %}
+          {% filter heading(heading_level, id=html_id ~ "--" ~ title|lower|replace(",", "")|replace(" ", "-"), skip_inventory=True) %}{{ title }}{% endfilter %}
+          {% for child in members %}
+            {{ render_member(child, heading_level + 1) }}
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+    {% endfor %}
+
+    {% with others = obj.all_members|filter_objects(
+        filters=config.filters,
+        inherited_members=config.inherited_members,
+        keep_no_docstrings=config.show_if_no_docstring,
+      ) %}
+      {% set others = others|rejectattr("name", "in", ns.themed)|rejectattr("name", "equalto", "__init__")|list %}
+      {% if others %}
+        {{ log.warning("members of " ~ obj.path ~ " in no theme of `member_themes`: " ~ others|map(attribute="name")|join(", ")) }}
+        {% filter heading(heading_level, id=html_id ~ "--other-members", skip_inventory=True) %}Other members{% endfilter %}
+        {% for child in others|order_members(config.members_order, none) %}
+          {{ render_member(child, heading_level + 1) }}
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+  </div>
+
+{% else %}
+  {% include "_base/children.html.jinja" with context %}
+{% endif %}

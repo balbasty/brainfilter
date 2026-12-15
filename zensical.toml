@@ -21,7 +21,13 @@ nav = [
     "concepts/modes-and-transactions.md",
   ]},
   {"API reference" = [
-    {"Paths" = "api/paths.md"},
+    {"Paths" = [
+      {"BidsPath" = "api/bidspath.md"},
+      {"AsyncBidsPath" = "api/asyncbidspath.md"},
+      {"PureBidsPath" = "api/purebidspath.md"},
+      {"BIDS types" = "api/filetypes.md"},
+      {"BIDS names" = "api/names.md"},
+    ]},
     {"Filtering" = "api/filtering.md"},
     {"Transactions and errors" = "api/transactions.md"},
     {"Tables and versions" = "api/tables.md"},
@@ -101,11 +107,18 @@ repo = "fontawesome/brands/github"
 # ----------------------------------------------------------------------------
 # mkdocstrings
 # ----------------------------------------------------------------------------
+[project.plugins.mkdocstrings]
+# children.html.jinja: members grouped by theme (see `member_themes` below)
+custom_templates = "tools/docs/templates"
+
 [project.plugins.mkdocstrings.handlers.python]
 inventories = [
   "https://docs.python.org/3/objects.inv",
   "https://typing-extensions.readthedocs.io/en/latest/objects.inv",
   "https://numpy.org/doc/stable/objects.inv",
+  # the path classes inherit most of their members, and their docstrings
+  # (which link to their own site), from bagof-paths
+  "https://bagofseeds.github.io/bagof-paths/objects.inv",
 ]
 paths = ["."]
 
@@ -129,6 +142,72 @@ show_category_heading       = true
 modernize_annotations       = true
 show_signature_annotations  = true
 signature_crossrefs         = true
+# The path classes inherit most of their members from bagof-paths
+preload_modules             = ["bagof"]
+# Hide the stubs declared under `if TYPE_CHECKING:`, read docstrings set at
+# run time (tools/docs/griffe_brainfilter.py).
+extensions                  = ["tools/docs/griffe_brainfilter.py:BrainfilterDocs"]
+
+# A directive with `extra: {group_by_theme: true}` (the path classes, which
+# inherit well over a hundred members) renders its members under the
+# headings of `member_themes`, in this order
+# (tools/docs/templates/python/material/children.html.jinja). A documented
+# member in no theme fails the strict build. One mapping serves the three
+# families: a theme a class has no member of is left out.
+[project.plugins.mkdocstrings.handlers.python.options.extra]
+group_by_theme = false
+
+[project.plugins.mkdocstrings.handlers.python.options.extra.member_themes]
+"BIDS name" = [
+  "entities", "subject", "session", "datatype", "suffix", "extension",
+  "basename", "kind", "is_metadata", "recording",
+]
+"Editing the BIDS name" = [
+  "with_entities", "with_subject", "with_session", "with_suffix",
+  "with_extension", "with_basename", "__floordiv__",
+]
+"Dataset tree" = [
+  "__getitem__", "child", "get", "has", "keys", "values", "items",
+  "__setitem__", "subjects", "sessions",
+]
+"Sidecars and associated files" = [
+  "sidecars", "sidecar", "applies_to", "companions", "companion",
+  "fieldmaps",
+]
+"Filtering" = ["filter", "virtual", "with_filter"]
+"Listing" = ["iterdir", "glob", "rglob", "walk"]
+"Mode and transactions" = [
+  "mode", "with_mode", "transaction", "__enter__", "__aenter__",
+]
+"Path name and parts" = [
+  "name", "stem", "suffixes", "parent", "parents", "parts", "anchor",
+  "drive", "root", "protocol", "path", "with_name", "with_stem",
+  "with_segments", "joinpath", "joinuri", "without_query", "relative_to",
+  "is_relative_to", "is_absolute", "is_reserved", "match", "full_match",
+  "as_posix", "as_uri", "as_url", "__eq__", "__hash__", "__bytes__",
+]
+"Construction" = ["__new__", "from_uri", "cwd", "home", "with_wrapped"]
+"File status" = [
+  "exists", "is_file", "is_dir", "is_symlink", "is_mount", "is_socket",
+  "is_fifo", "is_block_device", "is_char_device", "is_junction", "stat",
+  "lstat", "pathinfo", "info", "owner", "group", "samefile", "readlink",
+  "absolute", "resolve", "expanduser",
+]
+"Reading and writing files" = [
+  "open", "read_text", "read_bytes", "write_text", "write_bytes", "touch",
+  "staged",
+]
+"Creating, moving and removing" = [
+  "mkdir", "unlink", "rmdir", "rmtree", "rename", "replace", "move",
+  "move_into", "copy", "copy_into", "copytree", "chmod", "lchmod",
+  "symlink_to", "hardlink_to", "link_to",
+]
+"Storage backend" = [
+  "wrapped", "is_local", "capabilities", "supports", "fs",
+  "storage_options", "client", "bucket", "key", "etag", "fspath",
+  "cloud_prefix", "clear_cache", "download_to", "upload_from",
+  "local_copy", "local_stage",
+]
 
 # ----------------------------------------------------------------------------
 # Markdown extras

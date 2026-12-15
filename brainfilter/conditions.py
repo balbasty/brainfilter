@@ -5,6 +5,8 @@ returns whether it matches. `Glob` and `Regex` test one pattern; `And`
 and `Or` combine conditions; `Globish` and `Regexish` build a single
 condition, or an any-of, from one or several patterns.
 """
+from __future__ import annotations
+
 import fnmatch
 import re
 from functools import reduce
