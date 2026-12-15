@@ -40,7 +40,7 @@ def test_parse_round_trip(name):
     assert parsed.is_bids
     assert format_name(parsed.entities, parsed.suffix, parsed.extension) == name
     path = PureBidsPath(name)
-    assert path.with_entities(path.entities).name == name
+    assert path.with_entities(path.entities, keep_existing=False).name == name
     assert path.basename + path.extension == name
 
 
@@ -157,25 +157,35 @@ def test_entities_sorted():
 T1W = "ds/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz"
 
 
-def test_with_entities_replace_and_keep():
+def test_with_entities_keep_and_replace():
     p = PureBidsPath(T1W)
-    assert p.with_entities({"acq": "x"}).name == "acq-x_T1w.nii.gz"
-    assert p.with_entities(acq="x", sub="02").name == "acq-x_sub-02_T1w.nii.gz"
+    # By default, the other entities are kept, in canonical order.
     assert (
-        p.with_entities(run=1, acq="x", keep_existing=True).name
+        p.with_entities(run=1, acq="x").name
         == "sub-01_ses-1_acq-x_run-1_T1w.nii.gz"
     )
+    assert p.with_entities(ses=None).name == "sub-01_T1w.nii.gz"
+    assert p.with_entities({"acq": "x"}).name == "sub-01_ses-1_acq-x_T1w.nii.gz"
     assert (
-        p.with_entities(run=1, keep_existing=True, sort=False).name
+        p.with_entities(run=1, keep_existing=True).name
+        == p.with_entities(run=1).name
+    )
+    assert (
+        p.with_entities(run=1, sort=False).name
         == "sub-01_ses-1_run-1_T1w.nii.gz"
     )
+    # keep_existing=False replaces them, in the order given.
     assert (
-        p.with_entities(acq="x", sub="02", sort=True).name
-        == "sub-02_acq-x_T1w.nii.gz"
+        p.with_entities({"acq": "x"}, keep_existing=False).name
+        == "acq-x_T1w.nii.gz"
     )
     assert (
-        p.with_entities(ses=None, keep_existing=True).name
-        == "sub-01_T1w.nii.gz"
+        p.with_entities(acq="x", sub="02", keep_existing=False).name
+        == "acq-x_sub-02_T1w.nii.gz"
+    )
+    assert (
+        p.with_entities(acq="x", sub="02", keep_existing=False, sort=True).name
+        == "sub-02_acq-x_T1w.nii.gz"
     )
     assert (p.with_entities(run=1).parent).as_posix() == "ds/sub-01/ses-1/anat"
 
@@ -435,7 +445,8 @@ def test_user_subclass_keeps_type_and_state():
     ("ds/README", lambda p: p.with_subject("02")),
     ("ds/README", lambda p: p.with_entities(sub="02")),
     ("ds/sub-01/ses-1/anat", lambda p: p.with_entities(run=1)),
-    ("ds/sub-01", lambda p: p.with_entities(ses="1", keep_existing=True)),
+    ("ds/sub-01", lambda p: p.with_entities(ses="1")),
+    ("ds/sub-01", lambda p: p.with_entities(ses="1", keep_existing=False)),
 ])
 def test_editors_add_no_entity_to_a_name_that_is_not_a_file(path, edit):
     # `anat`, `README` and `sub-01` parse as BIDS names, but are not names

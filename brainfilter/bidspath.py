@@ -587,11 +587,18 @@ class BidsPathMixin:
         self,
         entities: dict | None = None,
         *,
-        keep_existing: bool = False,
+        keep_existing: bool = True,
         sort: bool | None = None,
         **extra_entities: object,
     ) -> Self:
         """Return a path whose name has the given entities.
+
+        ```python
+        t1w = BidsPath("ds/sub-01/anat/sub-01_acq-mprage_T1w.nii.gz")
+        t1w.with_entities(run=1)        # sub-01_acq-mprage_run-1_T1w.nii.gz
+        t1w.with_entities(acq=None)     # sub-01_T1w.nii.gz
+        t1w.with_entities(sub="02", keep_existing=False)   # sub-02_T1w.nii.gz
+        ```
 
         Parameters
         ----------
@@ -599,7 +606,9 @@ class BidsPathMixin:
             Entities to set, `key -> label`. A label of `None` removes the
             entity.
         keep_existing
-            Keep the name's other entities. By default they are replaced.
+            Keep the name's other entities (the default), as other BIDS
+            tools do when an entity is set. `False` replaces them: the
+            name has the given entities only.
         sort
             Put the entities in canonical BIDS order. By default, they are
             sorted when `keep_existing` is true; otherwise they keep the
