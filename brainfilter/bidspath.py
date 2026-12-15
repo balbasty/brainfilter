@@ -883,6 +883,107 @@ class BidsPathMixin:
             path = path / part
         return path / name
 
+    def derive(
+        self,
+        root: object = None,
+        /,
+        *,
+        datatype: str | None = None,
+        suffix: str | None = None,
+        extension: str | None = None,
+        **entities: object,
+    ) -> Self:
+        """Return the path of a file derived from this one.
+
+        ```python
+        t1w = BidsPath("ds/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz")
+        t1w.derive("ds/derivatives/seg", desc="brain", suffix="dseg")
+        # ds/derivatives/seg/sub-01/ses-1/anat/sub-01_ses-1_desc-brain_dseg.nii.gz
+        t1w.derive(desc="brain", suffix="mask")     # in the same dataset
+        bold.derive(fmriprep, space="MNI152NLin2009cAsym", desc="preproc")
+        bold.derive(fmriprep, desc="confounds", suffix="timeseries",
+                    extension=".tsv")
+        ```
+
+        The name keeps this name's entities (as `with_entities` does), with
+        `entities` set or, with `None`, removed, in canonical order; and its
+        suffix and extension, unless given. The file is placed where BIDS
+        puts it in the dataset `root`, as `root // name` does: in the
+        subject and session folders of its `sub` and `ses` entities, and in
+        the datatype folder this path is in (`anat/` for a T1w), unless
+        `datatype` is given or the new suffix has another one
+        (`table.derive(suffix="scans")` goes to the session folder). A
+        suffix that brainfilter does not know is placed in that datatype
+        folder too.
+
+        Nothing is read or written: the derived file need not exist, and
+        neither does `root`.
+
+        Parameters
+        ----------
+        root
+            The dataset to put the file in: a path, or a string opened with
+            this path's family and mode (a derivative dataset,
+            `"ds/derivatives/seg"`). By default, this path's own dataset:
+            the folder above its `sub-<label>`, session and datatype
+            folders.
+        datatype
+            The datatype folder of the derived file, when it is not this
+            path's (`anat`, `func`, ...).
+        suffix, extension
+            The suffix (`dseg`) and extension (`.tsv`) of the derived file.
+        **entities
+            Entities to set (`desc="brain"`, `space="MNI152NLin2009cAsym"`),
+            or to remove (`acq=None`).
+
+        Raises
+        ------
+        BidsNameError
+            If this name is not the BIDS name of a file, or the derived
+            file has no place in a dataset (see `__floordiv__`).
+        ValueError
+            If an entity, the suffix or the extension is not valid.
+        """
+        parsed = self._parsed_bids("derive a file from it")
+        if not parsed.is_file_name or not parsed.extension:
+            raise BidsNameError(
+                f"cannot derive a file from {self.name!r}: it is not the BIDS "
+                "name of a file (<key>-<label>_..._<suffix><extension>)"
+            )
+        new = self.with_entities(entities) if entities else self
+        if suffix is not None:
+            new = new.with_suffix(suffix)
+        if extension is not None:
+            new = new.with_extension(extension)
+        name = new.name
+
+        # This path's dataset (above its subject, session and datatype
+        # folders), and the datatype folder it is in.
+        top, here = self.parent, None
+        if top.name in DATATYPES:
+            top, here = top.parent, top.name
+        if _is_label_folder(top.name, "ses"):
+            top = top.parent
+        if _is_label_folder(top.name, "sub"):
+            top = top.parent
+        else:
+            top, here = self.parent, None
+        if root is None:
+            root = top
+        elif not isinstance(root, type(self)._root):  # type: ignore[attr-defined]
+            root = type(self)._root(root, mode=self.mode)  # type: ignore[attr-defined]
+
+        # The derived file stays in this datatype folder, if it may be in it.
+        derived = parse_name(name)
+        if (
+            datatype is None and here is not None
+            and "sub" in derived.entities
+            and derived.suffix not in TABLE_LEVELS
+            and here in SUFFIX_DATATYPES.get(derived.suffix, {here})
+        ):
+            datatype = here
+        return root // (name if datatype is None else f"{datatype}/{name}")  # type: ignore[operator]
+
     def with_suffix(self, suffix: str) -> Self:  # type: ignore[override]
         """Return a path whose name has another BIDS suffix.
 
@@ -916,6 +1017,15 @@ class BidsPathMixin:
                 "contain no '.' or '/'"
             )
         return self.with_name(basename + self.extension)
+
+
+def _is_label_folder(name: str, key: str) -> bool:
+    """Whether `name` is a `<key>-<label>` folder (`sub-01`, `ses-1`)."""
+    parsed = parse_name(name)
+    return (
+        parsed.suffix is None and not parsed.extension
+        and list(parsed.entities) == [key]
+    )
 
 
 def _seal(root: type) -> None:

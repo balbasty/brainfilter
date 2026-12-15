@@ -164,7 +164,7 @@ group_by_theme = false
 ]
 "Editing the BIDS name" = [
   "with_entities", "with_subject", "with_session", "with_suffix",
-  "with_extension", "with_basename", "__floordiv__",
+  "with_extension", "with_basename", "__floordiv__", "derive",
 ]
 "Dataset tree" = [
   "__getitem__", "child", "get", "has", "keys", "values", "items",

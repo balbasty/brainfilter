@@ -77,6 +77,19 @@ place, raises a `BidsNameError` that says what to write instead. The `/`
 operator never moves anything: it joins a path exactly as written, which is how
 to write a file BIDS does not name, such as a `README`.
 
+A file made from another, such as a brain mask from a T1w image, has the
+other's name with a few changes. `derive` writes it: it keeps the entities
+of the name, sets or removes those you give, and replaces the suffix or the
+extension if you ask. The file goes where `//` puts it, in the dataset you
+name (a derivative dataset, here) or in the same one, and in the same
+datatype directory.
+
+```pycon
+>>> t1w = ds // "sub-03_ses-1_T1w.nii.gz"
+>>> t1w.derive(ds / "derivatives" / "masks", desc="brain", suffix="mask")
+BidsPath('memory://ds/derivatives/masks/sub-03/ses-1/anat/sub-03_ses-1_desc-brain_mask.nii.gz', mode='w')
+```
+
 If you already have a dataset, build a writable path the same way, from a local
 directory or a URL, or turn a read-only path into a writable one with
 `with_mode`. The original path is left as it was.
