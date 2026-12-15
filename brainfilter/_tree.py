@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import os
 from collections import ChainMap
 from collections.abc import (
     AsyncIterator,
@@ -80,9 +81,13 @@ from brainfilter._mode import (
     require_writable,
 )
 from brainfilter._references import (
+    SOURCE_FIELDS,
+    fields_of,
     search_bids_uri,
     search_dataset,
     search_locate,
+    search_referenced_by,
+    search_references,
 )
 from brainfilter.transaction import (
     AsyncTransaction,
@@ -161,6 +166,15 @@ def _no_sidecar_error(path: Any) -> TypeError:  # noqa: ANN401
         f"cannot write the sidecar of {str(path)!r}: {why}, so there is no "
         f"file to write it to; {how}"
     )
+
+
+def _merged_fields(found: dict[str, tuple]) -> tuple:
+    """Return the paths of several reference fields, in order, each once."""
+    merged: dict[str, Any] = {}
+    for paths in found.values():
+        for path in paths:
+            merged.setdefault(str(path), path)
+    return tuple(merged.values())
 
 
 class _Deferred:
@@ -1192,6 +1206,148 @@ class TreeMixin:
         other = None if relative_to is None else self._family_path(relative_to)
         return self._answer(search_bids_uri(self, other))
 
+    @property
+    def references(self) -> dict[str, tuple[Self, ...]]:
+        """The files this path's metadata names, by field.
+
+        `{field: (path, ...)}` for each metadata field that BIDS defines
+        as a reference to other files, and that names at least one file:
+
+        | Field | In | Legacy form from |
+        | --- | --- | --- |
+        | `IntendedFor` | fieldmaps, `m0scan`, `photo` | the subject folder |
+        | `IntendedFor` | EEG/MEG/NIRS `coordsystem.json` | the subject folder |
+        | `IntendedFor` | iEEG `coordsystem.json` | the dataset |
+        | `Sources` | derivative files | the dataset |
+        | `RawSources` (deprecated) | derivative files | the raw dataset |
+        | `BasedOn` (deprecated) | derivative maps | the subject folder |
+        | `SpatialReference` | derivative images | the dataset |
+        | `AssociatedEmptyRoom` | MEG recordings | the dataset |
+        | `DigitizedHeadPoints` | MEG `coordsystem.json` | the file's folder |
+        | `AnatomicalImage` | MRS recordings | (BIDS URIs only) |
+        | `ReferenceSignal` | MRS recordings | (BIDS URIs only) |
+
+        The metadata is a JSON file's own content (a `coordsystem.json`), or
+        else the merged content of this path's `sidecars`. Each entry is
+        read with `locate`, from the base of its field: a BIDS URI, or a
+        path in the field's legacy form. The paths of a field are in the
+        order of the metadata, each once; they are not checked to exist.
+        An entry that names no file of a dataset is left out: a URI that is
+        not a BIDS URI (`SpatialReference` may name a template by URL), a
+        link that the `DatasetLinks` do not name, a path that leaves its
+        base, or `"orig"`.
+
+        The raw dataset of `RawSources` is the folder above `derivatives/`
+        for a derivative dataset in one, else the dataset itself.
+
+        Examples
+        --------
+        ```python
+        fmap.references["IntendedFor"]
+        # (BidsPath('ds/sub-01/func/sub-01_task-rest_bold.nii.gz'),)
+        ```
+        """
+        return self._answer(search_references(self))
+
+    @property
+    def intended_for(self) -> tuple[Self, ...]:
+        """The files this path is meant for: its `IntendedFor`, located.
+
+        For a fieldmap, the images it corrects; for an ASL `m0scan`, the
+        ASL series; for a `coordsystem.json`, the anatomical image or the
+        recordings. `()` when there is none. See `references`; `fieldmaps`
+        is the other way.
+        """
+        return self._answer(search_references(self, ("IntendedFor",))).get(
+            "IntendedFor", ()
+        )
+
+    @property
+    def sources(self) -> tuple[Self, ...]:
+        """The files this derivative was made from, located.
+
+        Its `Sources`, then the entries of `RawSources` and `BasedOn`, the
+        fields BIDS deprecated for it, each file once. `()` when there is
+        none. See `references`.
+        """
+        return _merged_fields(
+            self._answer(search_references(self, SOURCE_FIELDS))
+        )
+
+    @property
+    def empty_room(self) -> tuple[Self, ...]:
+        """The empty-room recordings of this MEG recording, located.
+
+        Its `AssociatedEmptyRoom`; `()` when it has none. See `references`.
+        """
+        return self._answer(
+            search_references(self, ("AssociatedEmptyRoom",))
+        ).get("AssociatedEmptyRoom", ())
+
+    def referenced_by(
+        self, field: str | Iterable[str] | None = None, within: object = None
+    ) -> tuple[Self, ...]:
+        """Return the files whose metadata names this path, sorted by path.
+
+        The other way of `references`: a file refers to this path when one
+        of the `field`s of its metadata names it, as `references` reads it.
+        The files that may are the data files (their `sidecars` hold the
+        fields) and the `coordsystem.json` files below the folders where
+        BIDS puts them:
+
+        - `IntendedFor`, `DigitizedHeadPoints`, `AnatomicalImage`,
+          `ReferenceSignal`: this path's subject folder (a fieldmap and the
+          images it corrects are of one subject);
+        - `AssociatedEmptyRoom`: this path's dataset;
+        - `Sources`, `RawSources`, `BasedOn`, `SpatialReference`: this
+          path's dataset, and each derivative dataset of its
+          `derivatives/` folder.
+
+        `within` searches other folders instead: a derivative dataset kept
+        apart, or a part of one. A filtered folder is listed with its filter
+        (`deriv.with_filter(sub="01")`), so that a large dataset is not
+        listed whole. The folders `derivatives/`, `sourcedata/` and `code/`
+        below a folder searched are not gone into.
+
+        Each folder is listed, and each sidecar read, once per call. A
+        file referred to by a data file and by its sidecar is listed once,
+        as the data file.
+
+        Parameters
+        ----------
+        field
+            A field of `references` (`"IntendedFor"`, `"Sources"`, ...), or
+            several; by default, all of them.
+        within
+            A folder, or several, to search instead of the default ones: a
+            path, or a string opened with this path's mode.
+
+        Raises
+        ------
+        ValueError
+            If a field is not one of `references`.
+
+        Examples
+        --------
+        ```python
+        bold.referenced_by("IntendedFor")       # its fieldmaps, by IntendedFor
+        t1w.referenced_by("Sources")            # its derivatives
+        t1w.referenced_by("Sources", within=elsewhere.with_filter(sub="01"))
+        ```
+        """
+        fields = fields_of(field)
+        return self._answer(
+            search_referenced_by(self, fields, self._folders(within))
+        )
+
+    def _folders(self, within: object) -> list[Self] | None:
+        """Return the folders of a `within` argument, as paths of this family."""
+        if within is None:
+            return None
+        if isinstance(within, (str, os.PathLike)) or hasattr(within, "iterdir"):
+            within = [within]
+        return [self._family_path(folder) for folder in within]  # type: ignore[attr-defined]
+
     def _family_path(self, path: object) -> Self:
         """Return `path` as a path of this family (a string is opened)."""
         root = type(self)._root  # type: ignore[attr-defined]
@@ -1204,6 +1360,8 @@ class TreeMixin:
             while True:
                 if kind == "list":
                     answer = self._list_names(target)
+                elif kind == "list-filtered":
+                    answer = self._filtered_names(target)
                 elif kind == "list-sidecars":
                     answer = self._sidecar_names(target)
                 elif kind == "probe":
@@ -1227,6 +1385,14 @@ class TreeMixin:
         except OSError:
             return _shown(directory, pending)
         return _shown(directory, names | pending)
+
+    @staticmethod
+    def _filtered_names(directory: TreeMixin) -> set[str]:
+        """List `directory` with its filter: the children it keeps."""
+        try:
+            return {child.name for child in directory.iterdir()}  # type: ignore[attr-defined]
+        except OSError:
+            return set()
 
     @staticmethod
     def _sidecar_names(directory: TreeMixin) -> set[str]:
@@ -1903,6 +2069,66 @@ class AsyncTreeMixin:
         other = None if relative_to is None else self._family_path(relative_to)
         return await self._answer(search_bids_uri(self, other))
 
+    @property
+    def references(self) -> Awaitable[dict[str, tuple[Self, ...]]]:
+        """The files this path's metadata names, by field.
+
+        Awaitable: `await path.references`. The same rules as
+        `BidsPath.references`.
+        """
+        return _Deferred(lambda: self._answer(search_references(self)))
+
+    @property
+    def intended_for(self) -> Awaitable[tuple[Self, ...]]:
+        """The files this path is meant for: its `IntendedFor`, located.
+
+        Awaitable: `await fmap.intended_for`. The same rules as
+        `BidsPath.intended_for`.
+        """
+        return _Deferred(lambda: self._field("IntendedFor"))
+
+    @property
+    def sources(self) -> Awaitable[tuple[Self, ...]]:
+        """The files this derivative was made from, located.
+
+        Awaitable: `await derivative.sources`. The same rules as
+        `BidsPath.sources`.
+        """
+        return _Deferred(self._find_sources)
+
+    @property
+    def empty_room(self) -> Awaitable[tuple[Self, ...]]:
+        """The empty-room recordings of this MEG recording, located.
+
+        Awaitable: `await meg.empty_room`. The same rules as
+        `BidsPath.empty_room`.
+        """
+        return _Deferred(lambda: self._field("AssociatedEmptyRoom"))
+
+    async def referenced_by(
+        self, field: str | Iterable[str] | None = None, within: object = None
+    ) -> tuple[Self, ...]:
+        """Return the files whose metadata names this path, sorted by path.
+
+        `await raw.referenced_by("Sources")`. The same rules as
+        `BidsPath.referenced_by`.
+        """
+        fields = fields_of(field)
+        return await self._answer(
+            search_referenced_by(self, fields, self._folders(within))
+        )
+
+    _folders = TreeMixin._folders
+
+    async def _field(self, field: str) -> tuple[Self, ...]:
+        found = await self._answer(search_references(self, (field,)))
+        return found.get(field, ())
+
+    async def _find_sources(self) -> tuple[Self, ...]:
+        return _merged_fields(
+            await self._answer(search_references(self, SOURCE_FIELDS))
+        )
+
     def _family_path(self, path: object) -> Self:
         """Return `path` as a path of this family (a string is opened)."""
         root = type(self)._root  # type: ignore[attr-defined]
@@ -1918,6 +2144,8 @@ class AsyncTreeMixin:
             while True:
                 if kind == "list":
                     answer = await self._list_names(target)
+                elif kind == "list-filtered":
+                    answer = await self._filtered_names(target)
                 elif kind == "list-sidecars":
                     answer = await self._sidecar_names(target)
                 elif kind == "probe":
@@ -1950,6 +2178,14 @@ class AsyncTreeMixin:
         except OSError:
             return await _ashown(directory, pending)
         return await _ashown(directory, names | pending)
+
+    @staticmethod
+    async def _filtered_names(directory: AsyncTreeMixin) -> set[str]:
+        """List `directory` with its filter: the children it keeps."""
+        try:
+            return {child.name async for child in directory.iterdir()}  # type: ignore[attr-defined]
+        except OSError:
+            return set()
 
     @staticmethod
     async def _sidecar_names(directory: AsyncTreeMixin) -> set[str]:
