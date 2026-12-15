@@ -174,7 +174,10 @@ group_by_theme = false
   "sidecars", "sidecar", "applies_to", "companions", "companion",
   "fieldmaps",
 ]
-"Dataset and references" = ["dataset", "locate", "as_bids_uri"]
+"Dataset and references" = [
+  "dataset", "locate", "as_bids_uri",
+  "references", "intended_for", "sources", "empty_room", "referenced_by",
+]
 "Filtering" = ["filter", "virtual", "with_filter"]
 "Listing" = ["iterdir", "glob", "rglob", "walk"]
 "Mode and transactions" = [
