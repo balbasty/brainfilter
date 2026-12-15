@@ -79,6 +79,11 @@ from brainfilter._mode import (
     require_listable,
     require_writable,
 )
+from brainfilter._references import (
+    search_bids_uri,
+    search_dataset,
+    search_locate,
+)
 from brainfilter.transaction import (
     AsyncTransaction,
     Transaction,
@@ -1099,6 +1104,99 @@ class TreeMixin:
         """
         return self._answer(search_fieldmaps(self))
 
+    # -- the dataset, and references to other files ---------------------------
+    @property
+    def dataset(self) -> Self | None:
+        """The root folder of this path's dataset, or `None` outside one.
+
+        The nearest folder, this path included, that holds a
+        `dataset_description.json` or is a `derivatives/<pipeline>/`
+        folder: the dataset whose sidecars apply to this path, and from
+        whose root its BIDS URIs are read. It is derived from this path
+        (`parent`), so it has its mode and filter. Each folder up to it is
+        asked once whether it holds a description, each time this is read;
+        inside a transaction, a description the block wrote counts.
+        """
+        found = self._answer(search_dataset(self))
+        return None if found is None else found.root
+
+    def locate(self, reference: str, base: str = "dataset") -> Self:
+        """Return the path that a reference to another file names.
+
+        `reference` is how a sidecar names a file (`IntendedFor`,
+        `Sources`, `AssociatedEmptyRoom`, ...), read from this path:
+
+        - A BIDS URI, `bids::<path>`, is relative to the root of this
+          path's `dataset`. `bids:<name>:<path>` is relative to the root of
+          the dataset that the `DatasetLinks` of this path's
+          `dataset_description.json` map `<name>` to. A link with a scheme
+          (`file:///data/raw`, `s3://bucket/ds`) or an absolute path is
+          opened with this path's mode and no filter. A relative link
+          (`../raw`) is relative to the root of this path's dataset.
+        - Any other string is a path in a legacy form, which BIDS has
+          deprecated but still allows. It is relative to `base`:
+          `"dataset"`, the root of the dataset (`AssociatedEmptyRoom`,
+          `Sources`); `"subject"`, the nearest `sub-<label>` folder above
+          this path (`IntendedFor`); `"file"`, this path's folder
+          (`DigitizedHeadPoints`).
+
+        The path returned is not checked to exist. A path in this path's
+        dataset is derived from it, so it has its mode and filter.
+
+        Parameters
+        ----------
+        reference
+            A BIDS URI, or a relative `/` path.
+        base
+            What a reference that is not a BIDS URI is relative to:
+            `"dataset"`, `"subject"` or `"file"`.
+
+        Raises
+        ------
+        ValueError
+            If the reference is not one of these, or leaves its base
+            (`../`); if this path is in no dataset, or no subject folder,
+            that the reference needs; or if `<name>` is not a key of the
+            `DatasetLinks`.
+
+        Examples
+        --------
+        ```python
+        fmap = BidsPath("ds/sub-01/fmap/sub-01_phasediff.nii.gz")
+        fmap.locate("bids::sub-01/func/sub-01_task-rest_bold.nii.gz")
+        fmap.locate("func/sub-01_task-rest_bold.nii.gz", base="subject")
+        derivative.locate("bids:raw:sub-01/anat/sub-01_T1w.nii.gz")
+        ```
+        """
+        return self._answer(search_locate(self, reference, base))
+
+    def as_bids_uri(self, relative_to: object = None) -> str:
+        """Return the BIDS URI that names this path.
+
+        `bids::<path>`, where `<path>` is this path relative to the root of
+        its `dataset`. With `relative_to`, a path in another dataset (a
+        derivative dataset whose sidecars name this raw file), the URI
+        that names this path from there: `bids:<name>:<path>`, where
+        `<name>` is the key of that dataset's `DatasetLinks` whose location
+        is this path's dataset, or `bids::<path>` when both paths are in
+        the same dataset. `locate` reads it back:
+        `other.locate(path.as_bids_uri(relative_to=other)) == path`.
+
+        Raises
+        ------
+        ValueError
+            If this path is in no dataset, or is the root of its dataset;
+            if `relative_to` is in no dataset, or none of its
+            `DatasetLinks` points to this path's dataset.
+        """
+        other = None if relative_to is None else self._family_path(relative_to)
+        return self._answer(search_bids_uri(self, other))
+
+    def _family_path(self, path: object) -> Self:
+        """Return `path` as a path of this family (a string is opened)."""
+        root = type(self)._root  # type: ignore[attr-defined]
+        return path if isinstance(path, root) else root(path, mode=self.mode)  # type: ignore[attr-defined]
+
     def _answer(self, search: Generator) -> Any:  # noqa: ANN401
         """Run a search of `_associated`, listing and reading for it."""
         try:
@@ -1773,6 +1871,42 @@ class AsyncTreeMixin:
         `BidsPath.fieldmaps`.
         """
         return _Deferred(lambda: self._answer(search_fieldmaps(self)))
+
+    # -- the dataset, and references to other files ---------------------------
+    @property
+    def dataset(self) -> Awaitable[Self | None]:
+        """The root folder of this path's dataset, or `None` outside one.
+
+        Awaitable: `await path.dataset`. The same rules as
+        `BidsPath.dataset`.
+        """
+        return _Deferred(self._find_dataset)
+
+    async def _find_dataset(self) -> Self | None:
+        found = await self._answer(search_dataset(self))
+        return None if found is None else found.root
+
+    async def locate(self, reference: str, base: str = "dataset") -> Self:
+        """Return the path that a reference to another file names.
+
+        `await fmap.locate("bids::sub-01/func/...")`. The same rules as
+        `BidsPath.locate`.
+        """
+        return await self._answer(search_locate(self, reference, base))
+
+    async def as_bids_uri(self, relative_to: object = None) -> str:
+        """Return the BIDS URI that names this path.
+
+        `await path.as_bids_uri()`. The same rules as
+        `BidsPath.as_bids_uri`.
+        """
+        other = None if relative_to is None else self._family_path(relative_to)
+        return await self._answer(search_bids_uri(self, other))
+
+    def _family_path(self, path: object) -> Self:
+        """Return `path` as a path of this family (a string is opened)."""
+        root = type(self)._root  # type: ignore[attr-defined]
+        return path if isinstance(path, root) else root(path, mode=self.mode)  # type: ignore[attr-defined]
 
     async def _find_sidecars(self) -> tuple[Self, ...]:
         return await self._answer(search_sidecars(self))
