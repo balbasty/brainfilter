@@ -291,7 +291,7 @@ the M0 scan does not bring the series.
 
 [Associated files](../concepts/associated-files.md) lists what comes along
 with what. Fieldmaps do not come along yet
-([#90](https://github.com/balbasty/brainfilter/issues/90)); `fieldmaps`,
+([#90](https://github.com/brainspresso/brainfilter/issues/90)); `fieldmaps`,
 below, finds those of an image.
 
 A companion is a file in its own right, and a filter whose conditions its

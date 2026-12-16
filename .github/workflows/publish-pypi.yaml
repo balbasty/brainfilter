@@ -4,7 +4,7 @@ name: Publish to PyPI
 # trusted publishing (OIDC): there is no API-token secret.
 #
 # One-time setup, on PyPI (and on TestPyPI for test runs): add a trusted
-# publisher for balbasty/brainfilter with workflow `publish-pypi.yaml` and
+# publisher for brainspresso/brainfilter with workflow `publish-pypi.yaml` and
 # environment `pypi` (`testpypi` on TestPyPI). Then create the matching
 # environments in the repository settings.
 

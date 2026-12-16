@@ -10,7 +10,7 @@ datatype, suffix, kind of file, any BIDS entity, sidecar value, glob or
 regex, reading names alone, so you can filter a large remote dataset and
 download only what you need.
 
-**Documentation: <https://balbasty.github.io/brainfilter/>**
+**Documentation: <https://brainspresso.github.io/brainfilter/>**
 
 ## Installation
 
@@ -22,7 +22,7 @@ Remote paths (`s3://`, `gs://`, `https://`, ...) need a backend:
 [universal-pathlib](https://github.com/fsspec/universal-pathlib) plus the
 fsspec package for your store (for example `pip install universal-pathlib
 s3fs`), or [cloudpathlib](https://github.com/drivendataorg/cloudpathlib).
-See [Installation](https://balbasty.github.io/brainfilter/getting-started/installation/).
+See [Installation](https://brainspresso.github.io/brainfilter/getting-started/installation/).
 
 ## A first look
 
@@ -48,10 +48,10 @@ with ds:                                        # written together on exit
 
 ## Learn more
 
-- [First steps](https://balbasty.github.io/brainfilter/getting-started/first-steps/):
+- [First steps](https://brainspresso.github.io/brainfilter/getting-started/first-steps/):
   opening a dataset, reading sidecars and tables, a first filter.
-- [Filtering a local dataset](https://balbasty.github.io/brainfilter/tutorials/filter-local/)
-  and [a remote one on S3](https://balbasty.github.io/brainfilter/tutorials/filter-remote/).
-- [Editing a dataset safely](https://balbasty.github.io/brainfilter/tutorials/edit-dataset/):
+- [Filtering a local dataset](https://brainspresso.github.io/brainfilter/tutorials/filter-local/)
+  and [a remote one on S3](https://brainspresso.github.io/brainfilter/tutorials/filter-remote/).
+- [Editing a dataset safely](https://brainspresso.github.io/brainfilter/tutorials/edit-dataset/):
   read-only paths, write-through and transactions.
-- [API reference](https://balbasty.github.io/brainfilter/api/paths/).
+- [API reference](https://brainspresso.github.io/brainfilter/api/paths/).

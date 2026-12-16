@@ -138,7 +138,7 @@ markers with an acquisition label needs that label: on a dataset whose
 
 Fieldmaps (`IntendedFor`, `B0FieldIdentifier`) do not come along yet: the
 `fieldmaps` of a path finds those of one image
-([#90](https://github.com/balbasty/brainfilter/issues/90)).
+([#90](https://github.com/brainspresso/brainfilter/issues/90)).
 
 ## No file is read
 
