@@ -330,6 +330,90 @@ def test_m4_virtual_writes_do_not_grow_with_the_dataset(tmp_path):
     assert big < 3 * small + 0.05, (small, big)
 
 
+# The filters of the M4 tests: the first ones judge each file by its name, so
+# a write judges again only the files it changed; a sidecar filter and the
+# association look at the files around, and make the selection again.
+M4_FILTERS = [
+    {"suffix": "T1w"},
+    {"suffix": "T1w", "participants": {"group": "a"}},
+    {"sub": "01", "datatype": "anat"},
+    {"suffix": "T1w", "sidecar": {"A": 1}},
+    {"suffix": "T1w", "associated": True},
+]
+M4_WRITTEN = {
+    "sub-01/anat/sub-01_acq-new_T1w.nii.gz": "x",           # kept
+    "sub-01/anat/sub-01_acq-new_T1w.json": '{"A": 1}',      # its sidecar
+    "sub-01/anat/sub-01_acq-new_T2w.nii.gz": "x",           # another suffix
+    "sub-01/anat/sub-01_acq-ign_T1w.nii.gz": "x",           # .bidsignore'd
+    "sub-01/anat/.sub-01_acq-hid_T1w.nii.gz": "x",          # hidden
+    "sub-02/ses-1/anat/sub-02_ses-1_acq-new_T1w.nii.gz": "x",  # group b
+    "sub-03/anat/sub-03_acq-new_T1w.nii.gz": "x",
+    "derivatives/prep/sub-01/anat/sub-01_acq-new_T1w.nii.gz": "x",
+}
+M4_REMOVED = ["sub-01/anat/sub-01_T1w.nii.gz", "sub-03/anat/sub-03_T1w.nii.gz"]
+
+
+@pytest.mark.parametrize("given", M4_FILTERS, ids=str)
+def test_m4_a_cached_selection_after_writes_is_the_selection_made_again(
+    family, given,
+):
+    v = family(URL, mode="w")
+    run((v / ".bidsignore").write_text("*_acq-ign_*\n"))
+    v = v.with_filter(**given, virtual=True)
+    run(v.rglob("*"))
+    for name, content in M4_WRITTEN.items():
+        run((_bare(v) / name).write_text(content))
+    for name in M4_REMOVED:
+        run((_bare(v) / name).unlink())
+    cached = rel(run(v.rglob("*")))
+    fresh = rel(run(_bare(v).with_filter(**given, virtual=True).rglob("*")))
+    assert cached == fresh
+
+
+@pytest.mark.parametrize(
+    # a virtual path with a sidecar filter refuses the file before its sidecar
+    "given", [g for g in M4_FILTERS if "sidecar" not in g], ids=str,
+)
+def test_m4_the_overlay_of_a_block_is_the_selection_made_again(
+    filtered_store, given,
+):
+    v = BidsPath(URL, mode="w").with_filter(**given, virtual=True)
+    list(v.rglob("*"))
+    with v:
+        (v / "sub-01/anat/sub-01_acq-new_T1w.json").write({"A": 1})
+        (v / "sub-01/anat/sub-01_acq-new_T1w.nii.gz").write_text("x")
+        inside = rel(v.rglob("*"))
+    fresh = rel(_bare(v).with_filter(**given, virtual=True).rglob("*"))
+    assert inside == fresh
+    assert "sub-01/anat/sub-01_acq-new_T1w.nii.gz" in inside
+
+
+def test_m4_a_write_judges_again_only_the_files_it_changed(
+    filtered_store, monkeypatch,
+):
+    import brainfilter.filter as filter_module
+
+    made = []
+    real = filter_module._Selection
+    monkeypatch.setattr(
+        filter_module, "_Selection",
+        lambda *args, **kwargs: made.append(1) or real(*args, **kwargs),
+    )
+    v = BidsPath(URL, mode="w").with_filter(suffix="T1w", virtual=True)
+    list(v.rglob("*"))
+    assert len(made) == 1
+    (v / "sub-01/anat/sub-01_acq-a_T1w.nii.gz").write_text("x")
+    (_bare(v) / "sub-01/anat/sub-01_acq-a_T2w.nii.gz").write_text("x")
+    with v:
+        (v / "sub-01/anat/sub-01_acq-b_T1w.nii.gz").write_text("x")
+        assert "sub-01/anat/sub-01_acq-b_T1w.nii.gz" in rel(v.rglob("*"))
+    (v / "sub-01/anat/sub-01_acq-a_T1w.nii.gz").unlink()
+    assert [p for p in rel(v.rglob("*")) if "acq-" in p] == [
+        "sub-01/anat/sub-01_acq-b_T1w.nii.gz",
+    ]
+    assert len(made) == 1
+
+
 def test_m4_the_overlay_of_a_block_is_made_once(filtered_store, monkeypatch):
     import brainfilter.filter as filter_module
 
