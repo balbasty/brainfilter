@@ -37,9 +37,9 @@ nav = [
 site_name = "brainfilter"
 site_description = "Build, read, filter and edit BIDS datasets on any storage backend."
 site_author = "Yael Balbastre"
-site_url = "https://balbasty.github.io/brainfilter/"
-repo_url = "https://github.com/balbasty/brainfilter"
-repo_name = "balbasty/brainfilter"
+site_url = "https://brainspresso.github.io/brainfilter/"
+repo_url = "https://github.com/brainspresso/brainfilter"
+repo_name = "brainspresso/brainfilter"
 copyright = """
 Copyright &copy; 2026 The authors
 """
@@ -102,7 +102,7 @@ repo = "fontawesome/brands/github"
 # ----------------------------------------------------------------------------
 # [[project.extra.social]]
 # icon = "fontawesome/brands/github"
-# link = "https://github.com/balbasty/brainfilter"
+# link = "https://github.com/brainspresso/brainfilter"
 
 # ----------------------------------------------------------------------------
 # mkdocstrings

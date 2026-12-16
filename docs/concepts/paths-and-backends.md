@@ -445,7 +445,7 @@ until a new `with_filter(...)`, which starts afresh. Inside a block (`with ds:`)
 listings show the files the block holds. Symbolic links are not followed
 (`walk(follow_symlinks=True)` and `glob(recurse_symlinks=True)` raise), and
 copying a filtered folder whole is not available yet
-([#89](https://github.com/balbasty/brainfilter/issues/89)).
+([#89](https://github.com/brainspresso/brainfilter/issues/89)).
 
 ## When to use the async family
 

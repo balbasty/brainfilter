@@ -18,14 +18,14 @@ table as a pandas `DataFrame` with `as_dataframe()` needs
 ## Install from source
 
 ```bash
-pip install git+https://github.com/balbasty/brainfilter
+pip install git+https://github.com/brainspresso/brainfilter
 ```
 
 To work on the library itself, clone the repository and install it in
 editable mode with the test dependencies:
 
 ```bash
-git clone https://github.com/balbasty/brainfilter
+git clone https://github.com/brainspresso/brainfilter
 cd brainfilter
 pip install -e ".[test]"
 pytest

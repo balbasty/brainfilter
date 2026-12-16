@@ -15,7 +15,7 @@ The phases were tracked in #91:
 | P6 | #98 |
 | plain-string globs | #99 |
 | P7 (openneurofs) | neuroscales/openneurofs#2 |
-| P8 (brainspresso) | balbasty/brainspresso#66 |
+| P8 (brainspresso) | brainspresso/brainspresso#66 |
 
 The plan for P4 is `p4-filtered-paths-plan.md`. The plan for P8 is in brainspresso, at
 `docs/design/p8-brainfilter-migration.md`.
@@ -260,4 +260,4 @@ One PR per phase. P1, P6 and P7 run in parallel with the rest. P2, then P3, then
 | P5 | pruning at every level, recursive listing where the store has one, rebase of #81 | High-Effort Opus |
 | P6 | `copy` of filtered folders | Low-Effort Opus |
 | P7 | the `openneurofs` repository | Low-Effort Opus |
-| P8 | brainspresso migration (balbasty/brainspresso#9) | High-Effort Opus |
+| P8 | brainspresso migration (brainspresso/brainspresso#9) | High-Effort Opus |

@@ -43,8 +43,8 @@ docs = [
 
 
 [project.urls]
-Homepage = "https://github.com/balbasty/brainfilter"
-Issues = "https://github.com/balbasty/brainfilter/issues"
+Homepage = "https://github.com/brainspresso/brainfilter"
+Issues = "https://github.com/brainspresso/brainfilter/issues"
 
 [build-system]
 requires = [
