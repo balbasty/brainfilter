@@ -422,7 +422,10 @@ class _Filtered:
                     if cache is None or cache.stale:
                         cache = _selected(self, listings)
                     else:
-                        cache = _settle(self, self._journaled(cache, journal))
+                        cache = _settle(
+                            self, self._journaled(cache, journal),
+                            changed=journal,
+                        )
                     self._install(cache, version)
         return self._overlaid(cache, state) if overlay else cache
 
@@ -444,7 +447,8 @@ class _Filtered:
                         cache = await _aselected(self, listings)
                     else:
                         cache = await _asettle(
-                            self, self._journaled(cache, journal)
+                            self, self._journaled(cache, journal),
+                            changed=journal,
                         )
                     self._install(cache, version)
         return await self._aoverlaid(cache, state) if overlay else cache

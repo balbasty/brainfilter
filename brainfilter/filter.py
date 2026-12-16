@@ -2397,8 +2397,49 @@ async def _awalk_levels(
         level = below
 
 
+def _reselected(
+    filt: _Filtered, cache: _Cache, changed: Iterable[str] | None,
+) -> bool:
+    """Make the selection of a cache's listing again from the paths changed.
+
+    `cache.kept` must hold the selection of the listing as it was before
+    the paths in `changed` were written or removed (in `cache.found`).
+    Unless a file's selection may depend on other files of the listing (a
+    sidecar filter reads the sidecars it inherits from, and the association
+    looks at the files around it), each path is judged on its own, as
+    `_Selection` judges it: then only the changed paths are judged again,
+    and the cost of a write does not grow with the dataset. Returns whether
+    it did: otherwise the selection must be made again from the whole
+    listing (see `_settle`), and the cache is left as it was.
+    """
+    f, settings, state = filt.filter, filt.settings, cache.state
+    if changed is None or settings.associated or f._reads_sidecars:
+        return False
+    subjects = state.subjects
+    if subjects is None:
+        if f._reads_participants:
+            return False
+        subjects = [None] * len(f._leaves)
+    kept, found = set(cache.kept), cache.found
+    for rel in changed:
+        kept.discard(rel)
+        if rel not in found or not _considered(
+            rel, settings.folders, state.ignore,
+        ):
+            continue
+        verdict = _judged(f._leaves, f._node, rel, subjects)[2]
+        if verdict is None:     # not decided by the name: see `_Selection`
+            return False
+        if verdict:
+            kept.add(rel)
+    cache.kept = kept
+    _index(cache)
+    return True
+
+
 def _settle(
     filt: _Filtered, cache: _Cache, pending: Mapping | None = None,
+    changed: Iterable[str] | None = None,
 ) -> _Cache:
     """Make the selection of a cache's listing; return the cache.
 
@@ -2407,8 +2448,12 @@ def _settle(
     session folder the walk left out is listed after all when the
     association depends on it (see `_relisted`), a directory at a time,
     with the files of the blocks in `pending` (see `_Walk.pending`), until
-    the files that depend on it are settled.
+    the files that depend on it are settled. When `cache.kept` holds the
+    selection of the listing but for the paths in `changed`, only those may
+    be judged again (see `_reselected`).
     """
+    if _reselected(filt, cache, changed):
+        return cache
     f, settings, root, state = filt.filter, filt.settings, filt.root, cache.state
     found, contents = cache.found, cache.contents
     pending = pending or {}
@@ -2458,12 +2503,15 @@ def _settle(
 
 async def _asettle(
     filt: _Filtered, cache: _Cache, pending: Mapping | None = None,
+    changed: Iterable[str] | None = None,
 ) -> _Cache:
     """Make the selection of a cache's listing, as a coroutine (see `_settle`).
 
     The folders left out are listed a level at a time, every folder of a
     level at once.
     """
+    if _reselected(filt, cache, changed):
+        return cache
     f, settings, root, state = filt.filter, filt.settings, filt.root, cache.state
     found, contents = cache.found, cache.contents
     while True:
@@ -2523,14 +2571,34 @@ def _overlay(filt: _Filtered, cache: _Cache, state: _Walk) -> _Cache:
     again on a copy (see `_settle`): what a block holds is never kept in
     the cache.
     """
-    return _settle(filt, _with_pending(filt, cache, state), state.pending)
+    changed = _pending_files(cache, state)
+    return _settle(
+        filt, _with_pending(filt, cache, state), state.pending, changed,
+    )
 
 
 async def _aoverlay(filt: _Filtered, cache: _Cache, state: _Walk) -> _Cache:
     """Return a cache's selection with the files of the blocks open here (async)."""
+    changed = _pending_files(cache, state)
     return await _asettle(
-        filt, _with_pending(filt, cache, state), state.pending
+        filt, _with_pending(filt, cache, state), state.pending, changed,
     )
+
+
+def _pending_files(cache: _Cache, state: _Walk) -> list[str] | None:
+    """Return the files the blocks open here add to a cache's listing.
+
+    By their paths relative to the root; `None` when the blocks read
+    another `participants.tsv` than the cache did, which may change the
+    verdict of any file (see `_reselected`).
+    """
+    if state.subjects != cache.state.subjects:
+        return None
+    return [
+        "/".join((*parts, name))
+        for parts, names in state.pending.items()
+        for name, is_dir in names.items() if not is_dir
+    ]
 
 
 def _with_pending(filt: _Filtered, cache: _Cache, state: _Walk) -> _Cache:
