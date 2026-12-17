@@ -28,12 +28,16 @@ w["dataset_description.json"] = {"Name": "Associated files", "BIDSVersion": "1.1
 w["task-rest_events.json"] = {"trial_type": {"Description": "The condition"}}
 
 sub = w / "sub-01"
-(sub / "sub-01_scans.tsv").write_text("filename\nfunc/sub-01_task-rest_run-1_bold.nii.gz\n")
+(sub / "sub-01_scans.tsv").write_text(
+    "filename\nfunc/sub-01_task-rest_run-1_bold.nii.gz\n"
+)
 
 func = sub / "func"
 for run in ("1", "2"):
     (func / f"sub-01_task-rest_run-{run}_bold.nii.gz").write_bytes(b"")
-    (func / f"sub-01_task-rest_run-{run}_events.tsv").write_text("onset\tduration\n0\t1\n")
+    (func / f"sub-01_task-rest_run-{run}_events.tsv").write_text(
+        "onset\tduration\n0\t1\n"
+    )
 func["sub-01_task-rest_bold.json"] = {"RepetitionTime": 2.0, "B0FieldSource": "pepolar"}
 (func / "sub-01_task-rest_run-1_physio.tsv.gz").write_bytes(b"")
 func["sub-01_task-rest_run-1_physio.json"] = {"SamplingFrequency": 100}
@@ -66,7 +70,9 @@ meg = sub / "meg"
 pet = sub / "pet"
 (pet / "sub-01_trc-FDG_pet.nii.gz").write_bytes(b"")
 for recording in ("autosampler", "manual"):
-    (pet / f"sub-01_trc-FDG_recording-{recording}_blood.tsv").write_text("time\tplasma_radioactivity\n")
+    (pet / f"sub-01_trc-FDG_recording-{recording}_blood.tsv").write_text(
+        "time\tplasma_radioactivity\n"
+    )
 pet["sub-01_trc-FDG_recording-manual_blood.json"] = {"PlasmaAvail": True}
 
 mrs = sub / "mrs"
@@ -267,8 +273,9 @@ added: here the sidecars and companions alone, without the tables and the
 images.
 
 ```pycon
->>> for path in files(ds.with_filter(run=1, suffix="bold",
-...                                 associated={"sidecar", "companion"})):
+>>> for path in files(
+...     ds.with_filter(run=1, suffix="bold", associated={"sidecar", "companion"})
+... ):
 ...     print(path.relative_to(ds))
 sub-01/func/sub-01_task-rest_bold.json
 sub-01/func/sub-01_task-rest_run-1_bold.nii.gz

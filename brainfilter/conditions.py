@@ -5,6 +5,7 @@ returns whether it matches. `Glob` and `Regex` test one pattern; `And`
 and `Or` combine conditions; `Globish` and `Regexish` build a single
 condition, or an any-of, from one or several patterns.
 """
+
 from __future__ import annotations
 
 import fnmatch
@@ -146,9 +147,7 @@ class Regex(Regexish):
     expected, such as a label filter of `brainfilter.BidsFilter`.
     """
 
-    def __init__(
-        self, pattern: re.Pattern | str, full: bool | None = None
-    ) -> None:
+    def __init__(self, pattern: re.Pattern | str, full: bool | None = None) -> None:
         if pattern is self:
             # `Regexish(regex)` returned `regex`, which Python re-initializes
             return
@@ -276,10 +275,13 @@ def _as_conditions(cond: tuple, self: Condition) -> list[Condition]:
         # `Globish(obj)` returned `obj`, which Python re-initializes
         return self.cond
     return [
-        c if isinstance(c, Condition) else
-        Regex(c) if isinstance(c, re.Pattern) else
-        Glob(c) if isinstance(c, (str, Path)) else
-        NotACondition(c)
+        c
+        if isinstance(c, Condition)
+        else Regex(c)
+        if isinstance(c, re.Pattern)
+        else Glob(c)
+        if isinstance(c, (str, Path))
+        else NotACondition(c)
         for c in cond
     ]
 

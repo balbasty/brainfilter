@@ -187,6 +187,7 @@ The `include`/`exclude` patterns are matched against the relative path
 instead, and a regex there is found anywhere in it (`re.search`) unless
 anchored.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -252,8 +253,12 @@ _NEVER_IGNORED = frozenset({"dataset_description.json", ".bidsignore"})
 # BidsFilter keywords that are entity filters under another name.
 # The keywords that were renamed before release, and what to write instead.
 _RENAMED = {
-    "subjects": "sub=", "sessions": "ses=", "tasks": "task=",
-    "datatypes": "datatype=", "suffixes": "suffix=", "extensions": "extension=",
+    "subjects": "sub=",
+    "sessions": "ses=",
+    "tasks": "task=",
+    "datatypes": "datatype=",
+    "suffixes": "suffix=",
+    "extensions": "extension=",
     "exclude_subjects": "sub=Not(...)",
 }
 
@@ -264,18 +269,30 @@ _DESCRIPTION = "dataset_description.json"
 
 # The markers of presence, from `typing` and `typing_extensions` (distinct
 # objects on older Pythons), compared by identity.
-_ABSENT_MARKERS = tuple({
-    id(m): m for m in (
-        typing.NoReturn, getattr(typing, "Never", None),
-        typing_extensions.Never, typing_extensions.NoReturn,
-    ) if m is not None
-}.values())
-_PRESENT_MARKERS = tuple({
-    id(m): m for m in (
-        typing.Any, getattr(typing, "Required", None),
-        typing_extensions.Any, typing_extensions.Required,
-    ) if m is not None
-}.values())
+_ABSENT_MARKERS = tuple(
+    {
+        id(m): m
+        for m in (
+            typing.NoReturn,
+            getattr(typing, "Never", None),
+            typing_extensions.Never,
+            typing_extensions.NoReturn,
+        )
+        if m is not None
+    }.values()
+)
+_PRESENT_MARKERS = tuple(
+    {
+        id(m): m
+        for m in (
+            typing.Any,
+            getattr(typing, "Required", None),
+            typing_extensions.Any,
+            typing_extensions.Required,
+        )
+        if m is not None
+    }.values()
+)
 
 # The exceptions that make a test fail on a value instead of raising: what
 # a test of the wrong type of value raises (`None < 0.03`, `(2).lower()`).
@@ -379,8 +396,8 @@ class _LabelMatch:
     """
 
     def __init__(self, values: list, key: str | None, index: bool) -> None:
-        self.absent = False      # `Never`: no such entity
-        self.present = False     # `Any` / `Required`: any label
+        self.absent = False  # `Never`: no such entity
+        self.present = False  # `Any` / `Required`: any label
         self.exact: set[object] = set()
         self.numbers: set[int] = set()
         self.tests: list[Callable[[object], bool]] = []
@@ -390,7 +407,7 @@ class _LabelMatch:
             if item is None:
                 raise TypeError(
                     "BidsFilter got None among the values of a filter: None "
-                    "means no filter; use Missing (typing.Never) for \"absent\""
+                    'means no filter; use Missing (typing.Never) for "absent"'
                 )
             if _is_marker(item, _ABSENT_MARKERS):
                 self.absent = True
@@ -410,7 +427,7 @@ class _LabelMatch:
                 continue
             item = str(item)
             if key and item.startswith(key + "-"):
-                item = item[len(key) + 1:]
+                item = item[len(key) + 1 :]
             if _is_glob(item):
                 self.tests.append(_LabelGlob(item))
                 continue
@@ -450,7 +467,7 @@ def _refuse_not_none(value: object) -> None:
     if isinstance(value, Not) and value.value is None:
         raise TypeError(
             "BidsFilter got Not(None): None means no filter, so it has no "
-            "opposite; use Present for \"present\" or Missing for \"absent\""
+            'opposite; use Present for "present" or Missing for "absent"'
         )
 
 
@@ -463,7 +480,9 @@ def _refuse_nested_not(item: object) -> None:
 
 
 def _matcher(
-    value: object, key: str | None, index: bool = False,
+    value: object,
+    key: str | None,
+    index: bool = False,
 ) -> _LabelMatch | _NotMatch | None:
     """Build the test of a label filter; `None` or an empty set keeps all."""
     _refuse_not_none(value)
@@ -496,22 +515,23 @@ def _equal(value: object, expected: object) -> bool:
     """
     if isinstance(value, bool) or isinstance(expected, bool):
         return (
-            isinstance(value, bool) and isinstance(expected, bool)
-            and value == expected
+            isinstance(value, bool) and isinstance(expected, bool) and value == expected
         )
     if isinstance(expected, (list, tuple)):
         return (
-            isinstance(value, (list, tuple)) and len(value) == len(expected)
+            isinstance(value, (list, tuple))
+            and len(value) == len(expected)
             and all(map(_equal, value, expected))
         )
     if isinstance(expected, Mapping):
         return (
-            isinstance(value, Mapping) and set(value) == set(expected)
+            isinstance(value, Mapping)
+            and set(value) == set(expected)
             and all(_equal(value[k], expected[k]) for k in expected)
         )
     try:
         return bool(value == expected)
-    except Exception:  # noqa: BLE001 -- a value that cannot be compared
+    except Exception:
         return False
 
 
@@ -591,13 +611,15 @@ def _value_matcher(value: object) -> _ValueMatch | _NotMatch | None:
 
 
 def _value_matchers(
-    given: Mapping, what: str,
+    given: Mapping,
+    what: str,
 ) -> dict[str, _ValueMatch | _NotMatch]:
     tests = {}
     for key, value in given.items():
         if not isinstance(key, str):
-            raise TypeError(f"BidsFilter got a {what} filter on {key!r}: a name "
-                            "must be a string")
+            raise TypeError(
+                f"BidsFilter got a {what} filter on {key!r}: a name must be a string"
+            )
         match = _value_matcher(value)
         if match is not None:
             tests[key] = match
@@ -638,7 +660,8 @@ def _patterns(value: object, keyword: str = "include") -> object:
     for item in values:
         _refuse_nested_not(item)
         if (
-            item is None or _is_marker(item, _ABSENT_MARKERS)
+            item is None
+            or _is_marker(item, _ABSENT_MARKERS)
             or _is_marker(item, _PRESENT_MARKERS)
         ):
             raise TypeError(
@@ -652,8 +675,17 @@ def _patterns(value: object, keyword: str = "include") -> object:
 
 # The keywords of `BidsFilter` itself, beside the entities.
 _KEYWORDS = (
-    "datatype", "suffix", "extension", "kind", "include", "exclude",
-    "associated", "folders", "entities", "sidecar", "participants",
+    "datatype",
+    "suffix",
+    "extension",
+    "kind",
+    "include",
+    "exclude",
+    "associated",
+    "folders",
+    "entities",
+    "sidecar",
+    "participants",
     "bidsignore",
 )
 
@@ -674,7 +706,7 @@ def _meant_keyword(name: str) -> str | None:
     for keyword in _KEYWORDS:
         if low in (keyword[:-1], keyword[:-2]) and keyword.endswith("s"):
             return keyword
-    if low.endswith("es") and low[:-2] in _KEYWORDS:   # Suffixes
+    if low.endswith("es") and low[:-2] in _KEYWORDS:  # Suffixes
         return low[:-2]
     return None
 
@@ -874,17 +906,31 @@ class BidsFilter:
             folders = list(folders)
         self._args = [
             *((k, v) for k, v in kwargs.items() if not k[:1].isupper()),
-            *((k, v) for k, v in (
-                ("datatype", datatype), ("suffix", suffix),
-                ("extension", extension), ("kind", kind),
-            ) if v is not None),
+            *(
+                (k, v)
+                for k, v in (
+                    ("datatype", datatype),
+                    ("suffix", suffix),
+                    ("extension", extension),
+                    ("kind", kind),
+                )
+                if v is not None
+            ),
             *((k, v) for k, v in kwargs.items() if k[:1].isupper()),
-            *((k, v) for k, v in (
-                ("include", include), ("exclude", exclude),
-                ("entities", entities), ("sidecar", sidecar),
-                ("participants", participants), ("associated", associated),
-                ("folders", folders), ("bidsignore", bidsignore),
-            ) if v is not None),
+            *(
+                (k, v)
+                for k, v in (
+                    ("include", include),
+                    ("exclude", exclude),
+                    ("entities", entities),
+                    ("sidecar", sidecar),
+                    ("participants", participants),
+                    ("associated", associated),
+                    ("folders", folders),
+                    ("bidsignore", bidsignore),
+                )
+                if v is not None
+            ),
         ]
         fields = {k: v for k, v in kwargs.items() if k[:1].isupper()}
         kwargs = {k: v for k, v in kwargs.items() if k not in fields}
@@ -893,7 +939,8 @@ class BidsFilter:
         if unknown:
             hints = "".join(
                 f"; use {_RENAMED[k]} instead of {k}="
-                for k in sorted(unknown) if k in _RENAMED
+                for k in sorted(unknown)
+                if k in _RENAMED
             )
             raise TypeError(
                 f"BidsFilter got unknown keywords {', '.join(sorted(unknown))}"
@@ -902,7 +949,7 @@ class BidsFilter:
                 "with a capital letter or with sidecar={field: value}"
             )
         given: dict[str, object] = {}
-        spelt: dict[str, str] = {}      # entity key -> the name it was given by
+        spelt: dict[str, str] = {}  # entity key -> the name it was given by
         for name, value in [*(entities or {}).items(), *kwargs.items()]:
             key = _entity_key(str(name))
             if key in given:
@@ -930,8 +977,10 @@ class BidsFilter:
         _check_kinds(kind)
         self.parts: dict[str, _LabelMatch | _NotMatch] = {}
         for part, value in (
-            ("datatype", datatype), ("suffix", suffix),
-            ("extension", _dotted(extension)), ("kind", kind),
+            ("datatype", datatype),
+            ("suffix", suffix),
+            ("extension", _dotted(extension)),
+            ("kind", kind),
         ):
             match = _matcher(value, None)
             if match is not None:
@@ -989,7 +1038,10 @@ class BidsFilter:
         return _Combined("~", (self,))
 
     def _with_options(
-        self, *, associated: object = None, folders: object = None,
+        self,
+        *,
+        associated: object = None,
+        folders: object = None,
         bidsignore: object = None,
     ) -> BidsFilter:
         """Return this filter with other options (`None` keeps an option).
@@ -999,10 +1051,13 @@ class BidsFilter:
         itself is unchanged when no option is given.
         """
         given = {
-            key: value for key, value in (
-                ("associated", associated), ("folders", folders),
+            key: value
+            for key, value in (
+                ("associated", associated),
+                ("folders", folders),
                 ("bidsignore", bidsignore),
-            ) if value is not None
+            )
+            if value is not None
         }
         if not given:
             return self
@@ -1035,7 +1090,9 @@ class BidsFilter:
         ]
 
     def _settings(
-        self, associated: object = None, folders: object = None,
+        self,
+        associated: object = None,
+        folders: object = None,
         bidsignore: object = None,
     ) -> _Settings:
         """Return the options of one selection: the call's, else the filter's."""
@@ -1054,7 +1111,9 @@ class BidsFilter:
 
     # -- one filter of an expression -----------------------------------------
     def _judge(
-        self, name: _Name, subjects: set[str] | None = None,
+        self,
+        name: _Name,
+        subjects: set[str] | None = None,
     ) -> bool | None:
         """Whether this filter matches a name: `True`, `False` or `None`.
 
@@ -1078,9 +1137,7 @@ class BidsFilter:
         if self.participants:
             sub = entities.get("sub")
             if sub is None:
-                if not all(
-                    test(_ABSENT) for test in self.participants.values()
-                ):
+                if not all(test(_ABSENT) for test in self.participants.values()):
                     return False
             elif subjects is None:
                 answer = None
@@ -1091,7 +1148,9 @@ class BidsFilter:
         return answer
 
     def _judge_below(
-        self, below: _Name | _Below, subjects: set[str] | None = None,
+        self,
+        below: _Name | _Below,
+        subjects: set[str] | None = None,
     ) -> bool | None:
         """Whether this filter matches the names below a prefix.
 
@@ -1133,7 +1192,9 @@ class BidsFilter:
         return answer
 
     def _outcomes_below(
-        self, below: _Name | _Below, subjects: set[str] | None,
+        self,
+        below: _Name | _Below,
+        subjects: set[str] | None,
         told: frozenset[str],
     ) -> frozenset:
         """Return the answers `_judge_below` may give for a folder below a prefix.
@@ -1157,16 +1218,21 @@ class BidsFilter:
         open_labels = bool(self.participants) and (
             subjects is None or labels is None or None in labels
         )
-        undecided = [
-            key for key, match in self.entities.items()
-            if _over(match, below.entities.get(key)) is None
-        ] + [
-            part for part, match in self.parts.items()
-            if _over(match, known.get(part)) is None
-        ] + (["sub"] if open_labels else [])
+        undecided = (
+            [
+                key
+                for key, match in self.entities.items()
+                if _over(match, below.entities.get(key)) is None
+            ]
+            + [
+                part
+                for part, match in self.parts.items()
+                if _over(match, known.get(part)) is None
+            ]
+            + (["sub"] if open_labels else [])
+        )
         tellable = all(key in told for key in undecided) and not (
-            self.include is not None or self.exclude is not None
-            or self.sidecar
+            self.include is not None or self.exclude is not None or self.sidecar
         )
         outcomes = {None}
         if any(key in told for key in undecided):
@@ -1203,9 +1269,7 @@ class BidsFilter:
         >>> BidsFilter(RepetitionTime=2).matches("sub-01/anat/sub-01_T1w.nii.gz")
         """
         named = _name(_relative(name, None))
-        return _evaluate(
-            self._node, [leaf._judge(named) for leaf in self._leaves]
-        )
+        return _evaluate(self._node, [leaf._judge(named) for leaf in self._leaves])
 
     def could_match(self, prefix: object) -> bool:
         """Whether a name below `prefix` may match the filter.
@@ -1250,9 +1314,10 @@ class BidsFilter:
         True
         """
         below = _below(_relative(prefix, None))
-        return _evaluate(
-            self._node, [leaf._judge_below(below) for leaf in self._leaves]
-        ) is not False
+        return (
+            _evaluate(self._node, [leaf._judge_below(below) for leaf in self._leaves])
+            is not False
+        )
 
     def _ignores(self, name: object, *, folders: object = None) -> bool:
         """Whether a listing ignores a name, whatever it matches.
@@ -1270,7 +1335,9 @@ class BidsFilter:
         return _ignored(_relative(name, None), settings.folders)
 
     def _could_match(
-        self, prefix: str, subjects: list[set[str] | None] | None,
+        self,
+        prefix: str,
+        subjects: list[set[str] | None] | None,
     ) -> bool:
         """`could_match`, with the subjects of each participants filter."""
         below = _below(prefix)
@@ -1375,8 +1442,11 @@ class BidsFilter:
         if settings.bidsignore and _BIDSIGNORE in items:
             given = items[_BIDSIGNORE]
             source = (
-                in_family(given, BidsPath) if _readable(given)
-                else None if base is None else base / _BIDSIGNORE
+                in_family(given, BidsPath)
+                if _readable(given)
+                else None
+                if base is None
+                else base / _BIDSIGNORE
             )
             if source is not None:
                 try:
@@ -1389,7 +1459,11 @@ class BidsFilter:
             assert base is not None
             subjects = self._subject_sets(self._participants(base, None))
         selection = _Selection(
-            self, items, settings.folders, ignore, subjects,
+            self,
+            items,
+            settings.folders,
+            ignore,
+            subjects,
             settings.associated,
         )
         sources = {}
@@ -1462,7 +1536,9 @@ class _Combined(BidsFilter):
     def __init__(self, op: str, operands: tuple[BidsFilter, ...]) -> None:
         if op != "~":
             operands = tuple(
-                inner for operand in operands for inner in (
+                inner
+                for operand in operands
+                for inner in (
                     operand._operands
                     if isinstance(operand, _Combined) and operand._op == op
                     else (operand,)
@@ -1489,9 +1565,10 @@ class _Combined(BidsFilter):
         self, given: dict[str, object], done: dict[int, BidsFilter]
     ) -> BidsFilter:
         if id(self) not in done:
-            done[id(self)] = _combined(self._op, tuple(
-                operand._rebuilt(given, done) for operand in self._operands
-            ))
+            done[id(self)] = _combined(
+                self._op,
+                tuple(operand._rebuilt(given, done) for operand in self._operands),
+            )
         return done[id(self)]
 
     def __repr__(self) -> str:
@@ -1519,7 +1596,9 @@ def _combined(op: str, operands: tuple[BidsFilter, ...]) -> _Combined:
 
 
 def _compile(
-    f: BidsFilter, leaves: list[BidsFilter], index: dict[int, int],
+    f: BidsFilter,
+    leaves: list[BidsFilter],
+    index: dict[int, int],
 ) -> object:
     """Return the node of `f`, adding the plain filters in it to `leaves`."""
     if isinstance(f, _Combined):
@@ -1576,7 +1655,9 @@ def _shown_option(value: object) -> str:
 
 
 def _evaluate(
-    node: object, values: list[bool | None], negation: bool | None = None,
+    node: object,
+    values: list[bool | None],
+    negation: bool | None = None,
 ) -> bool | None:
     """Evaluate an expression of `_Combined` on the answers of its filters.
 
@@ -1592,7 +1673,7 @@ def _evaluate(
             return negation
         value = _evaluate(children[0], values)
         return None if value is None else not value
-    stop = op == "or"       # the answer that decides an `or` (an `and`)
+    stop = op == "or"  # the answer that decides an `or` (an `and`)
     result: bool | None = not stop
     for child in children:
         value = _evaluate(child, values, negation)
@@ -1679,7 +1760,7 @@ def _check_kinds(value: object) -> None:
         return
     if value is None:
         return
-    for item in (value if _is_many(value) else [value]):  # type: ignore
+    for item in value if _is_many(value) else [value]:  # type: ignore
         if isinstance(item, str) and item not in KINDS and not _is_glob(item):
             raise ValueError(
                 f"BidsFilter got kind={item!r}: a kind of file is one of "
@@ -1712,12 +1793,23 @@ class _Name:
     """
 
     __slots__ = (
-        "path", "parts", "parsed", "item", "folder", "entities", "suffix",
-        "extension", "datatype", "_kind",
+        "path",
+        "parts",
+        "parsed",
+        "item",
+        "folder",
+        "entities",
+        "suffix",
+        "extension",
+        "datatype",
+        "_kind",
     )
 
     def __init__(
-        self, path: str, parts: tuple[str, ...], parsed: ParsedPath,
+        self,
+        path: str,
+        parts: tuple[str, ...],
+        parsed: ParsedPath,
         entities: dict,
     ) -> None:
         self.path = path
@@ -1744,14 +1836,12 @@ def _name(path: str) -> _Name:
     parts = tuple(path.split("/"))
     entities = parsed.entities
     if "sub" not in entities or "ses" not in entities:
-        folders = parts[_root_depth(parts):-1]
+        folders = parts[_root_depth(parts) : -1]
         if folders and _is_entity_directory(folders[0], "sub"):
             entities = dict(entities)
             entities.setdefault("sub", parse_name(folders[0]).entities["sub"])
             if len(folders) > 1 and _is_entity_directory(folders[1], "ses"):
-                entities.setdefault(
-                    "ses", parse_name(folders[1]).entities["ses"]
-                )
+                entities.setdefault("ses", parse_name(folders[1]).entities["ses"])
     return _Name(path, parts, parsed, entities)
 
 
@@ -1791,18 +1881,23 @@ def _below(prefix: str) -> _Name | _Below:
     parts = tuple(p for p in prefix.split("/") if p and p != ".")
     i = data_directory((*parts, "_")) if parts else None
     if i is not None and (
-        i < len(parts) - 1
-        or parse_name(parts[i]).extension in DIRECTORY_EXTENSIONS
+        i < len(parts) - 1 or parse_name(parts[i]).extension in DIRECTORY_EXTENSIONS
     ):
         return _name("/".join((*parts, "_")))
-    rel = parts[_root_depth(parts, folder=True):]
+    rel = parts[_root_depth(parts, folder=True) :]
     folders, start = rel, None
     if rel:
         last = parse_name(rel[-1].rstrip("_"))
-        if last.entities and last.suffix is None and not last.extension and (
-            rel[-1].endswith("_") or (
-                len(last.entities) > 1
-                and datatype_index((*parts[:-1], "_")) == len(parts) - 2
+        if (
+            last.entities
+            and last.suffix is None
+            and not last.extension
+            and (
+                rel[-1].endswith("_")
+                or (
+                    len(last.entities) > 1
+                    and datatype_index((*parts[:-1], "_")) == len(parts) - 2
+                )
             )
         ):
             folders, start = rel[:-1], last.entities
@@ -1811,17 +1906,16 @@ def _below(prefix: str) -> _Name | _Below:
     if folders and _is_entity_directory(folders[0], "sub"):
         entities["sub"] = frozenset({parse_name(folders[0]).entities["sub"]})
         if len(folders) > 1 and _is_entity_directory(folders[1], "ses"):
-            entities["ses"] = frozenset(
-                {parse_name(folders[1]).entities["ses"]}
-            )
+            entities["ses"] = frozenset({parse_name(folders[1]).entities["ses"]})
         elif len(folders) > 1 and folders[1] in DATATYPES:
             # a datatype folder of a subject without sessions: in valid
             # BIDS, no name below it has a session
             entities["ses"] = frozenset({None})
     elif folders and (
-        folders[0].startswith(".") or folders[0] in _OTHER_FOLDERS or not (
-            folders[0].startswith("sub-")
-            or folders[0] in ("phenotype", "derivatives")
+        folders[0].startswith(".")
+        or folders[0] in _OTHER_FOLDERS
+        or not (
+            folders[0].startswith("sub-") or folders[0] in ("phenotype", "derivatives")
         )
     ):
         # optional, hidden and unknown top-level folders
@@ -1832,11 +1926,18 @@ def _below(prefix: str) -> _Name | _Below:
     # of a dataset).
     folder = parts if start is None else parts[:-1]
     found = datatype_of((*folder, "_"))
-    if found is not None or start is not None or not (
-        folders in ((), ("derivatives",)) or (
-            _is_entity_directory(folders[0], "sub") and (
-                len(folders) == 1 or len(folders) == 2
-                and _is_entity_directory(folders[1], "ses")
+    if (
+        found is not None
+        or start is not None
+        or not (
+            folders in ((), ("derivatives",))
+            or (
+                _is_entity_directory(folders[0], "sub")
+                and (
+                    len(folders) == 1
+                    or len(folders) == 2
+                    and _is_entity_directory(folders[1], "ses")
+                )
             )
         )
     ):
@@ -1877,16 +1978,16 @@ def _ignored(path: str, folders: frozenset[str]) -> bool:
         return True
     parts = path.split("/")
     boundary = data_directory(parts)
-    named = parts if boundary is None else parts[:boundary + 1]
+    named = parts if boundary is None else parts[: boundary + 1]
     if any(p.startswith(".") for p in named) or _is_bids_directory(tuple(parts)):
         return True
-    return len(parts) > 1 and parts[0] in OPTIONAL_FOLDERS and (
-        parts[0] not in folders
-    )
+    return len(parts) > 1 and parts[0] in OPTIONAL_FOLDERS and (parts[0] not in folders)
 
 
 def _considered(
-    path: str, folders: frozenset[str], ignore: _BidsIgnore | None,
+    path: str,
+    folders: frozenset[str],
+    ignore: _BidsIgnore | None,
 ) -> bool:
     """Whether a selection considers a file of its listing.
 
@@ -1899,7 +2000,9 @@ def _considered(
 
 
 def _judged(
-    leaves: tuple[BidsFilter, ...], node: object, path: str,
+    leaves: tuple[BidsFilter, ...],
+    node: object,
+    path: str,
     subjects: list[set[str] | None],
 ) -> tuple[_Name, list[bool | None], bool | None]:
     """Judge a relative path: its name, each filter's answer, and the verdict.
@@ -1914,7 +2017,10 @@ def _judged(
 
 
 def _verdict(
-    f: BidsFilter, settings: _Settings, rel: str, state: _Walk,
+    f: BidsFilter,
+    settings: _Settings,
+    rel: str,
+    state: _Walk,
 ) -> bool | None:
     """Whether a listing keeps the file at `rel`, by its name alone.
 
@@ -1953,7 +2059,9 @@ class _RuledOut:
     """
 
     def __init__(
-        self, f: BidsFilter, subjects: list[set[str] | None],
+        self,
+        f: BidsFilter,
+        subjects: list[set[str] | None],
         enabled: bool = True,
     ) -> None:
         self.f = f
@@ -1963,16 +2071,19 @@ class _RuledOut:
         self.folders: dict[
             tuple[str, str], list[tuple[str, tuple[str, ...]]] | None
         ] = {}
-        self.verdicts: dict[str, bool] = {}   # folder -> may match below
+        self.verdicts: dict[str, bool] = {}  # folder -> may match below
         # Only a filter on the labels (or on participants.tsv) rules a
         # folder out, in practice: the others are not asked (a guess, which
         # only saves time).
         leaves = f._leaves
         self.by_ses = enabled and any("ses" in leaf.entities for leaf in leaves)
-        self.by_sub = enabled and (self.by_ses or any(
-            "sub" in leaf.entities or leaf.participants
-            or leaf._matches_nothing for leaf in leaves
-        ))
+        self.by_sub = enabled and (
+            self.by_ses
+            or any(
+                "sub" in leaf.entities or leaf.participants or leaf._matches_nothing
+                for leaf in leaves
+            )
+        )
 
     def __call__(self, path: str) -> bool:
         if not self.by_sub or not path.startswith("sub-"):
@@ -1996,7 +2107,9 @@ class _RuledOut:
         return True
 
     def _labels(
-        self, sub: str, ses: str,
+        self,
+        sub: str,
+        ses: str,
     ) -> list[tuple[str, tuple[str, ...]]] | None:
         """Return the labels a name below `sub/ses` must agree with.
 
@@ -2016,16 +2129,13 @@ class _RuledOut:
                 return None
             folders.append(ses)
         return [
-            (folder[:4], tuple(folder + end for end in "_/."))
-            for folder in folders
+            (folder[:4], tuple(folder + end for end in "_/.")) for folder in folders
         ]
 
     def _may_match(self, folder: str) -> bool:
         verdict = self.verdicts.get(folder)
         if verdict is None:
-            verdict = self.verdicts[folder] = self.f._could_match(
-                folder, self.subjects
-            )
+            verdict = self.verdicts[folder] = self.f._could_match(folder, self.subjects)
         return verdict
 
 
@@ -2096,23 +2206,26 @@ class _Selection:
             # `.bidsignore` names included; not a hidden one, nor another
             # JSON (in `code/`, say), which is never read as a sidecar.
             candidates = [
-                parse_path(p) for p in listed
+                parse_path(p)
+                for p in listed
                 if p.endswith(".json")
                 and not any(part.startswith(".") for part in p.split("/"))
                 and _supplies_values(tuple(p.split("/")))
             ]
             by_item = _sidecar_chains(
                 [name.parsed for name, _ in self.open.values()],
-                candidates, self.scopes,
+                candidates,
+                self.scopes,
             )
             for path, (name, _) in self.open.items():
                 chain = by_item[name.item]
                 if (
-                    name.item == path and name.extension == ".json"
+                    name.item == path
+                    and name.extension == ".json"
                     and name.suffix is not None
                     and name.kind in _VALUE_KINDS
                 ):
-                    chain = (path, *chain)   # a sidecar is its own first
+                    chain = (path, *chain)  # a sidecar is its own first
                 self.chains[path] = chain
         self.reads = {rel for chain in self.chains.values() for rel in chain}
 
@@ -2137,6 +2250,7 @@ class _Selection:
 
 # -- selections: the cache of a filtered path -------------------------------------
 
+
 class _Cache:
     """One selection under a dataset root, kept on a filtered path's `_Filtered`.
 
@@ -2155,8 +2269,15 @@ class _Cache:
     """
 
     __slots__ = (
-        "contents", "dirs", "found", "kept", "links", "missing", "stale",
-        "state", "tree",
+        "contents",
+        "dirs",
+        "found",
+        "kept",
+        "links",
+        "missing",
+        "stale",
+        "state",
+        "tree",
     )
 
     def __init__(self, state: _Walk) -> None:
@@ -2210,7 +2331,8 @@ def _selected(filt: _Filtered, known: Mapping | None = None) -> _Cache:
         for parts, directory in level:
             try:
                 children = (
-                    known[parts] if known is not None and parts in known
+                    known[parts]
+                    if known is not None and parts in known
                     else _list(directory)
                 )
             except OSError:
@@ -2248,8 +2370,11 @@ async def _aselected(filt: _Filtered, known: Mapping | None = None) -> _Cache:
 
 
 def _add_link(
-    f: BidsFilter, settings: _Settings, cache: _Cache,
-    parts: tuple[str, ...], child: object,
+    f: BidsFilter,
+    settings: _Settings,
+    cache: _Cache,
+    parts: tuple[str, ...],
+    child: object,
 ) -> None:
     """Show a symbolic link to a folder as a walk would show the folder.
 
@@ -2262,7 +2387,10 @@ def _add_link(
 
 
 def _add_whole(
-    filt: _Filtered, cache: _Cache, parts: tuple[str, ...], folder: object,
+    filt: _Filtered,
+    cache: _Cache,
+    parts: tuple[str, ...],
+    folder: object,
     entries: list,
 ) -> None:
     """Add to a selection's listing what is below a folder listed whole.
@@ -2271,9 +2399,7 @@ def _add_whole(
     the listing, and a folder is shown if a walk would list it
     (`_descend`).
     """
-    for below, path, is_dir, shown in _whole(
-        filt, cache.state, parts, folder, entries
-    ):
+    for below, path, is_dir, shown in _whole(filt, cache.state, parts, folder, entries):
         if not is_dir:
             cache.found["/".join((*parts, *below))] = path
         elif shown:
@@ -2281,7 +2407,10 @@ def _add_whole(
 
 
 def _whole(
-    filt: _Filtered, state: _Walk, parts: tuple[str, ...], folder: object,
+    filt: _Filtered,
+    state: _Walk,
+    parts: tuple[str, ...],
+    folder: object,
     entries: list,
 ) -> Iterator[tuple[tuple[str, ...], typing.Any, bool, bool]]:
     """Read what is below a folder listed whole, at `parts` below the root.
@@ -2297,9 +2426,7 @@ def _whole(
     listed = {}
     read = []
     for path, is_dir in entries:
-        below = tuple(
-            PurePosixPath(path.relative_to(folder).as_posix()).parts
-        )
+        below = tuple(PurePosixPath(path.relative_to(folder).as_posix()).parts)
         read.append((below, path, is_dir))
         if is_dir:
             listed[below] = path
@@ -2310,8 +2437,12 @@ def _whole(
         for depth in range(1, len(below) + 1):
             here = below[:depth]
             if here not in shown:
-                shown[here] = shown[below[:depth - 1]] and _descend(
-                    f, settings, (*parts, *below[:depth - 1]), here[-1], state,
+                shown[here] = shown[below[: depth - 1]] and _descend(
+                    f,
+                    settings,
+                    (*parts, *below[: depth - 1]),
+                    here[-1],
+                    state,
                 )
                 path = listed.get(here)
                 if path is None:
@@ -2327,9 +2458,12 @@ def _whole(
 
 
 async def _awalk_levels(
-    filt: _Filtered, cache: _Cache,
-    level: list[tuple[tuple[str, ...], AsyncBidsPath]], prune: bool,
-    unsure: _Unsure | None, known: Mapping | None = None,
+    filt: _Filtered,
+    cache: _Cache,
+    level: list[tuple[tuple[str, ...], AsyncBidsPath]],
+    prune: bool,
+    unsure: _Unsure | None,
+    known: Mapping | None = None,
     pending: Mapping | None = None,
 ) -> None:
     """Walk folders of a selection's dataset a level at a time (async).
@@ -2362,7 +2496,8 @@ async def _awalk_levels(
     whole: list[tuple[tuple[str, ...], AsyncBidsPath]] = []
     while level or whole:
         listings, trees = await asyncio.gather(
-            _gather(listing, level), _gather(whole_of, whole),
+            _gather(listing, level),
+            _gather(whole_of, whole),
         )
         for (parts, folder), tree in zip(whole, trees):
             _add_whole(filt, cache, parts, folder, tree)
@@ -2382,7 +2517,12 @@ async def _awalk_levels(
                     if prune:
                         _add_link(f, settings, cache, parts, child)
                 elif _descend(
-                    f, settings, parts, child.name, state, prune=prune,
+                    f,
+                    settings,
+                    parts,
+                    child.name,
+                    state,
+                    prune=prune,
                 ):
                     if not prune:
                         below.append((here, child))
@@ -2398,7 +2538,9 @@ async def _awalk_levels(
 
 
 def _reselected(
-    filt: _Filtered, cache: _Cache, changed: Iterable[str] | None,
+    filt: _Filtered,
+    cache: _Cache,
+    changed: Iterable[str] | None,
 ) -> bool:
     """Make the selection of a cache's listing again from the paths changed.
 
@@ -2424,11 +2566,13 @@ def _reselected(
     for rel in changed:
         kept.discard(rel)
         if rel not in found or not _considered(
-            rel, settings.folders, state.ignore,
+            rel,
+            settings.folders,
+            state.ignore,
         ):
             continue
         verdict = _judged(f._leaves, f._node, rel, subjects)[2]
-        if verdict is None:     # not decided by the name: see `_Selection`
+        if verdict is None:  # not decided by the name: see `_Selection`
             return False
         if verdict:
             kept.add(rel)
@@ -2438,7 +2582,9 @@ def _reselected(
 
 
 def _settle(
-    filt: _Filtered, cache: _Cache, pending: Mapping | None = None,
+    filt: _Filtered,
+    cache: _Cache,
+    pending: Mapping | None = None,
     changed: Iterable[str] | None = None,
 ) -> _Cache:
     """Make the selection of a cache's listing; return the cache.
@@ -2459,7 +2605,11 @@ def _settle(
     pending = pending or {}
     while True:
         selection = _Selection(
-            f, found, settings.folders, state.ignore, state.subjects,
+            f,
+            found,
+            settings.folders,
+            state.ignore,
+            state.subjects,
             settings.associated,
         )
         for rel in sorted(selection.reads - contents.keys()):
@@ -2502,7 +2652,9 @@ def _settle(
 
 
 async def _asettle(
-    filt: _Filtered, cache: _Cache, pending: Mapping | None = None,
+    filt: _Filtered,
+    cache: _Cache,
+    pending: Mapping | None = None,
     changed: Iterable[str] | None = None,
 ) -> _Cache:
     """Make the selection of a cache's listing, as a coroutine (see `_settle`).
@@ -2516,22 +2668,29 @@ async def _asettle(
     found, contents = cache.found, cache.contents
     while True:
         selection = _Selection(
-            f, found, settings.folders, state.ignore, state.subjects,
+            f,
+            found,
+            settings.folders,
+            state.ignore,
+            state.subjects,
             settings.associated,
         )
         reads = sorted(selection.reads - contents.keys())
-        contents.update(zip(
-            reads, await _gather(_aread_json, [found[r] for r in reads])
-        ))
+        contents.update(
+            zip(reads, await _gather(_aread_json, [found[r] for r in reads]))
+        )
         kept = selection.finish(contents)
         folders_left = _relisted(selection, state)
         if not folders_left:
             break
         unsure = _Unsure(selection)
         await _awalk_levels(
-            filt, cache,
+            filt,
+            cache,
             [(tuple(folder.split("/")), root / folder) for folder in folders_left],
-            False, unsure, pending=pending,
+            False,
+            unsure,
+            pending=pending,
         )
         if not unsure.left:
             # Settled: the folders not listed through may be asked again.
@@ -2573,7 +2732,10 @@ def _overlay(filt: _Filtered, cache: _Cache, state: _Walk) -> _Cache:
     """
     changed = _pending_files(cache, state)
     return _settle(
-        filt, _with_pending(filt, cache, state), state.pending, changed,
+        filt,
+        _with_pending(filt, cache, state),
+        state.pending,
+        changed,
     )
 
 
@@ -2581,7 +2743,10 @@ async def _aoverlay(filt: _Filtered, cache: _Cache, state: _Walk) -> _Cache:
     """Return a cache's selection with the files of the blocks open here (async)."""
     changed = _pending_files(cache, state)
     return await _asettle(
-        filt, _with_pending(filt, cache, state), state.pending, changed,
+        filt,
+        _with_pending(filt, cache, state),
+        state.pending,
+        changed,
     )
 
 
@@ -2597,7 +2762,8 @@ def _pending_files(cache: _Cache, state: _Walk) -> list[str] | None:
     return [
         "/".join((*parts, name))
         for parts, names in state.pending.items()
-        for name, is_dir in names.items() if not is_dir
+        for name, is_dir in names.items()
+        if not is_dir
     ]
 
 
@@ -2623,7 +2789,10 @@ def _with_pending(filt: _Filtered, cache: _Cache, state: _Walk) -> _Cache:
 
 
 def _would_keep(
-    filt: _Filtered, view: _Cache, rel: str, state: _Walk,
+    filt: _Filtered,
+    view: _Cache,
+    rel: str,
+    state: _Walk,
 ) -> bool:
     """Whether the selection of `view` would keep the file at `rel`, were it there.
 
@@ -2633,8 +2802,12 @@ def _would_keep(
     """
     found, contents = _with_file(filt, view, rel)
     selection = _Selection(
-        filt.filter, found, filt.settings.folders, state.ignore,
-        state.subjects, filt.settings.associated,
+        filt.filter,
+        found,
+        filt.settings.folders,
+        state.ignore,
+        state.subjects,
+        filt.settings.associated,
     )
     for read in sorted(selection.reads - contents.keys()):
         contents[read] = _read_json(found[read])
@@ -2642,23 +2815,30 @@ def _would_keep(
 
 
 async def _awould_keep(
-    filt: _Filtered, view: _Cache, rel: str, state: _Walk,
+    filt: _Filtered,
+    view: _Cache,
+    rel: str,
+    state: _Walk,
 ) -> bool:
     """Whether the selection of `view` would keep a file (see `_would_keep`)."""
     found, contents = _with_file(filt, view, rel)
     selection = _Selection(
-        filt.filter, found, filt.settings.folders, state.ignore,
-        state.subjects, filt.settings.associated,
+        filt.filter,
+        found,
+        filt.settings.folders,
+        state.ignore,
+        state.subjects,
+        filt.settings.associated,
     )
     reads = sorted(selection.reads - contents.keys())
-    contents.update(zip(
-        reads, await _gather(_aread_json, [found[r] for r in reads])
-    ))
+    contents.update(zip(reads, await _gather(_aread_json, [found[r] for r in reads])))
     return rel in selection.finish(contents)
 
 
 def _with_file(
-    filt: _Filtered, view: _Cache, rel: str,
+    filt: _Filtered,
+    view: _Cache,
+    rel: str,
 ) -> tuple[dict, dict]:
     """Return a view's listing and contents, with the file at `rel`."""
     found, contents = dict(view.found), dict(view.contents)
@@ -2670,7 +2850,10 @@ def _with_file(
 
 
 def _from_view(
-    filt: _Filtered, directory: object, at: tuple[str, ...], view: _Cache,
+    filt: _Filtered,
+    directory: object,
+    at: tuple[str, ...],
+    view: _Cache,
 ) -> list[tuple]:
     """List a folder of a selection from its cache, sorted: no request is made.
 
@@ -2701,9 +2884,7 @@ def _from_view(
         children.append((path, True, here in view.links))
     for name in filenames:
         here = (*at, name)
-        children.append(
-            (view.found["/".join(here)], False, here in view.links)
-        )
+        children.append((view.found["/".join(here)], False, here in view.links))
     return sorted(children, key=lambda child: child[0].name)
 
 
@@ -2727,10 +2908,10 @@ def _relisted(selection: _Selection, state: _Walk) -> list[str]:
         return []
     above = {path.rpartition("/")[0] for path in selection.unsure}
     folders = [
-        folder for folder in state.pruned
-        if folder not in state.relisted and any(
-            directory in above for directory in _ancestors(folder)
-        )
+        folder
+        for folder in state.pruned
+        if folder not in state.relisted
+        and any(directory in above for directory in _ancestors(folder))
     ]
     state.relisted.update(folders)
     return folders
@@ -2788,8 +2969,11 @@ class _Unsure:
 
 
 def _read_root(
-    f: BidsFilter, settings: _Settings, root: BidsPath,
-    children: list[tuple], state: _Walk,
+    f: BidsFilter,
+    settings: _Settings,
+    root: BidsPath,
+    children: list[tuple],
+    state: _Walk,
 ) -> None:
     """Read `.bidsignore` and `participants.tsv` from the root listing."""
     names = {child.name for child, is_dir, _ in children if not is_dir}
@@ -2798,22 +2982,22 @@ def _read_root(
             (root / _BIDSIGNORE).read_text(encoding="utf-8")
         )
     if f._reads_participants:
-        state.subjects = f._subject_sets(
-            f._participants(root, _PARTICIPANTS in names)
-        )
+        state.subjects = f._subject_sets(f._participants(root, _PARTICIPANTS in names))
 
 
 async def _aread_root(
-    f: BidsFilter, settings: _Settings, root: AsyncBidsPath,
-    children: list[tuple], state: _Walk,
+    f: BidsFilter,
+    settings: _Settings,
+    root: AsyncBidsPath,
+    children: list[tuple],
+    state: _Walk,
 ) -> None:
     """Read `.bidsignore` and `participants.tsv` from the root listing."""
     names = {child.name for child, is_dir, _ in children if not is_dir}
     read_ignore = settings.bidsignore and _BIDSIGNORE in names
     read_rows = f._reads_participants and _PARTICIPANTS in names
     text, rows = await asyncio.gather(
-        (root / _BIDSIGNORE).read_text(encoding="utf-8")
-        if read_ignore else _nothing(),
+        (root / _BIDSIGNORE).read_text(encoding="utf-8") if read_ignore else _nothing(),
         (root / _PARTICIPANTS).as_list() if read_rows else _nothing(),
     )
     if read_ignore:
@@ -2865,13 +3049,18 @@ def _descend(
             state.pruned.append(rel)
         return False
     ignore = state.ignore
-    return ignore is None or (parts[:1] or (name,))[0] == "phenotype" or (
-        not ignore.ignores(rel, True)
+    return (
+        ignore is None
+        or (parts[:1] or (name,))[0] == "phenotype"
+        or (not ignore.ignores(rel, True))
     )
 
 
 def _lists_whole(
-    f: BidsFilter, parts: tuple[str, ...], name: str, state: _Walk,
+    f: BidsFilter,
+    parts: tuple[str, ...],
+    name: str,
+    state: _Walk,
 ) -> bool:
     """Whether a walk lists folder `name` of `parts` in one recursive call.
 
@@ -2881,13 +3070,15 @@ def _lists_whole(
     a recursive listing (see `_listed_whole`).
     """
     here = (*parts, name)
-    if any(held[:len(here)] == here for held in state.pending):
+    if any(held[: len(here)] == here for held in state.pending):
         return False
     return not _prunes_below(f, "/".join(here), state.subjects)
 
 
 def _prunes_below(
-    f: BidsFilter, prefix: str, subjects: list[set[str] | None] | None,
+    f: BidsFilter,
+    prefix: str,
+    subjects: list[set[str] | None] | None,
 ) -> bool:
     """Whether a walk may prune a folder below `prefix` (see `_descend`).
 
@@ -2904,9 +3095,7 @@ def _prunes_below(
         return False
     below = _below(prefix)
     outcomes = [
-        leaf._outcomes_below(
-            below, None if subjects is None else subjects[i], told
-        )
+        leaf._outcomes_below(below, None if subjects is None else subjects[i], told)
         for i, leaf in enumerate(f._leaves)
     ]
     return False in _possible(f._node, outcomes)
@@ -2922,7 +3111,7 @@ def _told_below(prefix: str) -> frozenset[str]:
     datatype. Nothing elsewhere.
     """
     parts = tuple(p for p in prefix.split("/") if p)
-    rel = parts[_root_depth(parts, folder=True):]
+    rel = parts[_root_depth(parts, folder=True) :]
     if rel in ((), ("derivatives",)):
         return frozenset({"sub", "ses", "datatype", "kind"})
     if _is_entity_directory(rel[0], "sub"):
@@ -2943,16 +3132,15 @@ def _possible(node: object, outcomes: list[frozenset]) -> set:
         return set(outcomes[node])
     op, children = node  # type: ignore[misc]
     if op == "not":
-        return {
-            None if v is None else not v
-            for v in _possible(children[0], outcomes)
-        }
+        return {None if v is None else not v for v in _possible(children[0], outcomes)}
     results: set = set()
     for child in children:
         found = _possible(child, outcomes)
-        results = found if not results else {
-            _evaluate((op, (0, 1)), [a, b]) for a in results for b in found
-        }
+        results = (
+            found
+            if not results
+            else {_evaluate((op, (0, 1)), [a, b]) for a in results for b in found}
+        )
     return results
 
 
@@ -2988,7 +3176,7 @@ class _Walk:
         self.ignore: _BidsIgnore | None = None
         # per filter of the expression, the subjects `participants.tsv` keeps
         self.subjects: list[set[str] | None] | None = None
-        self.pruned: list[str] = []      # the folders left out by label
+        self.pruned: list[str] = []  # the folders left out by label
         self.relisted: set[str] = set()  # ... and listed after all
         # The files the blocks open in this context hold below the root,
         # by directory (see `transaction.pending_tree`): listed with the
@@ -3005,8 +3193,12 @@ class _Walk:
 # bare path (one without a filter) to these. They never list a filtered
 # path: bagof-paths would call its filtered `iterdir` again.
 
+
 def _read_facts(
-    f: BidsFilter, settings: _Settings, root: BidsPath, state: _Walk,
+    f: BidsFilter,
+    settings: _Settings,
+    root: BidsPath,
+    state: _Walk,
 ) -> None:
     """Read `.bidsignore` and `participants.tsv` under `root`, without a listing.
 
@@ -3025,7 +3217,10 @@ def _read_facts(
 
 
 async def _aread_facts(
-    f: BidsFilter, settings: _Settings, root: AsyncBidsPath, state: _Walk,
+    f: BidsFilter,
+    settings: _Settings,
+    root: AsyncBidsPath,
+    state: _Walk,
 ) -> None:
     """Read `.bidsignore` and `participants.tsv` under `root`, as a coroutine."""
     if settings.bidsignore:
@@ -3044,7 +3239,9 @@ async def _aread_facts(
 
 
 def _kept_children(
-    filt: _Filtered, parts: tuple[str, ...], children: list[tuple],
+    filt: _Filtered,
+    parts: tuple[str, ...],
+    children: list[tuple],
     state: _Walk,
 ) -> list[tuple]:
     """Keep the children of the directory `parts` that a filtered listing shows.
@@ -3060,9 +3257,7 @@ def _kept_children(
         if is_dir:
             if _descend(f, settings, parts, child.name, state):
                 kept.append((child, is_dir, is_link))
-        elif _verdict(
-            f, settings, "/".join((*parts, child.name)), state
-        ) is True:
+        elif _verdict(f, settings, "/".join((*parts, child.name)), state) is True:
             kept.append((child, is_dir, is_link))
     return kept
 
@@ -3076,8 +3271,13 @@ def _not_a_directory(path: object) -> NotADirectoryError:
 
 
 def _children(
-    filt: _Filtered, directory: BidsPath, where: str, at: object,
-    state: _Walk, known: Mapping | None = None, view: _Cache | None = None,
+    filt: _Filtered,
+    directory: BidsPath,
+    where: str,
+    at: object,
+    state: _Walk,
+    known: Mapping | None = None,
+    view: _Cache | None = None,
 ) -> list[tuple]:
     """List one directory of a filtered path: `(child, is_dir, is_symlink)`.
 
@@ -3110,8 +3310,13 @@ def _children(
 
 
 async def _achildren(
-    filt: _Filtered, directory: AsyncBidsPath, where: str, at: object,
-    state: _Walk, known: Mapping | None = None, view: _Cache | None = None,
+    filt: _Filtered,
+    directory: AsyncBidsPath,
+    where: str,
+    at: object,
+    state: _Walk,
+    known: Mapping | None = None,
+    view: _Cache | None = None,
 ) -> list[tuple]:
     """List one directory of a filtered path, as a coroutine (see `_children`)."""
     if where == "in" and view is not None:
@@ -3134,8 +3339,12 @@ async def _achildren(
 
 
 def _below_whole(
-    filt: _Filtered, rel: tuple[str, ...], parts: tuple[str, ...],
-    folder: object, entries: list, state: _Walk,
+    filt: _Filtered,
+    rel: tuple[str, ...],
+    parts: tuple[str, ...],
+    folder: object,
+    entries: list,
+    state: _Walk,
 ) -> Iterator[tuple[tuple[str, ...], object, bool, bool]]:
     """Yield what a filtered listing shows of a folder listed whole.
 
@@ -3149,14 +3358,15 @@ def _below_whole(
     for below, path, is_dir, shown in _whole(filt, state, parts, folder, entries):
         if not shown:
             continue
-        if is_dir or _verdict(
-            f, settings, "/".join((*parts, *below)), state
-        ) is True:
+        if is_dir or _verdict(f, settings, "/".join((*parts, *below)), state) is True:
             yield (*rel, *below), path, is_dir, False
 
 
 def _stream(
-    filt: _Filtered, top: BidsPath, *, known: Mapping | None = None,
+    filt: _Filtered,
+    top: BidsPath,
+    *,
+    known: Mapping | None = None,
     descend: Callable[[tuple[str, ...]], bool | None] | None = None,
 ) -> Iterator[tuple[tuple[str, ...], BidsPath, bool, bool]]:
     """Walk a filtered path top-down: `(rel, path, is_dir, is_link)`.
@@ -3189,27 +3399,31 @@ def _stream(
         for rel, directory in level:
             where, at = locate(rel)
             try:
-                children = _children(
-                    filt, directory, where, at, state, known, view
-                )
+                children = _children(filt, directory, where, at, state, known, view)
             except OSError:
                 continue
             for item in walker.shown(rel, where, at, children):
                 yield item
             for here, parts, folder in walker.whole:
                 yield from _below_whole(
-                    filt, here, parts, folder, _listed_whole(folder), state,
+                    filt,
+                    here,
+                    parts,
+                    folder,
+                    _listed_whole(folder),
+                    state,
                 )
             walker.whole = []
         level, walker.below = walker.below, []
 
 
 async def _astream(
-    filt: _Filtered, top: AsyncBidsPath, *, known: Mapping | None = None,
+    filt: _Filtered,
+    top: AsyncBidsPath,
+    *,
+    known: Mapping | None = None,
     descend: Callable[[tuple[str, ...]], bool | None] | None = None,
-) -> typing.AsyncIterator[
-    tuple[tuple[str, ...], AsyncBidsPath, bool, bool]
-]:
+) -> typing.AsyncIterator[tuple[tuple[str, ...], AsyncBidsPath, bool, bool]]:
     """Walk a filtered path top-down, as a coroutine (see `_stream`).
 
     Every directory of a level is listed at once, `_CONCURRENCY` at a
@@ -3226,9 +3440,7 @@ async def _astream(
     async def listing(item: tuple[tuple[str, ...], AsyncBidsPath]) -> object:
         where, at = locate(item[0])
         try:
-            return await _achildren(
-                filt, item[1], where, at, state, known, view
-            )
+            return await _achildren(filt, item[1], where, at, state, known, view)
         except OSError:
             return None
 
@@ -3239,7 +3451,8 @@ async def _astream(
     whole: list[tuple] = []
     while level or whole:
         listings, trees = await asyncio.gather(
-            _gather(listing, level), _gather(whole_of, whole),
+            _gather(listing, level),
+            _gather(whole_of, whole),
         )
         for (here, parts, folder), entries in zip(whole, trees):
             for item in _below_whole(filt, here, parts, folder, entries, state):
@@ -3264,7 +3477,10 @@ class _Streamer:
     """
 
     def __init__(
-        self, filt: _Filtered, top: object, state: _Walk,
+        self,
+        filt: _Filtered,
+        top: object,
+        state: _Walk,
         view: _Cache | None,
         descend: Callable[[tuple[str, ...]], bool | None] | None,
     ) -> None:
@@ -3275,7 +3491,10 @@ class _Streamer:
         self.whole: list[tuple] = []
 
     def shown(
-        self, rel: tuple[str, ...], where: str, at: tuple[str, ...],
+        self,
+        rel: tuple[str, ...],
+        where: str,
+        at: tuple[str, ...],
         children: list[tuple],
     ) -> Iterator[tuple[tuple[str, ...], typing.Any, bool, bool]]:
         if not rel:
@@ -3289,9 +3508,13 @@ class _Streamer:
             go = None if self.descend is None else self.descend(here)
             if go is False:
                 continue
-            if go is None and where == "in" and self.view is None and (
-                self.recursive and _lists_whole(
-                    self.filt.filter, at, child.name, self.state
+            if (
+                go is None
+                and where == "in"
+                and self.view is None
+                and (
+                    self.recursive
+                    and _lists_whole(self.filt.filter, at, child.name, self.state)
                 )
             ):
                 self.whole.append((here, (*at, child.name), folder))
@@ -3327,13 +3550,12 @@ class _GlobPattern:
         self.segments = segments
         flags = 0 if case_sensitive else re.IGNORECASE
         self.matchers = [
-            None if segment == "**"
+            None
+            if segment == "**"
             else re.compile(fnmatch.translate(segment), flags).match
             for segment in segments
         ]
-        self.states: dict[tuple[str, ...], frozenset[int]] = {
-            (): self._closure({0})
-        }
+        self.states: dict[tuple[str, ...], frozenset[int]] = {(): self._closure({0})}
 
     def _closure(self, states: Iterable[int]) -> frozenset[int]:
         """Add the states a `**` reaches by standing for no folder."""
@@ -3398,6 +3620,7 @@ def _pattern_text(pattern: object) -> str:
 
 # -- association: `associated=` ------------------------------------------------------
 
+
 def _groups() -> dict[str, frozenset[str]]:
     """Return, for a recording's suffix, the suffixes of the images of its group.
 
@@ -3429,7 +3652,7 @@ def _subject_folders(path: str, root: str) -> tuple[str | None, str | None]:
     relative paths: those that hold its `sessions.tsv` and `scans.tsv`. A
     file of a dataset rooted below its subject folder has none.
     """
-    below = path[len(root) + 1:] if root else path
+    below = path[len(root) + 1 :] if root else path
     folders = below.split("/")[:-1]
     if not folders or not _is_entity_directory(folders[0], "sub"):
         return None, None
@@ -3471,7 +3694,8 @@ def _key(entities: Mapping[str, str]) -> frozenset:
     """
     return frozenset(
         (k, index_value(v) if k in INDEX_ENTITIES else v)
-        for k, v in entities.items() if k not in _LOOSE_ENTITIES
+        for k, v in entities.items()
+        if k not in _LOOSE_ENTITIES
     )
 
 
@@ -3553,7 +3777,10 @@ class _Association:
     """
 
     def __init__(
-        self, names: _Names, scopes: _Scopes, kinds: frozenset[str],
+        self,
+        names: _Names,
+        scopes: _Scopes,
+        kinds: frozenset[str],
     ) -> None:
         self.names = names
         self.scopes = scopes
@@ -3565,7 +3792,7 @@ class _Association:
         self._unkeyed: dict[str, dict[str, None]] = {}
         self._index: dict[str, dict[frozenset, dict[str, _Name]]] = {}
         self._keys: dict[str, frozenset] = {}
-        self._asked: set[str] = set()       # see `_named`
+        self._asked: set[str] = set()  # see `_named`
         # directory -> its subject and session folders (`_subject_folders`)
         self._folders: dict[str, tuple[str | None, str | None]] = {}
         self._required: dict[str, bool] = {}
@@ -3585,11 +3812,11 @@ class _Association:
         while queue and pending:
             x = self.names[queue.pop()]
             if x.item in done:
-                continue        # another file of the same directory recording
+                continue  # another file of the same directory recording
             done.add(x.item)
             for m, unsure in self._related(x):
                 if not self._drop(m):
-                    continue        # added, or never to be
+                    continue  # added, or never to be
                 pending -= 1
                 if m.kind in self.kinds:
                     result.add(m.path)
@@ -3630,15 +3857,12 @@ class _Association:
         names = self.names
         if unkeyed is not None:
             if len(unkeyed) <= _FEW:
-                return [
-                    m for m in map(names.__getitem__, unkeyed)
-                    if m.path == m.item
-                ]
+                return [m for m in map(names.__getitem__, unkeyed) if m.path == m.item]
             del self._unkeyed[directory]
             keyed = self._index[directory] = {}
             for path in unkeyed:
                 m = names[path]
-                if m.path == m.item:    # not a file of a directory recording
+                if m.path == m.item:  # not a file of a directory recording
                     key = self._keys[path] = _key(m.parsed.entities)
                     keyed.setdefault(key, {})[path] = m
         keys = self._index.get(directory)
@@ -3650,12 +3874,11 @@ class _Association:
         else:
             items = list(key)
             subsets = [
-                frozenset(chosen) for n in range(len(items) + 1)
+                frozenset(chosen)
+                for n in range(len(items) + 1)
                 for chosen in itertools.combinations(items, n)
             ]
-        return [
-            m for subset in subsets for m in keys.get(subset, {}).values()
-        ]
+        return [m for subset in subsets for m in keys.get(subset, {}).values()]
 
     def _related(self, x: _Name) -> Iterator[tuple[_Name, bool]]:
         """Yield the files `x` brings, with whether `acq_required` decided it.
@@ -3668,14 +3891,18 @@ class _Association:
         dirs, root = scopes.scope(x.folder)
         companions = kind == "data" and d.has_companions
         # the files of the directories inheritance reaches that may apply
-        candidates = [
-            m for directory in dirs for m in self._candidates(directory, d)
-        ] if kind != "sidecar" else []
+        candidates = (
+            [m for directory in dirs for m in self._candidates(directory, d)]
+            if kind != "sidecar"
+            else []
+        )
         for m in candidates:
             mp = m.parsed
             if (
-                mp.suffix == d.suffix and mp.extension == ".json"
-                and mp.suffix is not None and mp.item != d.item
+                mp.suffix == d.suffix
+                and mp.extension == ".json"
+                and mp.suffix is not None
+                and mp.item != d.item
                 and scopes.applies_to(mp, d, companions=False)
                 and m.kind in _VALUE_KINDS
             ):
@@ -3690,7 +3917,8 @@ class _Association:
             folders = self._folders.get(x.folder)
             if folders is None:
                 folders = self._folders[x.folder] = _subject_folders(
-                    x.item, root or "",
+                    x.item,
+                    root or "",
                 )
             subject, session = folders
             if subject is not None:
@@ -3720,7 +3948,9 @@ class _Association:
                 yield m, False
 
     def _companions(
-        self, d: ParsedPath, candidates: list[_Name],
+        self,
+        d: ParsedPath,
+        candidates: list[_Name],
     ) -> Iterator[tuple[_Name, bool]]:
         """Yield the companions of recording `d`, as `path.companions` finds them.
 
@@ -3735,13 +3965,15 @@ class _Association:
         for m in candidates:
             mp = m.parsed
             suffix, extension = mp.suffix, mp.extension
-            if suffix is None or mp.item == d.item or (
-                suffix != d.suffix and suffix not in COMPANION_SUFFIXES
+            if (
+                suffix is None
+                or mp.item == d.item
+                or (suffix != d.suffix and suffix not in COMPANION_SUFFIXES)
             ):
                 continue
             if is_metadata(suffix, extension):
                 if extension == ".json" and suffix == d.suffix:
-                    continue        # a sidecar
+                    continue  # a sidecar
             elif not (
                 is_companion_recording(suffix, extension)
                 or is_companion_file(suffix, extension, mp.entities)
@@ -3750,7 +3982,8 @@ class _Association:
             if scopes.applies_to(mp, d):
                 yield m, False
             elif (
-                is_acq_tagged(mp) and scopes.applies_to(mp, d, acq=False)
+                is_acq_tagged(mp)
+                and scopes.applies_to(mp, d, acq=False)
                 and not self._acq_required(mp)
             ):
                 yield m, True
@@ -3776,7 +4009,8 @@ class _Association:
             if mp.suffix in images and mp.extension in IMAGE_EXTENSIONS:
                 yield m, False
             elif (
-                mp.suffix == d.suffix and mp.extension != d.extension
+                mp.suffix == d.suffix
+                and mp.extension != d.extension
                 and m.kind == "data"
             ):
                 yield m, False
@@ -3792,12 +4026,15 @@ class _Association:
                 # one file of each recording, a directory recording included
                 names = map(self.names.__getitem__, self.names)
                 recordings = {
-                    name.item: name.parsed for name in names
+                    name.item: name.parsed
+                    for name in names
                     if name.parsed.has_companions and name.kind == "data"
                 }
                 self._recordings = self.scopes.index(recordings.values())
             self._required[m.path] = acq_required(
-                m, self._recordings.get(_folder(m), ()), self.scopes.applies_to,
+                m,
+                self._recordings.get(_folder(m), ()),
+                self.scopes.applies_to,
             )
         return self._required[m.path]
 
@@ -3819,9 +4056,7 @@ def _settles(m: ParsedPath, d: ParsedPath, scopes: _Scopes) -> bool:
 
     `d` has the `acq` label of `m`, which applies to it but for that label.
     """
-    return d.has_companions and _same_acq(m, d) and scopes.applies_to(
-        m, d, acq=False
-    )
+    return d.has_companions and _same_acq(m, d) and scopes.applies_to(m, d, acq=False)
 
 
 def _same_acq(x: ParsedPath, d: ParsedPath) -> bool:
@@ -3872,9 +4107,7 @@ class _Scopes:
             parts = path.split("/")
             depth = _root_depth(tuple(parts))
             if depth and "/".join(parts[:depth]) not in self.roots:
-                self.roots.update(
-                    "/".join(parts[:i]) for i in range(2, depth + 1, 2)
-                )
+                self.roots.update("/".join(parts[:i]) for i in range(2, depth + 1, 2))
                 self._cache.clear()
 
     def scope(self, directory: str) -> tuple[tuple[str, ...], str | None]:
@@ -3896,13 +4129,15 @@ class _Scopes:
                     break
                 parent = parent.rpartition("/")[0]
             self._cache[directory] = (
-                (tuple(reached), found) if found is not None
-                else ((directory,), None)
+                (tuple(reached), found) if found is not None else ((directory,), None)
             )
         return self._cache[directory]
 
     def applies_to(
-        self, meta: ParsedPath, data: ParsedPath, companions: bool = True,
+        self,
+        meta: ParsedPath,
+        data: ParsedPath,
+        companions: bool = True,
         acq: bool = True,
     ) -> bool:
         """Whether `meta` applies to `data` within the data file's dataset."""
@@ -3923,7 +4158,7 @@ class _Scopes:
         key = (name.path, root)
         parsed = self._rerooted.get(key)
         if parsed is None:
-            parsed = self._rerooted[key] = parse_path(name.path[len(root) + 1:])
+            parsed = self._rerooted[key] = parse_path(name.path[len(root) + 1 :])
         return parsed
 
     def roots_of(self, directory: str) -> list[str]:
@@ -3972,9 +4207,9 @@ def _sidecar_chains(
         chain = []
         for directory in scopes.scope(_folder(d))[0]:
             chain.extend(
-                m.path for m in by_dir.get(directory, ())
-                if m.item != d.item
-                and scopes.applies_to(m, d, companions=False)
+                m.path
+                for m in by_dir.get(directory, ())
+                if m.item != d.item and scopes.applies_to(m, d, companions=False)
             )
         chains[d.item] = tuple(chain)
     return chains
@@ -4018,7 +4253,9 @@ async def _aread_json(path: object) -> dict:
 def _not_json(path: object, error: json.JSONDecodeError) -> json.JSONDecodeError:
     return json.JSONDecodeError(
         f"the sidecar {path} that a sidecar filter reads is not valid JSON "
-        f"({error.msg})", error.doc, error.pos,
+        f"({error.msg})",
+        error.doc,
+        error.pos,
     )
 
 
@@ -4029,8 +4266,7 @@ def _read_rows(path: BidsPath) -> list[dict]:
 
 def _no_participants(root: object) -> FileNotFoundError:
     return FileNotFoundError(
-        f"a participants filter reads participants.tsv, and the dataset "
-        f"{root} has none"
+        f"a participants filter reads participants.tsv, and the dataset {root} has none"
     )
 
 
@@ -4054,9 +4290,7 @@ async def _nothing() -> None:
 _CONCURRENCY = 32
 
 
-async def _gather(
-    call: Callable[[T], Awaitable[R]], items: Iterable[T]
-) -> list[R]:
+async def _gather(call: Callable[[T], Awaitable[R]], items: Iterable[T]) -> list[R]:
     """`await call(item)` for every item, `_CONCURRENCY` at a time at most.
 
     The results are in the order of `items`.
@@ -4077,8 +4311,11 @@ def _is_entity_directory(name: str, key: str) -> bool:
     `.`, and a label after `<key>-`.
     """
     return (
-        name.startswith(key) and name[len(key):len(key) + 1] == "-"
-        and len(name) > len(key) + 1 and "_" not in name and "." not in name
+        name.startswith(key)
+        and name[len(key) : len(key) + 1] == "-"
+        and len(name) > len(key) + 1
+        and "_" not in name
+        and "." not in name
     )
 
 
@@ -4090,9 +4327,7 @@ def _is_bids_directory(parts: tuple[str, ...]) -> bool:
     """
     subject = _is_entity_directory(parts[0], "sub")
     if len(parts) == 1:
-        return (
-            subject or parts[0] == "phenotype" or parts[0] in OPTIONAL_FOLDERS
-        )
+        return subject or parts[0] == "phenotype" or parts[0] in OPTIONAL_FOLDERS
     if not subject or len(parts) > 3:
         return False
     session = _is_entity_directory(parts[1], "ses")
@@ -4102,6 +4337,7 @@ def _is_bids_directory(parts: tuple[str, ...]) -> bool:
 
 
 # -- .bidsignore -----------------------------------------------------------------
+
 
 class _BidsIgnore:
     r"""The patterns of a `.bidsignore`, with the rules of `.gitignore`.
@@ -4125,7 +4361,7 @@ class _BidsIgnore:
     """
 
     def __init__(self, rules: list[tuple[re.Pattern, bool, bool]]) -> None:
-        self.rules = rules          # (regex, negated, directories only)
+        self.rules = rules  # (regex, negated, directories only)
         self._dirs: dict[str, bool] = {}
 
     @classmethod
@@ -4180,7 +4416,7 @@ def _trim_trailing_spaces(line: str) -> str:
     """Drop the trailing spaces of a line, but those escaped (as git does)."""
     end = len(line)
     while end and line[end - 1] == " ":
-        backslashes = len(line[:end - 1]) - len(line[:end - 1].rstrip("\\"))
+        backslashes = len(line[: end - 1]) - len(line[: end - 1].rstrip("\\"))
         if backslashes % 2:
             break
         end -= 1
@@ -4243,7 +4479,7 @@ def _ignore_segment(segment: str) -> str | None:
         c = segment[i]
         if c == "\\":
             if i + 1 == n:
-                return None     # a trailing backslash escapes nothing
+                return None  # a trailing backslash escapes nothing
             out.append(re.escape(segment[i + 1]))
             i += 2
             continue
@@ -4265,10 +4501,17 @@ def _ignore_segment(segment: str) -> str | None:
 
 # The POSIX classes git knows, `[[:name:]]`, in ASCII.
 _POSIX_CLASSES = {
-    "alnum": "a-zA-Z0-9", "alpha": "a-zA-Z", "blank": " \\t",
-    "cntrl": "\\x00-\\x1f\\x7f", "digit": "0-9", "graph": "\\x21-\\x7e",
-    "lower": "a-z", "print": "\\x20-\\x7e",
-    "punct": "!-/:-@\\[-`{-~", "space": " \\t\\n\\r\\f\\v", "upper": "A-Z",
+    "alnum": "a-zA-Z0-9",
+    "alpha": "a-zA-Z",
+    "blank": " \\t",
+    "cntrl": "\\x00-\\x1f\\x7f",
+    "digit": "0-9",
+    "graph": "\\x21-\\x7e",
+    "lower": "a-z",
+    "print": "\\x20-\\x7e",
+    "punct": "!-/:-@\\[-`{-~",
+    "space": " \\t\\n\\r\\f\\v",
+    "upper": "A-Z",
     "xdigit": "0-9A-Fa-f",
 }
 
@@ -4288,7 +4531,7 @@ def _ignore_class(segment: str, i: int) -> tuple[str | None, int]:
     if negated:
         j += 1
     items: list[str] = []
-    previous: str | None = None     # the character a `-` starts a range from
+    previous: str | None = None  # the character a `-` starts a range from
     first = True
     while True:
         if j >= n:
@@ -4303,10 +4546,7 @@ def _ignore_class(segment: str, i: int) -> tuple[str | None, int]:
                 return None, n
             previous = segment[j]
             items.append(re.escape(previous))
-        elif (
-            c == "-" and previous is not None and j + 1 < n
-            and segment[j + 1] != "]"
-        ):
+        elif c == "-" and previous is not None and j + 1 < n and segment[j + 1] != "]":
             j += 1
             high = segment[j]
             if high == "\\":
@@ -4318,15 +4558,15 @@ def _ignore_class(segment: str, i: int) -> tuple[str | None, int]:
                 items[-1] = re.escape(previous) + "-" + re.escape(high)
             # else git matches the start of a reversed range, and no more
             previous = None
-        elif c == "[" and segment[j + 1:j + 2] == ":":
+        elif c == "[" and segment[j + 1 : j + 2] == ":":
             end = segment.find("]", j + 2)
             if end == -1:
                 return None, n
             if end == j + 2 or segment[end - 1] != ":":
-                previous = "["      # not a POSIX class: `[` is a character
+                previous = "["  # not a POSIX class: `[` is a character
                 items.append(re.escape(previous))
             else:
-                posix = _POSIX_CLASSES.get(segment[j + 2:end - 1])
+                posix = _POSIX_CLASSES.get(segment[j + 2 : end - 1])
                 if posix is None:
                     return None, n
                 items.append(posix)
@@ -4340,7 +4580,7 @@ def _ignore_class(segment: str, i: int) -> tuple[str | None, int]:
     if negated:
         return "[^" + body + "/]", j + 1
     if re.fullmatch("[" + body + "]", "/"):
-        return "(?!/)[" + body + "]", j + 1    # a class never matches `/`
+        return "(?!/)[" + body + "]", j + 1  # a class never matches `/`
     return "[" + body + "]", j + 1
 
 
@@ -4395,16 +4635,21 @@ def _list(
 
 
 def _with_held(
-    directory: object, children: list[tuple],
+    directory: object,
+    children: list[tuple],
     pending: Mapping[str, bool] | None,
 ) -> list[tuple]:
     """Add to a listing the children only a block holds (see `_list`)."""
     if pending:
         names = {child.name for child, _, _ in children}
-        children = [*children, *(
-            (directory / name, is_dir, False)  # type: ignore[operator]
-            for name, is_dir in sorted(pending.items()) if name not in names
-        )]
+        children = [
+            *children,
+            *(
+                (directory / name, is_dir, False)  # type: ignore[operator]
+                for name, is_dir in sorted(pending.items())
+                if name not in names
+            ),
+        ]
     return children
 
 
@@ -4416,10 +4661,14 @@ def _relative(path: object, root: object) -> str:
     """
     if isinstance(path, str) and root is None:
         if path and not (
-            path.startswith(("./", "/")) or path.endswith("/")
-            or "//" in path or "/./" in path or path == "." or ":" in path
+            path.startswith(("./", "/"))
+            or path.endswith("/")
+            or "//" in path
+            or "/./" in path
+            or path == "."
+            or ":" in path
         ):
-            return path         # already in its `/` form
+            return path  # already in its `/` form
         return PurePosixPath(_relative_text(path, path)).as_posix()
     if root is not None:
         if isinstance(root, str):

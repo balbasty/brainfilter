@@ -55,6 +55,7 @@ does not list does not exist; see `BidsPath.with_filter`.
     replaces it. The file extension is `extension` (`.nii.gz`) and is
     replaced with `with_extension`.
 """
+
 from __future__ import annotations
 
 import copy
@@ -148,9 +149,7 @@ class BidsEntities(dict):
     @staticmethod
     def _inherits(child: dict, parent: dict) -> bool:
         """Whether `child` has every entity of `parent`, with the same label."""
-        return all(
-            k in child and same_label(k, child[k], v) for k, v in parent.items()
-        )
+        return all(k in child and same_label(k, child[k], v) for k, v in parent.items())
 
     def __lt__(self, other: object) -> bool:
         """Whether this file inherits (strictly) from the other file."""
@@ -231,7 +230,7 @@ class BidsPathMixin:
         wrapped: Any
 
         def with_name(self, name: str) -> Self: ...  # noqa: D102
-        def __truediv__(self, other: object) -> Self: ...  # noqa: D105
+        def __truediv__(self, other: object) -> Self: ...
 
     # -- construction and mode -----------------------------------------------
     def __init__(
@@ -391,7 +390,7 @@ class BidsPathMixin:
                 return parts
             try:
                 here = _view(os.getcwd())
-            except OSError:     # no working directory: the path alone
+            except OSError:  # no working directory: the path alone
                 here = None
             if here is not None and here.anchor:
                 parts = (*here.parts[1:], *parts)
@@ -530,9 +529,7 @@ class BidsPathMixin:
         >>> meta.applies_to("sub-01/anat/sub-01_T1w.nii.gz")
         True
         """
-        return _applies_to(
-            _view(self.wrapped) or self.as_posix(), _view(data) or data
-        )
+        return _applies_to(_view(self.wrapped) or self.as_posix(), _view(data) or data)
 
     @property
     def is_metadata(self) -> bool:
@@ -747,13 +744,15 @@ class BidsPathMixin:
             return NotImplemented
         parts = [p for p in text.split("/") if p]
         hint = f"write `path / {text!r}` to join it as written"
-        if text.startswith("/") or not 1 <= len(parts) <= 2 or (
-            len(parts) == 2 and parts[0] not in DATATYPES
+        if (
+            text.startswith("/")
+            or not 1 <= len(parts) <= 2
+            or (len(parts) == 2 and parts[0] not in DATATYPES)
         ):
             raise BidsNameError(
                 f"cannot place {text!r}: write a BIDS file name, optionally "
-                "after its datatype directory (`path // \"func/sub-01_task-"
-                f"rest_events.tsv\"`), or {hint}"
+                'after its datatype directory (`path // "func/sub-01_task-'
+                f'rest_events.tsv"`), or {hint}'
             )
         name = parts[-1]
         given = parts[0] if len(parts) == 2 else None
@@ -800,9 +799,7 @@ class BidsPathMixin:
                 target.append(("datatype", ""))
         # The directories the left path already ends with.
         chain = [self, *self.parents]
-        if parse_name(self.name).is_file_name and (
-            parse_name(self.name).extension
-        ):
+        if parse_name(self.name).is_file_name and (parse_name(self.name).extension):
             raise BidsNameError(
                 f"cannot place {name!r} in {self.name!r}: it is a file; "
                 "start from the dataset or one of its directories"
@@ -811,11 +808,12 @@ class BidsPathMixin:
         for path in chain:
             pname = path.name
             kind = (
-                "datatype" if pname in DATATYPES and not have
-                else "ses" if pname.startswith("ses-")
-                and all(k == "datatype" for k, _ in have)
-                else "sub" if pname.startswith("sub-")
-                and all(k != "sub" for k, _ in have)
+                "datatype"
+                if pname in DATATYPES and not have
+                else "ses"
+                if pname.startswith("ses-") and all(k == "datatype" for k, _ in have)
+                else "sub"
+                if pname.startswith("sub-") and all(k != "sub" for k, _ in have)
                 else None
             )
             if kind is None:
@@ -833,9 +831,9 @@ class BidsPathMixin:
         ):
             known = SUFFIX_DATATYPES.get(suffix, ())
             datatype = given or (next(iter(known)) if len(known) == 1 else None)
-            want = "/".join(
-                v or datatype or "<datatype>" for _, v in target
-            ) or "the top"
+            want = (
+                "/".join(v or datatype or "<datatype>" for _, v in target) or "the top"
+            )
             raise BidsNameError(
                 f"cannot place {name!r} in {str(self)!r}: it belongs in "
                 f"{want} of the dataset; start from the dataset or a "
@@ -857,7 +855,7 @@ class BidsPathMixin:
                     raise BidsNameError(
                         f"cannot place {name!r}: the datatype directory of "
                         f"the suffix {suffix!r} is not known; name it in "
-                        f"front (`path // \"<datatype>/{name}\"`), or {hint}"
+                        f'front (`path // "<datatype>/{name}"`), or {hint}'
                     )
                 allowed = frozenset({chosen})
             if chosen is None:
@@ -866,8 +864,8 @@ class BidsPathMixin:
                     raise BidsNameError(
                         f"cannot place {name!r}: a file with the suffix {suffix!r} may "
                         f"be in any of the datatype directories {options}; name "
-                        f"one in front of it (`path // \"<datatype>/{name}"
-                        "\"`)"
+                        f'one in front of it (`path // "<datatype>/{name}'
+                        '"`)'
                     )
                 (chosen,) = allowed
             elif chosen not in allowed:
@@ -879,7 +877,7 @@ class BidsPathMixin:
                 )
             target[-1] = ("datatype", chosen)
         path = self
-        for _, part in target[len(have):]:
+        for _, part in target[len(have) :]:
             path = path / part
         return path / name
 
@@ -976,7 +974,8 @@ class BidsPathMixin:
         # The derived file stays in this datatype folder, if it may be in it.
         derived = parse_name(name)
         if (
-            datatype is None and here is not None
+            datatype is None
+            and here is not None
             and "sub" in derived.entities
             and derived.suffix not in TABLE_LEVELS
             and here in SUFFIX_DATATYPES.get(derived.suffix, {here})
@@ -1023,7 +1022,8 @@ def _is_label_folder(name: str, key: str) -> bool:
     """Whether `name` is a `<key>-<label>` folder (`sub-01`, `ses-1`)."""
     parsed = parse_name(name)
     return (
-        parsed.suffix is None and not parsed.extension
+        parsed.suffix is None
+        and not parsed.extension
         and list(parsed.entities) == [key]
     )
 
@@ -1045,9 +1045,7 @@ def _seal(root: type) -> None:
                 stack.append(sub)
     root._root = root
     root._builtin = frozenset(classes)
-    root._by_role = {
-        c.__dict__["_role"]: c for c in classes if c.__dict__.get("_role")
-    }
+    root._by_role = {c.__dict__["_role"]: c for c in classes if c.__dict__.get("_role")}
 
 
 # -- concrete paths ------------------------------------------------------------

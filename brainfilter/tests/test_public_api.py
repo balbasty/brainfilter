@@ -1,4 +1,5 @@
 """The top-level API, and the user-facing docs that import from it."""
+
 import ast
 import importlib
 import importlib.metadata
@@ -60,8 +61,14 @@ def test_top_level_names_are_the_submodules_own():
 def test_specialised_classes_stay_in_their_submodule():
     from brainfilter.filetypes import BidsJSONFile, BidsParticipantsFile  # noqa: F401
 
-    for name in ("BidsJSONFile", "BidsParticipantsFile", "TreeMixin", "Edit",
-                 "AsyncEdit", "DATATYPES"):
+    for name in (
+        "BidsJSONFile",
+        "BidsParticipantsFile",
+        "TreeMixin",
+        "Edit",
+        "AsyncEdit",
+        "DATATYPES",
+    ):
         assert name not in brainfilter.__all__
         assert not hasattr(brainfilter, name)
 
@@ -73,8 +80,10 @@ def test_file_types_are_registered_with_their_root():
         cls = getattr(filetypes, name)
         assert not hasattr(bidspath, name)
         assert cls in cls._root._builtin
-    assert type(brainfilter.BidsPath("ds/participants.tsv")) \
+    assert (
+        type(brainfilter.BidsPath("ds/participants.tsv"))
         is filetypes.BidsParticipantsFile
+    )
 
 
 def test_no_optional_dependency_at_import():
@@ -85,8 +94,9 @@ def test_no_optional_dependency_at_import():
         "print(sorted(m for m in set(sys.modules) - before "
         "if m.split('.')[0] in ('pandas', 'upath', 'fsspec', 'anyio')))"
     )
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                         text=True, check=True)
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
     assert out.stdout.strip() == "[]"
 
 
@@ -113,8 +123,9 @@ def _docstrings():
         module = importlib.import_module(info.name)
         tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
-                                 ast.AsyncFunctionDef)):
+            if isinstance(
+                node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+            ):
                 doc = ast.get_docstring(node)
                 if doc:
                     found.append((f"{info.name}:{getattr(node, 'name', '')}", doc))
@@ -138,7 +149,8 @@ def test_docstrings_import_from_the_top():
 
 def test_cross_references_name_top_level_names():
     targets = {
-        target for _, doc in [*_docstrings(), ("README", _readme())]
+        target
+        for _, doc in [*_docstrings(), ("README", _readme())]
         for target in CROSS_REFERENCE.findall(doc)
     }
     assert targets

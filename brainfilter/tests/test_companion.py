@@ -1,4 +1,5 @@
 """One companion by name (`companion`), and the per-suffix shortcuts."""
+
 import copy
 import json
 import pickle
@@ -15,6 +16,7 @@ def _family_class(name):
     """A class of a path family: its root (`bidspath`) or a file type."""
     return getattr(T, name, None) or getattr(B, name)
 
+
 FUNC = "sub-01/func/sub-01_"
 DWI_DIR = "sub-01/dwi/sub-01_"
 PERF = "sub-01/perf/sub-01_"
@@ -27,7 +29,7 @@ RUN1 = f"{FUNC}task-rest_run-01_bold.nii.gz"
 RUN2 = f"{FUNC}task-rest_run-2_bold.nii.gz"
 OTHER = f"{FUNC}task-other_bold.nii.gz"
 DWI = f"{DWI_DIR}dwi.nii.gz"
-MULTI = "sub-02/dwi/sub-02_acq-multi_dwi.nii.gz"   # no gradients of its own
+MULTI = "sub-02/dwi/sub-02_acq-multi_dwi.nii.gz"  # no gradients of its own
 ASL = f"{PERF}asl.nii.gz"
 ASL_B = f"{PERF}acq-b_asl.nii.gz"
 EEG = f"{EEG_DIR}task-rest_eeg.edf"
@@ -43,7 +45,7 @@ FILES = {
     "dataset_description.json": {"Name": "companion", "BIDSVersion": "1.10.0"},
     # dataset level: inherited by the files below
     "task-rest_events.tsv": "onset\tduration\n",
-    "task-rest_events.json": {"onset": {}},          # describes the table
+    "task-rest_events.json": {"onset": {}},  # describes the table
     "acq-multi_dwi.bval": "0 1000",
     "acq-multi_dwi.bvec": "0 1\n0 0\n0 0\n",
     "aslcontext.tsv": "volume_type\n",
@@ -53,7 +55,7 @@ FILES = {
     f"{FUNC}task-rest_run-1_sbref.nii.gz": b"",
     f"{FUNC}task-rest_run-1_sbref.json": {},
     RUN2: b"",
-    f"{FUNC}task-rest_run-3_sbref.nii.gz": b"",      # another run's
+    f"{FUNC}task-rest_run-3_sbref.nii.gz": b"",  # another run's
     OTHER: b"",
     # dwi
     DWI: b"",
@@ -61,9 +63,9 @@ FILES = {
     f"{DWI_DIR}dwi.bvec": "0 1\n0 0\n0 0\n",
     f"{DWI_DIR}sbref.nii.gz": b"",
     f"{DWI_DIR}sbref.json": {},
-    f"{DWI_DIR}dir-AP_sbref.nii.gz": b"",            # more entities
+    f"{DWI_DIR}dir-AP_sbref.nii.gz": b"",  # more entities
     MULTI: b"",
-    "sub-02/dwi/sub-02_acq-multi_sbref.nii": b"",    # uncompressed
+    "sub-02/dwi/sub-02_acq-multi_sbref.nii": b"",  # uncompressed
     # perf
     ASL: b"",
     f"{PERF}m0scan.nii.gz": b"",
@@ -100,8 +102,23 @@ FILES = {
     T1W: b"",
 }
 
-DATA = [RUN1, RUN2, OTHER, DWI, MULTI, ASL, ASL_B, EEG, T1W, MEG, MEG_ACQ,
-        PET, SVS, MRSI, UNLOC]
+DATA = [
+    RUN1,
+    RUN2,
+    OTHER,
+    DWI,
+    MULTI,
+    ASL,
+    ASL_B,
+    EEG,
+    T1W,
+    MEG,
+    MEG_ACQ,
+    PET,
+    SVS,
+    MRSI,
+    UNLOC,
+]
 
 
 def _write(top, files):
@@ -155,35 +172,42 @@ def _rel(path, root):
 
 # -- the shortcuts ------------------------------------------------------------------
 
-@pytest.mark.parametrize("rel,attr,expected", [
-    # in the file's own directory
-    (RUN1, "events", f"{FUNC}task-rest_run-1_events.tsv"),
-    (DWI, "bval", f"{DWI_DIR}dwi.bval"),
-    (DWI, "bvec", f"{DWI_DIR}dwi.bvec"),
-    (ASL_B, "aslcontext", f"{PERF}acq-b_aslcontext.tsv"),
-    # inherited from the dataset root
-    (RUN2, "events", "task-rest_events.tsv"),
-    (MULTI, "bval", "acq-multi_dwi.bval"),
-    (MULTI, "bvec", "acq-multi_dwi.bvec"),
-    (ASL, "aslcontext", "aslcontext.tsv"),
-    # none applies
-    (OTHER, "events", None),
-])
+
+@pytest.mark.parametrize(
+    "rel,attr,expected",
+    [
+        # in the file's own directory
+        (RUN1, "events", f"{FUNC}task-rest_run-1_events.tsv"),
+        (DWI, "bval", f"{DWI_DIR}dwi.bval"),
+        (DWI, "bvec", f"{DWI_DIR}dwi.bvec"),
+        (ASL_B, "aslcontext", f"{PERF}acq-b_aslcontext.tsv"),
+        # inherited from the dataset root
+        (RUN2, "events", "task-rest_events.tsv"),
+        (MULTI, "bval", "acq-multi_dwi.bval"),
+        (MULTI, "bvec", "acq-multi_dwi.bvec"),
+        (ASL, "aslcontext", "aslcontext.tsv"),
+        # none applies
+        (OTHER, "events", None),
+    ],
+)
 def test_metadata_shortcuts(ds, rel, attr, expected):
     path = ds / rel
     assert _rel(getattr(path, attr), ds) == expected
     assert getattr(path, attr) == path.companion(attr)
 
 
-@pytest.mark.parametrize("rel,attr,expected", [
-    (RUN1, "sbref", f"{FUNC}task-rest_run-1_sbref.nii.gz"),   # run-1 is run-01
-    (DWI, "sbref", f"{DWI_DIR}sbref.nii.gz"),                 # not dir-AP's
-    (MULTI, "sbref", "sub-02/dwi/sub-02_acq-multi_sbref.nii"),  # a .nii too
-    (ASL, "m0scan", f"{PERF}m0scan.nii.gz"),
-    (RUN2, "sbref", None),               # run-3's is another run's
-    (OTHER, "sbref", None),
-    (ASL_B, "m0scan", None),             # acq-b has none
-])
+@pytest.mark.parametrize(
+    "rel,attr,expected",
+    [
+        (RUN1, "sbref", f"{FUNC}task-rest_run-1_sbref.nii.gz"),  # run-1 is run-01
+        (DWI, "sbref", f"{DWI_DIR}sbref.nii.gz"),  # not dir-AP's
+        (MULTI, "sbref", "sub-02/dwi/sub-02_acq-multi_sbref.nii"),  # a .nii too
+        (ASL, "m0scan", f"{PERF}m0scan.nii.gz"),
+        (RUN2, "sbref", None),  # run-3's is another run's
+        (OTHER, "sbref", None),
+        (ASL_B, "m0scan", None),  # acq-b has none
+    ],
+)
 def test_paired_image_shortcuts(ds, rel, attr, expected):
     path = ds / rel
     assert _rel(getattr(path, attr), ds) == expected
@@ -193,7 +217,7 @@ def test_paired_image_shortcuts(ds, rel, attr, expected):
 def test_a_paired_image_is_an_image_not_its_json(ds):
     sbref = (ds / DWI).sbref
     assert sbref.extension == ".nii.gz"
-    assert type(sbref) is BidsPath            # an image of its own
+    assert type(sbref) is BidsPath  # an image of its own
     assert (ds / DWI).companion("sbref", dir="AP") is None
 
 
@@ -210,16 +234,19 @@ def test_a_paired_image_needs_a_suffix_the_schema_pairs(ds):
     assert (ds / RUN1).companion("m0scan") is None
 
 
-@pytest.mark.parametrize("rel,missing", [
-    (T1W, ["bval", "bvec", "sbref", "events", "aslcontext", "m0scan"]),
-    (RUN1, ["bval", "bvec", "aslcontext", "m0scan"]),
-    (DWI, ["events", "aslcontext", "m0scan"]),
-    (ASL, ["bval", "bvec", "sbref", "events"]),
-    (EEG, ["bval", "bvec", "sbref", "events", "aslcontext", "m0scan"]),
-    ("sub-01", ["bval", "events", "m0scan"]),
-    (f"{DWI_DIR}dwi.bval", ["bval", "bvec", "sbref"]),
-    (f"{FUNC}task-rest_run-1_bold.json", ["events", "sbref"]),
-])
+@pytest.mark.parametrize(
+    "rel,missing",
+    [
+        (T1W, ["bval", "bvec", "sbref", "events", "aslcontext", "m0scan"]),
+        (RUN1, ["bval", "bvec", "aslcontext", "m0scan"]),
+        (DWI, ["events", "aslcontext", "m0scan"]),
+        (ASL, ["bval", "bvec", "sbref", "events"]),
+        (EEG, ["bval", "bvec", "sbref", "events", "aslcontext", "m0scan"]),
+        ("sub-01", ["bval", "events", "m0scan"]),
+        (f"{DWI_DIR}dwi.bval", ["bval", "bvec", "sbref"]),
+        (f"{FUNC}task-rest_run-1_bold.json", ["events", "sbref"]),
+    ],
+)
 def test_other_files_have_no_shortcut(ds, rel, missing):
     path = ds / rel
     for attr in missing:
@@ -235,6 +262,7 @@ def test_shortcuts_follow_the_mode(ds):
 
 
 # -- companion(name) ---------------------------------------------------------------
+
 
 def test_a_table_or_recording_rather_than_its_json(ds):
     # events.json at the root describes events.tsv; the table is the companion
@@ -252,11 +280,14 @@ def test_a_table_or_recording_rather_than_its_json(ds):
 
 def test_two_candidates_in_one_directory_are_an_error(ds):
     eeg = ds / EEG
-    with pytest.raises(ValueError, match=(
-        r"2 'electrodes' companions.*sub-01_space-CapTrak_electrodes\.tsv, "
-        r"sub-01_space-Other_electrodes\.tsv.*companion\('electrodes', "
-        r"space='CapTrak'\)"
-    )):
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"2 'electrodes' companions.*sub-01_space-CapTrak_electrodes\.tsv, "
+            r"sub-01_space-Other_electrodes\.tsv.*companion\('electrodes', "
+            r"space='CapTrak'\)"
+        ),
+    ):
         eeg.companion("electrodes")
     assert eeg.companion("electrodes", space="CapTrak").name == (
         "sub-01_space-CapTrak_electrodes.tsv"
@@ -284,10 +315,13 @@ def test_entities_narrow_the_search_upwards(ds):
 
 def test_two_images_of_one_pair_are_an_error(ds):
     _write(ds, {f"{DWI_DIR}sbref.nii": b""})
-    with pytest.raises(ValueError, match=(
-        r"2 'sbref' companions.*sub-01_sbref\.nii, sub-01_sbref\.nii\.gz; "
-        r"they differ only in their extension"
-    )):
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"2 'sbref' companions.*sub-01_sbref\.nii, sub-01_sbref\.nii\.gz; "
+            r"they differ only in their extension"
+        ),
+    ):
         (ds / DWI).sbref
 
 
@@ -298,13 +332,16 @@ def test_a_recording_by_its_recording_entity(ds):
 
 
 @pytest.mark.parametrize("rel", [MEG, MEG_ACQ])
-@pytest.mark.parametrize("name,expected", [
-    ("calibration", "acq-calibration_meg.dat"),
-    ("crosstalk", "acq-crosstalk_meg.fif"),
-    ("headshape", "headshape.pos"),
-    ("photo", "photo.jpg"),
-    ("markers", "task-rest_markers.mrk"),
-])
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("calibration", "acq-calibration_meg.dat"),
+        ("crosstalk", "acq-crosstalk_meg.fif"),
+        ("headshape", "headshape.pos"),
+        ("photo", "photo.jpg"),
+        ("markers", "task-rest_markers.mrk"),
+    ],
+)
 def test_meg_set_up_files(ds, rel, name, expected):
     # the system files belong to every recording, whatever its own `acq`
     assert _rel((ds / rel).companion(name), ds) == f"{MEG_DIR}{expected}"
@@ -315,8 +352,7 @@ def test_meg_system_files_belong_to_meg_recordings_only(ds):
     for rel in (EEG, RUN1, PET, T1W):
         assert (ds / rel).companion("calibration") is None
         assert (ds / rel).companion("crosstalk") is None
-    for rel in ("acq-crosstalk_meg.fif", "acq-calibration_meg.dat",
-                "photo.jpg"):
+    for rel in ("acq-crosstalk_meg.fif", "acq-calibration_meg.dat", "photo.jpg"):
         path = ds / f"{MEG_DIR}{rel}"
         assert path.companion("crosstalk") is None
         assert path.companion("photo") is None
@@ -324,24 +360,30 @@ def test_meg_system_files_belong_to_meg_recordings_only(ds):
 
 def test_two_blood_recordings_are_an_error(ds):
     pet = ds / PET
-    with pytest.raises(ValueError, match=(
-        r"2 'blood' companions.*sub-01_recording-auto_blood\.tsv, "
-        r"sub-01_recording-manual_blood\.tsv.*companion\('blood', "
-        r"recording='auto'\)"
-    )):
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"2 'blood' companions.*sub-01_recording-auto_blood\.tsv, "
+            r"sub-01_recording-manual_blood\.tsv.*companion\('blood', "
+            r"recording='auto'\)"
+        ),
+    ):
         pet.companion("blood")
     blood = pet.companion("blood", recording="manual")
-    assert _rel(blood, ds) == f"{PET_DIR}recording-manual_blood.tsv"   # not .json
+    assert _rel(blood, ds) == f"{PET_DIR}recording-manual_blood.tsv"  # not .json
     assert blood in pet.companions
     assert [p.name for p in blood.sidecars] == ["sub-01_recording-manual_blood.json"]
     assert pet.companion("blood", recording="other") is None
 
 
-@pytest.mark.parametrize("rel,expected", [
-    (SVS, f"{MRS_DIR}mrsref.nii.gz"),
-    (MRSI, f"{MRS_DIR}acq-grid_mrsref.nii.gz"),
-    (UNLOC, None),                     # a localiser has no reference scan
-])
+@pytest.mark.parametrize(
+    "rel,expected",
+    [
+        (SVS, f"{MRS_DIR}mrsref.nii.gz"),
+        (MRSI, f"{MRS_DIR}acq-grid_mrsref.nii.gz"),
+        (UNLOC, None),  # a localiser has no reference scan
+    ],
+)
 def test_mrs_reference_scan(ds, rel, expected):
     path = ds / rel
     assert _rel(path.companion("mrsref"), ds) == expected
@@ -349,12 +391,15 @@ def test_mrs_reference_scan(ds, rel, expected):
 
 
 def test_unknown_name():
-    path = BidsPath("ds/sub-01/dwi/sub-01_dwi.nii.gz")    # raised before any I/O
-    with pytest.raises(ValueError, match=(
-        r"unknown companion 'bvals': name one of aslcontext, asllabeling, "
-        r"blood, bval, bvec, calibration, .*crosstalk, .*headshape, m0scan, "
-        r"markers, mrsref, .*photo, .*sbref, scans, sessions, stim"
-    )):
+    path = BidsPath("ds/sub-01/dwi/sub-01_dwi.nii.gz")  # raised before any I/O
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"unknown companion 'bvals': name one of aslcontext, asllabeling, "
+            r"blood, bval, bvec, calibration, .*crosstalk, .*headshape, m0scan, "
+            r"markers, mrsref, .*photo, .*sbref, scans, sessions, stim"
+        ),
+    ):
         path.companion("bvals")
     for name in ("dwi", "json", "tsv", "sidecar", ".bval"):
         with pytest.raises(ValueError, match="unknown companion"):
@@ -408,19 +453,28 @@ def test_companion_sees_a_transaction(tmp_path):
 
 # -- dispatch -----------------------------------------------------------------------
 
-@pytest.mark.parametrize("rel,kind", [
-    (DWI, "DwiFile"), (RUN1, "BoldFile"), (ASL, "AslFile"),
-    (f"{DWI_DIR}dwi.nii", "DwiFile"),
-    (f"{DWI_DIR}dwi.json", "SidecarFile"),
-    (f"{DWI_DIR}dwi.bval", "Path"),
-    (f"{FUNC}task-rest_bold", "Path"),          # no extension
-    (f"{FUNC}task-rest_bold.ds", "Path"),       # shaped like a directory
-    (T1W, "Path"),
-    ("sub-01/meg/sub-01_task-x_meg.ds", "Path"),
-])
+
+@pytest.mark.parametrize(
+    "rel,kind",
+    [
+        (DWI, "DwiFile"),
+        (RUN1, "BoldFile"),
+        (ASL, "AslFile"),
+        (f"{DWI_DIR}dwi.nii", "DwiFile"),
+        (f"{DWI_DIR}dwi.json", "SidecarFile"),
+        (f"{DWI_DIR}dwi.bval", "Path"),
+        (f"{FUNC}task-rest_bold", "Path"),  # no extension
+        (f"{FUNC}task-rest_bold.ds", "Path"),  # shaped like a directory
+        (T1W, "Path"),
+        ("sub-01/meg/sub-01_task-x_meg.ds", "Path"),
+    ],
+)
 def test_dispatch(rel, kind):
-    for family, cls in (("Bids", BidsPath), ("PureBids", PureBidsPath),
-                        ("AsyncBids", AsyncBidsPath)):
+    for family, cls in (
+        ("Bids", BidsPath),
+        ("PureBids", PureBidsPath),
+        ("AsyncBids", AsyncBidsPath),
+    ):
         expected = _family_class(f"{family}{kind}")
         assert type(cls(f"ds/{rel}")) is expected
         assert type(cls("ds") / rel) is expected
@@ -477,7 +531,7 @@ def test_a_subclass_of_ones_own_keeps_its_type(ds):
 
     mine = MyPath(str(ds / DWI))
     assert type(mine) is MyPath
-    assert not hasattr(mine, "bval")              # no shortcut, as written
+    assert not hasattr(mine, "bval")  # no shortcut, as written
     assert mine.companion("bval") == (ds / DWI).bval
     dwi = MyDwi(str(ds / DWI))
     assert type(dwi) is MyDwi
@@ -487,6 +541,7 @@ def test_a_subclass_of_ones_own_keeps_its_type(ds):
 
 # -- async --------------------------------------------------------------------------
 
+
 @pytest.fixture
 def async_local_ds(local_ds):
     return AsyncBidsPath(str(local_ds))
@@ -495,7 +550,7 @@ def async_local_ds(local_ds):
 @pytest.fixture
 def async_memory_ds(memory_ds, async_memory):
     ds = AsyncBidsPath("memory://ds")
-    assert type(ds.wrapped).__name__ == "AsyncFSPath"   # the native driver
+    assert type(ds.wrapped).__name__ == "AsyncFSPath"  # the native driver
     return ds
 
 
@@ -524,8 +579,18 @@ async def test_async_matches_sync(ads, tmp_path, rel):
         assert _rel(await path.companion(attr), ads) == _rel(
             spath.companion(attr), sync
         )
-    for name in ("events", "physio", "coordsystem", "bval", "sbref",
-                 "crosstalk", "calibration", "photo", "headshape", "mrsref"):
+    for name in (
+        "events",
+        "physio",
+        "coordsystem",
+        "bval",
+        "sbref",
+        "crosstalk",
+        "calibration",
+        "photo",
+        "headshape",
+        "mrsref",
+    ):
         assert _rel(await path.companion(name), ads) == _rel(
             spath.companion(name), sync
         )
@@ -544,7 +609,7 @@ async def test_async_classes_and_attributes(ads):
 async def test_async_errors(ads):
     eeg = ads / EEG
     with pytest.raises(ValueError, match="unknown companion"):
-        eeg.companion("nope")                     # at once, not awaited
+        eeg.companion("nope")  # at once, not awaited
     with pytest.raises(ValueError, match="space='CapTrak'"):
         await eeg.companion("electrodes")
     found = await eeg.companion("electrodes", space="Other")
@@ -561,10 +626,10 @@ async def test_async_awaitables_start_when_awaited(ads):
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        (ads / DWI).bval                          # read, never awaited
+        (ads / DWI).bval  # read, never awaited
         (ads / RUN1).events
         (ads / ASL).m0scan
-        (ads / EEG).companion("electrodes")       # would raise if awaited
+        (ads / EEG).companion("electrodes")  # would raise if awaited
         gc.collect()
 
 

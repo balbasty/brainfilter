@@ -117,7 +117,12 @@ local copy can be opened by brainfilter or any other BIDS tool (add
 
 ```pycon
 >>> out = ds.with_filter(f).copy("ds000001-subset")
->>> print(*sorted(p.relative_to(out).as_posix() for p in BidsPath(out).rglob("*", type="file")), sep="\n")
+>>> print(
+...     *sorted(
+...         p.relative_to(out).as_posix() for p in BidsPath(out).rglob("*", type="file")
+...     ),
+...     sep="\n",
+... )
 sub-01/anat/sub-01_T1w.nii.gz
 sub-02/anat/sub-02_T1w.nii.gz
 sub-03/anat/sub-03_T1w.nii.gz

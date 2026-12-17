@@ -4,6 +4,7 @@ A filtered folder is copied file by file: the files its
 `rglob("*", type="file")` lists, to the same paths below the destination,
 across stores, sync, async in a worker thread and natively async.
 """
+
 import os
 import threading
 import time
@@ -25,9 +26,7 @@ def _tree(root):
         for name in names:
             path = os.path.join(top, name)
             with open(path) as file:
-                found[os.path.relpath(path, root).replace(os.sep, "/")] = (
-                    file.read()
-                )
+                found[os.path.relpath(path, root).replace(os.sep, "/")] = file.read()
     return found
 
 
@@ -57,9 +56,7 @@ def test_a_selection_is_copied(family, source, tmp_path, member, associated):
     listed = _listed(view)
     assert listed and associated is ("sub-01/anat/sub-01_T1w.json" in listed)
     out = tmp_path / "out"
-    result = run(getattr(view, member)(
-        tmp_path if member == "copy_into" else str(out)
-    ))
+    result = run(getattr(view, member)(tmp_path if member == "copy_into" else str(out)))
     copied = out if member != "copy_into" else tmp_path / view.name
     assert isinstance(result, family)
     assert os.path.normpath(str(result)) == str(copied)
@@ -98,9 +95,11 @@ def test_filter_given_to_the_call(family, source, tmp_path):
     assert _tree(tmp_path / "a") == _tree(tmp_path / "b")
     assert sorted(_tree(tmp_path / "a")) == _listed(source.with_filter(**given))
     # on a filtered path, both filters apply
-    run(source.with_filter(datatype="anat").copy(
-        str(tmp_path / "c"), filter={"sub": "02"}
-    ))
+    run(
+        source.with_filter(datatype="anat").copy(
+            str(tmp_path / "c"), filter={"sub": "02"}
+        )
+    )
     assert sorted(_tree(tmp_path / "c")) == [
         "sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz",
     ]
@@ -168,16 +167,17 @@ def test_onto_a_virtual_destination_it_would_not_list(family, dest):
 
 
 def test_the_destination_cache_sees_the_copy(family, dest, listed_dirs):
-    assert _listed(dest) == []          # listed, and remembered
+    assert _listed(dest) == []  # listed, and remembered
     run(family(URL).with_filter(sub="01").copy(dest))
     listed_dirs.clear()
     assert _listed(dest) == [
         name for name in sorted(DATASET) if name.startswith("sub-01/")
     ]
-    assert listed_dirs == []            # from the cache, with the copies
+    assert listed_dirs == []  # from the cache, with the copies
 
 
 # -- requests and concurrency -------------------------------------------------------
+
 
 def test_the_source_is_listed_once(family, tmp_path, listed_dirs):
     run(family(URL).with_filter(sub="01").rglob("*", type="file"))

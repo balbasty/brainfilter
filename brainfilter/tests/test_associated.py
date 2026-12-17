@@ -1,4 +1,5 @@
 """A data file's associated files: `companions` and `fieldmaps`."""
+
 import json
 import random
 import re
@@ -31,33 +32,33 @@ FILES = {
     "participants.tsv": "participant_id\nsub-01\nsub-02\n",
     "README": "",
     # dataset level
-    "task-rest_events.json": {"trial_type": {}},      # applies to every rest run
-    "task-other_events.json": {},                     # another task
-    "task-rest_bold.json": {"TaskName": "rest"},      # a sidecar
-    "dwi.bval": "0 1000",                             # inherited by every dwi
+    "task-rest_events.json": {"trial_type": {}},  # applies to every rest run
+    "task-other_events.json": {},  # another task
+    "task-rest_bold.json": {"TaskName": "rest"},  # a sidecar
+    "dwi.bval": "0 1000",  # inherited by every dwi
     # subject level
     "sub-01/sub-01_sessions.tsv": "session_id\nses-1\nses-2\n",
-    "sub-01/sub-02_sessions.tsv": "session_id\n",     # another subject
+    "sub-01/sub-02_sessions.tsv": "session_id\n",  # another subject
     # session level
     "sub-01/ses-1/sub-01_ses-1_scans.tsv": "filename\n",
     "sub-01/ses-1/sub-01_ses-1_task-rest_events.tsv": "onset\n",
     # func
     BOLD: b"",
     f"{FUNC}task-rest_run-01_bold.json": {"B0FieldSource": ["pd0", "epi0"]},
-    f"{FUNC}task-rest_run-1_events.tsv": "onset\n",   # run-1 is run-01
-    f"{FUNC}task-rest_run-2_events.tsv": "onset\n",   # another run
-    f"{FUNC}task-other_events.tsv": "onset\n",        # another task
+    f"{FUNC}task-rest_run-1_events.tsv": "onset\n",  # run-1 is run-01
+    f"{FUNC}task-rest_run-2_events.tsv": "onset\n",  # another run
+    f"{FUNC}task-other_events.tsv": "onset\n",  # another task
     f"{FUNC}task-rest_run-1_recording-cardiac_physio.tsv.gz": b"",
     f"{FUNC}task-rest_run-1_recording-cardiac_physio.json": {},
     f"{FUNC}task-rest_run-1_stim.tsv.gz": b"",
-    f"{FUNC}task-rest_run-1_sbref.nii.gz": b"",       # a data file of its own
+    f"{FUNC}task-rest_run-1_sbref.nii.gz": b"",  # a data file of its own
     f"{FUNC}task-rest_run-1_sbref.json": {},
     # dwi
     DWI: b"",
     "sub-01/ses-1/dwi/sub-01_ses-1_dwi.json": {},
     "sub-01/ses-1/dwi/sub-01_ses-1_dwi.bval": "0 1000",
     "sub-01/ses-1/dwi/sub-01_ses-1_dwi.bvec": "0 1\n0 0\n0 0\n",
-    "sub-01/ses-1/dwi/sub-01_ses-1_acq-b_dwi.bval": "0",   # another acq
+    "sub-01/ses-1/dwi/sub-01_ses-1_acq-b_dwi.bval": "0",  # another acq
     # perf
     ASL: b"",
     "sub-01/ses-1/perf/sub-01_ses-1_asl.json": {},
@@ -78,10 +79,10 @@ FILES = {
     f"{MEG_DIR}acq-crosstalk_meg.fif": b"",
     f"{MEG_DIR}headshape.pos": b"",
     f"{MEG_DIR}photo.jpg": b"",
-    f"{MEG_DIR}acq-NAS_photo.jpg": b"",          # no recording has acq-NAS
-    f"{MEG_DIR}acq-b_headshape.pos": b"",         # MEG_ACQ has acq-b
+    f"{MEG_DIR}acq-NAS_photo.jpg": b"",  # no recording has acq-NAS
+    f"{MEG_DIR}acq-b_headshape.pos": b"",  # MEG_ACQ has acq-b
     f"{MEG_DIR}task-rest_markers.mrk": b"",
-    f"{MEG_DIR}task-other_markers.mrk": b"",      # another task
+    f"{MEG_DIR}task-other_markers.mrk": b"",  # another task
     # pet: two blood recordings of the tracer
     PET: b"",
     f"{PET_DIR}trc-FDG_pet.json": {},
@@ -93,32 +94,37 @@ FILES = {
     MICR: b"",
     f"{MICR_DIR}sample-A_photo.jpg": b"",
     f"{MICR_DIR}sample-A_photo.json": {},
-    f"{MICR_DIR}sample-B_photo.jpg": b"",         # another sample
+    f"{MICR_DIR}sample-B_photo.jpg": b"",  # another sample
     # anat
     T1W: b"",
     # fieldmaps of session 1
     f"{FMAP}phasediff.nii.gz": b"",
-    f"{FMAP}phasediff.json": {       # found both ways, listed once
+    f"{FMAP}phasediff.json": {  # found both ways, listed once
         "B0FieldIdentifier": "pd0",
         "IntendedFor": "ses-1/func/sub-01_ses-1_task-rest_run-01_bold.nii.gz",
     },
     f"{FMAP}magnitude1.nii.gz": b"",
     f"{FMAP}magnitude1.json": {"B0FieldIdentifier": "pd0"},
     f"{FMAP}dir-AP_epi.nii.gz": b"",
-    f"{FMAP}dir-AP_epi.json": {"IntendedFor": [
-        f"bids::{BOLD}",
-        f"bids::{DWI}",
-    ]},
+    f"{FMAP}dir-AP_epi.json": {
+        "IntendedFor": [
+            f"bids::{BOLD}",
+            f"bids::{DWI}",
+        ]
+    },
     f"{FMAP}dir-PA_epi.nii.gz": b"",
     f"{FMAP}dir-PA_epi.json": {"B0FieldIdentifier": ["epi0", "other"]},
     f"{FMAP}fieldmap.nii.gz": b"",
-    f"{FMAP}fieldmap.json": {         # names nothing that applies
-        "IntendedFor": ["ses-1/func/sub-01_ses-1_task-rest_run-02_bold.nii.gz",
-                        "bids::sub-01/ses-1/func/missing_bold.nii.gz", 3],
+    f"{FMAP}fieldmap.json": {  # names nothing that applies
+        "IntendedFor": [
+            "ses-1/func/sub-01_ses-1_task-rest_run-02_bold.nii.gz",
+            "bids::sub-01/ses-1/func/missing_bold.nii.gz",
+            3,
+        ],
         "B0FieldIdentifier": "unused",
     },
     f"{FMAP}acq-ext_epi.nii.gz": b"",
-    f"{FMAP}acq-ext_epi.json": {       # another dataset's file of that name
+    f"{FMAP}acq-ext_epi.json": {  # another dataset's file of that name
         "IntendedFor": f"bids:other:{BOLD}",
     },
     # session 2: a fieldmap shared across sessions by its identifier
@@ -191,6 +197,7 @@ def _rel(paths, root):
 
 # -- companions -------------------------------------------------------------------
 
+
 def test_companions_of_a_run(ds):
     bold = ds / BOLD
     assert _rel(bold.companions, ds) == [
@@ -210,7 +217,8 @@ def test_companions_of_a_run(ds):
 def test_companions_leave_out_the_sidecars(ds):
     bold = ds / BOLD
     assert _rel(bold.sidecars, ds) == [
-        f"{FUNC}task-rest_run-01_bold.json", "task-rest_bold.json",
+        f"{FUNC}task-rest_run-01_bold.json",
+        "task-rest_bold.json",
     ]
     assert not set(bold.companions) & set(bold.sidecars)
 
@@ -220,7 +228,7 @@ def test_companions_are_paths_of_the_family_and_mode(ds):
     assert isinstance(companions, tuple)
     assert all(isinstance(p, BidsPath) and p.mode == "r" for p in companions)
     events = companions[0]
-    assert events.as_list() == []          # a table, read as one
+    assert events.as_list() == []  # a table, read as one
     writable = ds.with_mode("w") / BOLD
     assert all(p.mode == "w" for p in writable.companions)
 
@@ -228,9 +236,7 @@ def test_companions_are_paths_of_the_family_and_mode(ds):
 def test_sbref_and_m0scan_are_data_files_of_their_own(ds):
     names = [p.name for p in (ds / BOLD).companions]
     assert not [n for n in names if "sbref" in n]
-    assert "sub-01_ses-1_m0scan.nii.gz" not in [
-        p.name for p in (ds / ASL).companions
-    ]
+    assert "sub-01_ses-1_m0scan.nii.gz" not in [p.name for p in (ds / ASL).companions]
 
 
 def test_dwi_gradients(ds):
@@ -280,15 +286,17 @@ def test_meg_set_up_files(ds):
         f"{MEG_DIR}task-rest_markers.mrk",
     ]
     assert _rel((ds / MEG).companions, ds) == own + session
-    assert _rel((ds / MEG_ACQ).companions, ds) == sorted(
-        [*own, f"{MEG_DIR}acq-b_headshape.pos"]
-    ) + session
+    assert (
+        _rel((ds / MEG_ACQ).companions, ds)
+        == sorted([*own, f"{MEG_DIR}acq-b_headshape.pos"]) + session
+    )
 
 
 def _set_up(tmp_path, files):
-    _write(BidsPath(str(tmp_path)), dict.fromkeys(
-        ["dataset_description.json", *files], b""
-    ))
+    _write(
+        BidsPath(str(tmp_path)),
+        dict.fromkeys(["dataset_description.json", *files], b""),
+    )
     return BidsPath(str(tmp_path))
 
 
@@ -302,9 +310,7 @@ def test_an_acq_tag_above_the_recordings(tmp_path, other_acq, applies):
     elsewhere = "sub-01/ses-2/meg/sub-01_ses-2_task-a_acq-X_meg.fif"
     root = _set_up(tmp_path, [shape, a, b, elsewhere])
     assert (shape in _rel((root / a).companions, root)) is applies
-    assert (shape in _rel((root / b).companions, root)) is (
-        applies or other_acq == "X"
-    )
+    assert (shape in _rel((root / b).companions, root)) is (applies or other_acq == "X")
 
 
 @pytest.mark.parametrize("other_acq, applies", [("X", False), ("Y", True)])
@@ -324,8 +330,9 @@ def test_an_acq_tag_in_a_nested_dataset_is_not_asked_of_it(tmp_path):
     shape = "sub-01/sub-01_acq-X_headshape.pos"
     a = "sub-01/ses-1/meg/sub-01_ses-1_task-a_meg.fif"
     nested = "sub-01/ses-2/meg/sub-01_ses-2_task-a_acq-X_meg.fif"
-    root = _set_up(tmp_path, [shape, a, nested,
-                              "sub-01/ses-2/dataset_description.json"])
+    root = _set_up(
+        tmp_path, [shape, a, nested, "sub-01/ses-2/dataset_description.json"]
+    )
     assert shape in _rel((root / a).companions, root)
 
 
@@ -347,19 +354,32 @@ def test_a_photo_of_a_sample_and_its_json(ds):
 
 def test_companions_of_an_image_without_any(ds):
     assert _rel((ds / T1W).companions, ds) == [
-        "sub-01/ses-1/sub-01_ses-1_scans.tsv", "sub-01/sub-01_sessions.tsv",
+        "sub-01/ses-1/sub-01_ses-1_scans.tsv",
+        "sub-01/sub-01_sessions.tsv",
     ]
 
 
-@pytest.mark.parametrize("rel", [
-    "", "sub-01", "sub-01/ses-1/func", "README", "participants.tsv",
-    "task-rest_bold.json", f"{FUNC}task-rest_run-1_events.tsv",
-    "sub-01/ses-1/dwi/sub-01_ses-1_dwi.bval", "dataset_description.json",
-    # companion files are no data files
-    f"{MEG_DIR}acq-crosstalk_meg.fif", f"{MEG_DIR}acq-calibration_meg.dat",
-    f"{MEG_DIR}photo.jpg", f"{MEG_DIR}headshape.pos",
-    f"{MEG_DIR}task-rest_markers.mrk", f"{MICR_DIR}sample-A_photo.jpg",
-])
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "",
+        "sub-01",
+        "sub-01/ses-1/func",
+        "README",
+        "participants.tsv",
+        "task-rest_bold.json",
+        f"{FUNC}task-rest_run-1_events.tsv",
+        "sub-01/ses-1/dwi/sub-01_ses-1_dwi.bval",
+        "dataset_description.json",
+        # companion files are no data files
+        f"{MEG_DIR}acq-crosstalk_meg.fif",
+        f"{MEG_DIR}acq-calibration_meg.dat",
+        f"{MEG_DIR}photo.jpg",
+        f"{MEG_DIR}headshape.pos",
+        f"{MEG_DIR}task-rest_markers.mrk",
+        f"{MICR_DIR}sample-A_photo.jpg",
+    ],
+)
 def test_not_a_data_file_has_none(ds, rel):
     path = ds / rel if rel else ds
     assert path.companions == ()
@@ -378,25 +398,31 @@ def test_a_recording_has_companions_too(ds):
 
 def test_without_a_dataset_root_only_the_own_directory(tmp_path):
     top = BidsPath(str(tmp_path / "loose"))
-    _write(top, {
-        "task-rest_events.json": {},
-        "sub-01/func/sub-01_task-rest_bold.nii.gz": b"",
-        "sub-01/func/sub-01_task-rest_events.tsv": "onset\n",
-        "sub-01/sub-01_scans.tsv": "filename\n",
-    })
+    _write(
+        top,
+        {
+            "task-rest_events.json": {},
+            "sub-01/func/sub-01_task-rest_bold.nii.gz": b"",
+            "sub-01/func/sub-01_task-rest_events.tsv": "onset\n",
+            "sub-01/sub-01_scans.tsv": "filename\n",
+        },
+    )
     bold = top / "sub-01/func/sub-01_task-rest_bold.nii.gz"
     assert [p.name for p in bold.companions] == ["sub-01_task-rest_events.tsv"]
 
 
 def test_a_nested_dataset_root_ends_the_search(tmp_path):
     top = BidsPath(str(tmp_path / "outer"))
-    _write(top, {
-        "dataset_description.json": {},
-        "task-rest_events.json": {},
-        "sub-01/dataset_description.json": {},
-        "sub-01/task-rest_events.tsv": "onset\n",
-        "sub-01/func/sub-01_task-rest_bold.nii.gz": b"",
-    })
+    _write(
+        top,
+        {
+            "dataset_description.json": {},
+            "task-rest_events.json": {},
+            "sub-01/dataset_description.json": {},
+            "sub-01/task-rest_events.tsv": "onset\n",
+            "sub-01/func/sub-01_task-rest_bold.nii.gz": b"",
+        },
+    )
     bold = top / "sub-01/func/sub-01_task-rest_bold.nii.gz"
     assert [p.name for p in bold.companions] == ["task-rest_events.tsv"]
 
@@ -419,13 +445,14 @@ def test_pure_paths_have_no_associated_files():
 
 # -- fieldmaps --------------------------------------------------------------------
 
+
 def test_fieldmaps_by_both_mechanisms(ds):
     assert _rel((ds / BOLD).fieldmaps, ds) == [
-        f"{FMAP}dir-AP_epi.nii.gz",      # IntendedFor, a bids:: URI in a list
-        f"{FMAP}dir-PA_epi.nii.gz",      # B0FieldIdentifier in a list
-        f"{FMAP}magnitude1.nii.gz",      # B0FieldIdentifier
-        f"{FMAP}phasediff.nii.gz",       # both, listed once
-        "sub-01/ses-2/fmap/sub-01_ses-2_dir-AP_epi.nii.gz",   # another session
+        f"{FMAP}dir-AP_epi.nii.gz",  # IntendedFor, a bids:: URI in a list
+        f"{FMAP}dir-PA_epi.nii.gz",  # B0FieldIdentifier in a list
+        f"{FMAP}magnitude1.nii.gz",  # B0FieldIdentifier
+        f"{FMAP}phasediff.nii.gz",  # both, listed once
+        "sub-01/ses-2/fmap/sub-01_ses-2_dir-AP_epi.nii.gz",  # another session
     ]
 
 
@@ -448,7 +475,7 @@ def test_fieldmaps_relative_to_the_subject(ds):
 
 def test_no_fieldmaps(ds):
     assert (ds / T1W).fieldmaps == ()
-    assert (ds / BOLD2).fieldmaps == ()     # no B0FieldSource, not named
+    assert (ds / BOLD2).fieldmaps == ()  # no B0FieldSource, not named
 
 
 def test_a_fieldmap_named_for_another_file_is_not_this_ones(ds):
@@ -461,32 +488,38 @@ def test_a_fieldmap_named_for_another_file_is_not_this_ones(ds):
 
 def test_fieldmaps_read_merged_sidecars(tmp_path):
     top = BidsPath(str(tmp_path / "ds"))
-    _write(top, {
-        "dataset_description.json": {},
-        "bold.json": {"B0FieldSource": "inherited"},
-        "phasediff.json": {"B0FieldIdentifier": "inherited"},
-        "sub-01/func/sub-01_task-rest_bold.nii.gz": b"",
-        "sub-01/fmap/sub-01_phasediff.nii.gz": b"",
-        "sub-01/fmap/sub-01_magnitude1.nii.gz": b"",
-        "sub-01/fmap/sub-01_magnitude1.json": {"B0FieldIdentifier": "own"},
-    })
+    _write(
+        top,
+        {
+            "dataset_description.json": {},
+            "bold.json": {"B0FieldSource": "inherited"},
+            "phasediff.json": {"B0FieldIdentifier": "inherited"},
+            "sub-01/func/sub-01_task-rest_bold.nii.gz": b"",
+            "sub-01/fmap/sub-01_phasediff.nii.gz": b"",
+            "sub-01/fmap/sub-01_magnitude1.nii.gz": b"",
+            "sub-01/fmap/sub-01_magnitude1.json": {"B0FieldIdentifier": "own"},
+        },
+    )
     bold = top / "sub-01/func/sub-01_task-rest_bold.nii.gz"
     assert [p.name for p in bold.fieldmaps] == ["sub-01_phasediff.nii.gz"]
 
 
 def test_bids_uris_need_a_dataset_root(tmp_path):
     top = BidsPath(str(tmp_path / "loose"))
-    _write(top, {
-        "sub-01/func/sub-01_task-rest_bold.nii.gz": b"",
-        "sub-01/fmap/sub-01_dir-AP_epi.nii.gz": b"",
-        "sub-01/fmap/sub-01_dir-AP_epi.json": {
-            "IntendedFor": "bids::sub-01/func/sub-01_task-rest_bold.nii.gz",
+    _write(
+        top,
+        {
+            "sub-01/func/sub-01_task-rest_bold.nii.gz": b"",
+            "sub-01/fmap/sub-01_dir-AP_epi.nii.gz": b"",
+            "sub-01/fmap/sub-01_dir-AP_epi.json": {
+                "IntendedFor": "bids::sub-01/func/sub-01_task-rest_bold.nii.gz",
+            },
+            "sub-01/fmap/sub-01_dir-PA_epi.nii.gz": b"",
+            "sub-01/fmap/sub-01_dir-PA_epi.json": {
+                "IntendedFor": "./func/sub-01_task-rest_bold.nii.gz",
+            },
         },
-        "sub-01/fmap/sub-01_dir-PA_epi.nii.gz": b"",
-        "sub-01/fmap/sub-01_dir-PA_epi.json": {
-            "IntendedFor": "./func/sub-01_task-rest_bold.nii.gz",
-        },
-    })
+    )
     bold = top / "sub-01/func/sub-01_task-rest_bold.nii.gz"
     assert [p.name for p in bold.fieldmaps] == ["sub-01_dir-PA_epi.nii.gz"]
 
@@ -503,7 +536,8 @@ def test_fieldmaps_see_a_transaction(tmp_path):
     with ds:
         (ds / BOLD).sidecar["B0FieldSource"] = "unused"
         assert _rel((ds / BOLD).fieldmaps, ds) == [
-            f"{FMAP}dir-AP_epi.nii.gz", f"{FMAP}fieldmap.nii.gz",
+            f"{FMAP}dir-AP_epi.nii.gz",
+            f"{FMAP}fieldmap.nii.gz",
             f"{FMAP}phasediff.nii.gz",
         ]
 
@@ -533,6 +567,7 @@ def test_fieldmaps_list_and_read_once(memory_ds, monkeypatch):
 
 # -- async ------------------------------------------------------------------------
 
+
 @pytest.fixture
 def async_local_ds(local_ds):
     return AsyncBidsPath(str(local_ds))
@@ -541,7 +576,7 @@ def async_local_ds(local_ds):
 @pytest.fixture
 def async_memory_ds(memory_ds, async_memory):
     ds = AsyncBidsPath("memory://ds")
-    assert type(ds.wrapped).__name__ == "AsyncFSPath"   # the native driver
+    assert type(ds.wrapped).__name__ == "AsyncFSPath"  # the native driver
     return ds
 
 
@@ -551,9 +586,25 @@ def ads(request):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("rel", [BOLD, DWI, ASL, EEG, T1W, BOLD2, BOLD_NOSES,
-                                 MEG, MEG_ACQ, PET, MICR, f"{MEG_DIR}photo.jpg",
-                                 "sub-01", "task-rest_bold.json"])
+@pytest.mark.parametrize(
+    "rel",
+    [
+        BOLD,
+        DWI,
+        ASL,
+        EEG,
+        T1W,
+        BOLD2,
+        BOLD_NOSES,
+        MEG,
+        MEG_ACQ,
+        PET,
+        MICR,
+        f"{MEG_DIR}photo.jpg",
+        "sub-01",
+        "task-rest_bold.json",
+    ],
+)
 async def test_async_matches_sync(ads, tmp_path, rel):
     sync = BidsPath(str(tmp_path / "sync"))
     _write(sync, FILES)
@@ -572,7 +623,7 @@ async def test_async_properties_start_when_awaited(ads):
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        (ads / BOLD).companions          # read, never awaited
+        (ads / BOLD).companions  # read, never awaited
         (ads / BOLD).fieldmaps
         gc.collect()
 
@@ -588,127 +639,153 @@ async def test_async_sees_a_transaction(tmp_path):
         assert new in [p.name for p in await (ds / BOLD).companions]
         await (await (ds / BOLD).sidecar).set("B0FieldSource", "unused")
         assert [p.name for p in await (ds / BOLD).fieldmaps] == [
-            "sub-01_ses-1_dir-AP_epi.nii.gz", "sub-01_ses-1_fieldmap.nii.gz",
+            "sub-01_ses-1_dir-AP_epi.nii.gz",
+            "sub-01_ses-1_fieldmap.nii.gz",
             "sub-01_ses-1_phasediff.nii.gz",
         ]
 
 
 # -- the same files as the filter keeps --------------------------------------------
 
+
 def _random_dataset(rng):
     """The relative paths of a random dataset, for the filter comparison."""
     files = []
     pick = rng.random
-    if pick() < .8:
+    if pick() < 0.8:
         files.append("dataset_description.json")
     files.append("participants.tsv")
-    for name in ("task-rest_events.json", "task-x_events.tsv", "dwi.bval",
-                 "task-rest_bold.json", "events.json", "task-rest_physio.tsv.gz",
-                 "task-rest_physio.json", "space-CapTrak_electrodes.tsv"):
-        if pick() < .3:
+    for name in (
+        "task-rest_events.json",
+        "task-x_events.tsv",
+        "dwi.bval",
+        "task-rest_bold.json",
+        "events.json",
+        "task-rest_physio.tsv.gz",
+        "task-rest_physio.json",
+        "space-CapTrak_electrodes.tsv",
+    ):
+        if pick() < 0.3:
             files.append(name)
     for sub in ("01", "02", "1"):
-        if pick() < .2:
+        if pick() < 0.2:
             continue
-        sessions = [s for s in ("1", "2") if pick() < .5] or [None]
-        if pick() < .1:
+        sessions = [s for s in ("1", "2") if pick() < 0.5] or [None]
+        if pick() < 0.1:
             files.append(f"sub-{sub}/dataset_description.json")
-        if pick() < .3:
+        if pick() < 0.3:
             files.append(f"sub-{sub}/sub-{sub}_task-rest_events.tsv")
-        if pick() < .3 and sessions != [None]:
+        if pick() < 0.3 and sessions != [None]:
             files.append(f"sub-{sub}/sub-{sub}_sessions.tsv")
-        if pick() < .2:
+        if pick() < 0.2:
             files.append(f"sub-{sub}/sub-{sub}_task-rest_physio.tsv.gz")
-        if pick() < .2:     # the sidecar of the coordsystem.json below
+        if pick() < 0.2:  # the sidecar of the coordsystem.json below
             files.append(f"sub-{sub}/sub-{sub}_space-CapTrak_coordsystem.json")
         for ses in sessions:
             base = f"sub-{sub}" + (f"/ses-{ses}" if ses else "")
             pre = f"sub-{sub}" + (f"_ses-{ses}" if ses else "")
-            if pick() < .1 and ses:
+            if pick() < 0.1 and ses:
                 files.append(f"{base}/dataset_description.json")
-            if pick() < .3:
+            if pick() < 0.3:
                 files.append(f"{base}/{pre}_scans.tsv")
-            if pick() < .15:    # above the datatype directories
+            if pick() < 0.15:  # above the datatype directories
                 files.append(f"{base}/{pre}_acq-{rng.choice('ab')}_headshape.pos")
-            if pick() < .2:
+            if pick() < 0.2:
                 files.append(f"{base}/{pre}_scans.json")
             for run in rng.sample(["", "_run-1", "_run-01", "_run-2"], 2):
                 task = rng.choice(["rest", "x"])
                 stem = f"{base}/func/{pre}_task-{task}{run}"
                 files.append(f"{stem}_bold.nii.gz")
-                for suffix, p in (("_events.tsv", .5), ("_events.json", .2),
-                                  ("_bold.json", .3), ("_physio.tsv.gz", .3),
-                                  ("_recording-r_physio.json", .2),
-                                  ("_stim.tsv.gz", .2), ("_sbref.nii.gz", .2)):
+                for suffix, p in (
+                    ("_events.tsv", 0.5),
+                    ("_events.json", 0.2),
+                    ("_bold.json", 0.3),
+                    ("_physio.tsv.gz", 0.3),
+                    ("_recording-r_physio.json", 0.2),
+                    ("_stim.tsv.gz", 0.2),
+                    ("_sbref.nii.gz", 0.2),
+                ):
                     if pick() < p:
                         files.append(f"{stem}{suffix}")
-                if pick() < .3:
+                if pick() < 0.3:
                     other = rng.choice(["_run-1", "_run-02", "_acq-a", ""])
                     files.append(f"{base}/func/{pre}_task-{task}{other}_events.tsv")
-            if pick() < .4:
+            if pick() < 0.4:
                 files.append(f"{base}/dwi/{pre}_dwi.nii.gz")
                 for ext in (".bval", ".bvec", ".json"):
-                    if pick() < .6:
+                    if pick() < 0.6:
                         files.append(f"{base}/dwi/{pre}_dwi{ext}")
-                if pick() < .3:
+                if pick() < 0.3:
                     files.append(f"{base}/dwi/{pre}_acq-a_dwi.bval")
-            if pick() < .3:
+            if pick() < 0.3:
                 files.append(f"{base}/perf/{pre}_asl.nii.gz")
                 files.append(f"{base}/perf/{pre}_aslcontext.tsv")
-                if pick() < .5:
+                if pick() < 0.5:
                     files.append(f"{base}/perf/{pre}_m0scan.nii.gz")
-            if pick() < .3:
+            if pick() < 0.3:
                 files.append(f"{base}/eeg/{pre}_task-rest_eeg.edf")
-                for name in ("task-rest_channels.tsv", "space-CapTrak_electrodes.tsv",
-                             "space-CapTrak_coordsystem.json", "task-x_channels.tsv"):
-                    if pick() < .6:
+                for name in (
+                    "task-rest_channels.tsv",
+                    "space-CapTrak_electrodes.tsv",
+                    "space-CapTrak_coordsystem.json",
+                    "task-x_channels.tsv",
+                ):
+                    if pick() < 0.6:
                         files.append(f"{base}/eeg/{pre}_{name}")
-            if pick() < .3:
+            if pick() < 0.3:
                 files.append(f"{base}/beh/{pre}_task-x_events.tsv")
                 files.append(f"{base}/beh/{pre}_task-x_beh.tsv")
-            if pick() < .3:
+            if pick() < 0.3:
                 files.append(f"{base}/anat/{pre}_T1w.nii.gz")
-            if pick() < .4:
+            if pick() < 0.4:
                 meg = f"{base}/meg/{pre}"
                 for task in rng.sample(["rest", "x"], rng.randint(0, 2)):
                     acq = rng.choice(["", "_acq-a"])
                     files.append(f"{meg}_task-{task}{acq}_meg.fif")
-                    if pick() < .3:
+                    if pick() < 0.3:
                         files.append(f"{meg}_task-{task}{acq}_meg.json")
-                    if pick() < .3:
+                    if pick() < 0.3:
                         files.append(f"{meg}_task-{task}_markers.mrk")
-                for name, p in (("acq-calibration_meg.dat", .5),
-                                ("acq-crosstalk_meg.fif", .5),
-                                ("acq-calibration_meg.fif", .1),  # data
-                                ("headshape.pos", .4), ("photo.jpg", .3),
-                                ("acq-NAS_photo.jpg", .3),
-                                ("acq-a_photo.jpg", .3),
-                                ("acq-a_photo.json", .2),
-                                ("acq-b_headshape.pos", .2),
-                                ("space-CapTrak_markers.sqd", .2)):
+                for name, p in (
+                    ("acq-calibration_meg.dat", 0.5),
+                    ("acq-crosstalk_meg.fif", 0.5),
+                    ("acq-calibration_meg.fif", 0.1),  # data
+                    ("headshape.pos", 0.4),
+                    ("photo.jpg", 0.3),
+                    ("acq-NAS_photo.jpg", 0.3),
+                    ("acq-a_photo.jpg", 0.3),
+                    ("acq-a_photo.json", 0.2),
+                    ("acq-b_headshape.pos", 0.2),
+                    ("space-CapTrak_markers.sqd", 0.2),
+                ):
                     if pick() < p:
                         files.append(f"{meg}_{name}")
-            if pick() < .3:
+            if pick() < 0.3:
                 pet = f"{base}/pet/{pre}"
                 trc = rng.choice(["", "_trc-FDG"])
-                if pick() < .8:
+                if pick() < 0.8:
                     files.append(f"{pet}{trc}_pet.nii.gz")
-                for name in ("recording-manual_blood.tsv",
-                             "recording-manual_blood.json",
-                             "recording-auto_blood.tsv"):
-                    if pick() < .5:
+                for name in (
+                    "recording-manual_blood.tsv",
+                    "recording-manual_blood.json",
+                    "recording-auto_blood.tsv",
+                ):
+                    if pick() < 0.5:
                         files.append(f"{pet}{rng.choice([trc, '_trc-x'])}_{name}")
-            if pick() < .2:
+            if pick() < 0.2:
                 mrs = f"{base}/mrs/{pre}"
                 files.append(f"{mrs}_{rng.choice(['svs', 'mrsi'])}.nii.gz")
-                if pick() < .5:
+                if pick() < 0.5:
                     files.append(f"{mrs}_mrsref.nii.gz")
-            if pick() < .2:
+            if pick() < 0.2:
                 micr = f"{base}/micr/{pre}"
                 files.append(f"{micr}_sample-A_BF.png")
-                for name in ("sample-A_photo.jpg", "sample-A_photo.json",
-                             "sample-B_photo.tif"):
-                    if pick() < .5:
+                for name in (
+                    "sample-A_photo.jpg",
+                    "sample-A_photo.json",
+                    "sample-B_photo.tif",
+                ):
+                    if pick() < 0.5:
                         files.append(f"{micr}_{name}")
     return sorted(set(files))
 
@@ -719,8 +796,10 @@ def _is_data(rel):
     from brainfilter._names import parse_path
 
     path, parsed = PureBidsPath(rel), parse_path(rel)
-    data = rel.startswith("sub-") and path.suffix is not None and (
-        not parsed.is_metadata or parsed.is_companion
+    data = (
+        rel.startswith("sub-")
+        and path.suffix is not None
+        and (not parsed.is_metadata or parsed.is_companion)
     )
     return data, data and parsed.has_companions
 
@@ -733,9 +812,7 @@ def _datasets(rel, listing):
     roots = [""]
     for i in range(1, len(parts) + 1):
         folder = "/".join(parts[:i])
-        pipeline = i % 2 == 0 and all(
-            parts[j] == "derivatives" for j in range(0, i, 2)
-        )
+        pipeline = i % 2 == 0 and all(parts[j] == "derivatives" for j in range(0, i, 2))
         if pipeline or f"{folder}/dataset_description.json" in listing:
             roots.append(folder)
     return roots
@@ -748,11 +825,17 @@ def _with_derivatives(rng, listing):
     files = set(listing)
     raw = [p for p in listing if p.startswith("sub-")]
     for prefix in ("derivatives/prep/", "derivatives/prep/derivatives/qc/"):
-        if rng.random() < .6:
+        if rng.random() < 0.6:
             files |= {prefix + p for p in rng.sample(raw, min(len(raw), 15))}
-            for top in ("dataset_description.json", "README", "T1w.json",
-                        "task-rest_bold.json", "participants.tsv", "dwi.bval"):
-                if rng.random() < .5:
+            for top in (
+                "dataset_description.json",
+                "README",
+                "T1w.json",
+                "task-rest_bold.json",
+                "participants.tsv",
+                "dwi.bval",
+            ):
+                if rng.random() < 0.5:
                     files.add(prefix + top)
     return sorted(files)
 
@@ -763,7 +846,7 @@ def _brings(root, rel, listing):
     path = root / rel
     kind = PureBidsPath(rel).kind
     datasets = _datasets(rel, listing)
-    below = rel[len(datasets[-1]):].lstrip("/").split("/")
+    below = rel[len(datasets[-1]) :].lstrip("/").split("/")
     top = (datasets[-1] + "/").lstrip("/")
     sub = below[0] if below[0].startswith("sub-") and len(below) > 1 else None
     ses = below[1] if sub and len(below) > 2 and below[1].startswith("ses-") else None
@@ -778,33 +861,52 @@ def _brings(root, rel, listing):
                 found.add(image.relative_to(root).as_posix())
         # the other parts of a recording in several files
         stem = rel.split(".")[0]
-        found |= {p for p in listing if p.split(".")[0] == stem
-                  and PureBidsPath(p).kind == "data"}
+        found |= {
+            p
+            for p in listing
+            if p.split(".")[0] == stem and PureBidsPath(p).kind == "data"
+        }
         if sub:
-            found.add(f"{top}{sub}/{ses}/{sub}_{ses}_scans.tsv" if ses
-                      else f"{top}{sub}/{sub}_scans.tsv")
+            found.add(
+                f"{top}{sub}/{ses}/{sub}_{ses}_scans.tsv"
+                if ses
+                else f"{top}{sub}/{sub}_scans.tsv"
+            )
         found |= {f"{d}/participants.tsv".lstrip("/") for d in datasets}
-    if sub and (kind in ("data", "companion")
-                or kind == "table" and below[-1] != "participants.tsv"):
+    if sub and (
+        kind in ("data", "companion")
+        or kind == "table"
+        and below[-1] != "participants.tsv"
+    ):
         found.add(f"{top}{sub}/{sub}_sessions.tsv")
     for d in datasets:
-        found |= {p for p in listing if p.rpartition("/")[0] == d
-                  and PureBidsPath(p).kind == "dataset"}
+        found |= {
+            p
+            for p in listing
+            if p.rpartition("/")[0] == d and PureBidsPath(p).kind == "dataset"
+        }
     return found & set(listing)
 
 
 @pytest.mark.parametrize("seed", range(40))
 def test_the_association_of_a_data_file_is_its_sidecars_and_companions(
-    tmp_path, seed,
+    tmp_path,
+    seed,
 ):
     """For each data file, what `associated=True` adds is its `sidecars` and
     `companions`, the other rows of the table of section 4 of the spec, and
     what those bring in turn: what the path API finds, from the names alone.
     """
     rng = random.Random(seed)
-    listing = _with_derivatives(rng, sorted({
-        *_random_dataset(rng), "dataset_description.json",
-    }))
+    listing = _with_derivatives(
+        rng,
+        sorted(
+            {
+                *_random_dataset(rng),
+                "dataset_description.json",
+            }
+        ),
+    )
     _write(BidsPath(str(tmp_path)), dict.fromkeys(listing, b""))
     root = BidsPath(str(tmp_path))
     for rel in listing:
@@ -815,8 +917,11 @@ def test_the_association_of_a_data_file_is_its_sidecars_and_companions(
             assert path.companions == ()
         if PureBidsPath(rel).kind != "data":
             continue
-        only = BidsFilter(include=re.compile(f"^{re.escape(rel)}$"),
-                          associated=True, folders="derivatives")
+        only = BidsFilter(
+            include=re.compile(f"^{re.escape(rel)}$"),
+            associated=True,
+            folders="derivatives",
+        )
         selected = set(only.select(listing))
         assert rel in selected
         # the sidecars and companions of the data file come along
@@ -832,5 +937,7 @@ def test_the_association_of_a_data_file_is_its_sidecars_and_companions(
                 expected.add(other)
                 todo.append(other)
         assert selected == expected, (
-            rel, selected - expected, expected - selected,
+            rel,
+            selected - expected,
+            expected - selected,
         )

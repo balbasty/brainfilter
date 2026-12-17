@@ -22,6 +22,7 @@ A BIDS TSV file has no quoting: a cell is the exact text between two tabs,
 quotes included, so a cell cannot hold a tab or a line break. Files are read
 as UTF-8, with or without a byte-order mark, and written without one.
 """
+
 from __future__ import annotations
 
 import csv
@@ -52,7 +53,13 @@ TSV = "tsv"
 
 # The Python types a TSV column can hold.
 STR, INT, FLOAT, BOOL, DATE, DATETIME, TIME = (
-    "str", "int", "float", "bool", "date", "datetime", "time",
+    "str",
+    "int",
+    "float",
+    "bool",
+    "date",
+    "datetime",
+    "time",
 )
 
 # BIDS `Format` values with a Python type other than `str`. Every other
@@ -74,45 +81,93 @@ _FORMATS = {
 # out: BIDS lets it be a string or a number.
 STANDARD_COLUMNS: dict[str, str] = {
     # number
-    "age": "number", "cardiac": "number", "duration": "number",
-    "high_cutoff": "number", "hplc_recovery_fractions": "number",
-    "impedance": "number", "interelectrode_distance": "number",
-    "low_cutoff": "number", "metabolite_parent_fraction": "number",
-    "metabolite_polar_fraction": "number", "onset": "number",
-    "plasma_radioactivity": "number", "pupil_size": "number",
-    "respiratory": "number", "response_time": "number",
-    "sampling_frequency": "number", "size": "number", "template_x": "number",
-    "template_y": "number", "template_z": "number", "time": "number",
-    "timestamp": "number", "trigger": "number", "wavelength_actual": "number",
-    "wavelength_emission_actual": "number", "wavelength_nominal": "number",
-    "whole_blood_radioactivity": "number", "x": "number",
-    "x_coordinate": "number", "y": "number", "y_coordinate": "number",
+    "age": "number",
+    "cardiac": "number",
+    "duration": "number",
+    "high_cutoff": "number",
+    "hplc_recovery_fractions": "number",
+    "impedance": "number",
+    "interelectrode_distance": "number",
+    "low_cutoff": "number",
+    "metabolite_parent_fraction": "number",
+    "metabolite_polar_fraction": "number",
+    "onset": "number",
+    "plasma_radioactivity": "number",
+    "pupil_size": "number",
+    "respiratory": "number",
+    "response_time": "number",
+    "sampling_frequency": "number",
+    "size": "number",
+    "template_x": "number",
+    "template_y": "number",
+    "template_z": "number",
+    "time": "number",
+    "timestamp": "number",
+    "trigger": "number",
+    "wavelength_actual": "number",
+    "wavelength_emission_actual": "number",
+    "wavelength_nominal": "number",
+    "whole_blood_radioactivity": "number",
+    "x": "number",
+    "x_coordinate": "number",
+    "y": "number",
+    "y_coordinate": "number",
     "z": "number",
     # integer
-    "index": "integer", "mapping": "integer",
+    "index": "integer",
+    "mapping": "integer",
     # boolean
     "short_channel": "boolean",
     # datetime
     "acq_time": "datetime",
     # string
-    "HED": "string", "abbreviation": "string", "channel": "string",
-    "color": "string", "component": "string", "coordinate_system": "string",
-    "derived_from": "string", "desc_id": "string", "description": "string",
-    "detector": "string", "detector_type": "string", "dimension": "string",
-    "filename": "string", "handedness": "string", "hemisphere": "string",
-    "manufacturer": "string", "material": "string", "message": "string",
-    "name": "string", "notch": "string", "participant_id": "string",
-    "pathology": "string", "placement": "string",
-    "placement_description": "string", "placement_scheme": "string",
-    "reference": "string", "reference_frame": "string", "sample_id": "string",
-    "sample_type": "string", "session_id": "string", "sex": "string",
-    "signal_electrode": "string", "software_filters": "string",
-    "source": "string", "source_type": "string", "species": "string",
-    "status": "string", "status_description": "string", "stim_file": "string",
-    "strain": "string", "strain_rrid": "string", "target_muscle": "string",
-    "tracked_point": "string", "trial_type": "string", "type": "string",
-    "units": "string", "volume_type": "string",
-
+    "HED": "string",
+    "abbreviation": "string",
+    "channel": "string",
+    "color": "string",
+    "component": "string",
+    "coordinate_system": "string",
+    "derived_from": "string",
+    "desc_id": "string",
+    "description": "string",
+    "detector": "string",
+    "detector_type": "string",
+    "dimension": "string",
+    "filename": "string",
+    "handedness": "string",
+    "hemisphere": "string",
+    "manufacturer": "string",
+    "material": "string",
+    "message": "string",
+    "name": "string",
+    "notch": "string",
+    "participant_id": "string",
+    "pathology": "string",
+    "placement": "string",
+    "placement_description": "string",
+    "placement_scheme": "string",
+    "reference": "string",
+    "reference_frame": "string",
+    "sample_id": "string",
+    "sample_type": "string",
+    "session_id": "string",
+    "sex": "string",
+    "signal_electrode": "string",
+    "software_filters": "string",
+    "source": "string",
+    "source_type": "string",
+    "species": "string",
+    "status": "string",
+    "status_description": "string",
+    "stim_file": "string",
+    "strain": "string",
+    "strain_rrid": "string",
+    "target_muscle": "string",
+    "tracked_point": "string",
+    "trial_type": "string",
+    "type": "string",
+    "units": "string",
+    "volume_type": "string",
 }
 
 _ASCII = re.ASCII
@@ -179,9 +234,7 @@ def _parse_datetime(text: str) -> datetime:
     elif zone:
         minutes = int(zone[1:3]) * 60 + int(zone[4:6])
         tzinfo = timezone(timedelta(minutes=-minutes if zone[0] == "-" else minutes))
-    return datetime(
-        *map(int, parts[:3]), *_time_args(*parts[3:7]), tzinfo=tzinfo
-    )
+    return datetime(*map(int, parts[:3]), *_time_args(*parts[3:7]), tzinfo=tzinfo)
 
 
 _PARSERS: dict[str, Callable[[str], object]] = {
@@ -275,13 +328,12 @@ def column_specs(
         else:
             declared = [
                 _FORMATS.get(fmt, STR)
-                for fmt in (description.get("Format"),
-                            STANDARD_COLUMNS.get(column))
+                for fmt in (description.get("Format"), STANDARD_COLUMNS.get(column))
                 if isinstance(fmt, str)
             ]
-            kind = next(
-                (k for k in declared if _parses(k, texts)), None
-            ) or _infer(texts)
+            kind = next((k for k in declared if _parses(k, texts)), None) or _infer(
+                texts
+            )
         specs[column] = ColumnSpec(kind, delimiter)
     return specs
 
@@ -294,8 +346,7 @@ def _convert(spec: ColumnSpec, text: str | None) -> object:
     if spec.delimiter is None:
         return parse(text)
     return [
-        None if item == NA else parse(item)
-        for item in _split(text, spec.delimiter)
+        None if item == NA else parse(item) for item in _split(text, spec.delimiter)
     ]
 
 
@@ -429,10 +480,7 @@ class Table(list):
                 seen[key] = text if seen.get(key, text) == text else _AMBIGUOUS
         for index, row in enumerate(self):
             kept = dict(self._original_text(row))
-            place = (
-                origin._original_text(origin[index])
-                if index < len(origin) else {}
-            )
+            place = origin._original_text(origin[index]) if index < len(origin) else {}
             for column, value in row.items():
                 if column in kept:
                     continue
@@ -459,9 +507,7 @@ class Table(list):
                 names.setdefault(name)
         return [name for name in names if name is not None]
 
-    def add_column(
-        self, name: str, values: Iterable[object] | None = None
-    ) -> None:
+    def add_column(self, name: str, values: Iterable[object] | None = None) -> None:
         """Add a last column; `values` gives one value per row (else `n/a`).
 
         Raises
@@ -473,9 +519,7 @@ class Table(list):
             raise ValueError(f"the table already has a column {name!r}")
         values = [None] * len(self) if values is None else list(values)
         if len(values) != len(self):
-            raise ValueError(
-                f"{len(values)} values for a column of {len(self)} rows"
-            )
+            raise ValueError(f"{len(values)} values for a column of {len(self)} rows")
         self._columns = [*self.columns, name]
         for row, value in zip(self, values):
             row[name] = value
@@ -547,6 +591,7 @@ class Table(list):
 
 # -- JSON --------------------------------------------------------------------------
 
+
 def _without_bom(text: str) -> str:
     return text[1:] if text.startswith(BOM) else text
 
@@ -575,6 +620,7 @@ def copy_json(content: object) -> object:
 
 # -- TSV ---------------------------------------------------------------------------
 
+
 def delimiters(descriptions: Mapping | None) -> dict[str, str]:
     """Return the `Delimiter` of each column that `descriptions` gives one."""
     found = {}
@@ -589,7 +635,8 @@ def delimiters(descriptions: Mapping | None) -> dict[str, str]:
 def _text_rows(text: str) -> tuple[list[dict[str, str | None]], list[str]]:
     # BIDS tables have no quoting: a quote is a character of its cell.
     reader = csv.DictReader(
-        io.StringIO(_without_bom(text)), delimiter="\t",
+        io.StringIO(_without_bom(text)),
+        delimiter="\t",
         quoting=csv.QUOTE_NONE,
     )
     rows = list(reader)
@@ -650,9 +697,7 @@ def dump_tsv(table: Table) -> str:
     if not isinstance(table, Table):
         table = Table(table)
     columns = table.columns
-    lines = ["\t".join(
-        _check_cell(str(column), column, None) for column in columns
-    )]
+    lines = ["\t".join(_check_cell(str(column), column, None) for column in columns)]
     for index, row in enumerate(table):
         kept = table._original_text(row)
         cells = []
@@ -662,9 +707,13 @@ def dump_tsv(table: Table) -> str:
             if original is not None and _same(value, original[0]):
                 cells.append(original[1])
             else:
-                cells.append(_check_cell(format_value(
-                    value, table._delimiters.get(column), column
-                ), column, index))
+                cells.append(
+                    _check_cell(
+                        format_value(value, table._delimiters.get(column), column),
+                        column,
+                        index,
+                    )
+                )
         if cells == [""]:
             # A blank line, which a reader skips: the row would be lost.
             raise ValueError(
@@ -679,8 +728,8 @@ def dump_tsv(table: Table) -> str:
 def _check_cell(text: str, column: object, row: int | None) -> str:
     """Return `text`, checked to fit in one cell of a BIDS table."""
     if _SEPARATORS.search(text):
-        where = "the column name" if row is None else (
-            f"row {row} of column {column!r}"
+        where = (
+            "the column name" if row is None else (f"row {row} of column {column!r}")
         )
         raise ValueError(
             f"{where} holds a tab or a line break ({text!r}), which a BIDS "
@@ -694,9 +743,7 @@ def _typed_series(series: Series, spec: ColumnSpec) -> Series:
     """Return a column of text read by pandas, typed as `spec` says."""
     import pandas
 
-    values = [
-        _convert(spec, v) if isinstance(v, str) else None for v in series
-    ]
+    values = [_convert(spec, v) if isinstance(v, str) else None for v in series]
     missing = any(v is None for v in values)
     dtypes = {
         INT: "Int64" if missing else "int64",
@@ -706,17 +753,18 @@ def _typed_series(series: Series, spec: ColumnSpec) -> Series:
     dtype = None if spec.delimiter else dtypes.get(spec.kind)
     try:
         if dtype is not None:
-            return pandas.Series(values, index=series.index, dtype=dtype,
-                                 name=series.name)
-        typed = pandas.Series(values, index=series.index, dtype=object,
-                              name=series.name)
+            return pandas.Series(
+                values, index=series.index, dtype=dtype, name=series.name
+            )
+        typed = pandas.Series(
+            values, index=series.index, dtype=object, name=series.name
+        )
         if spec.kind == DATETIME and not spec.delimiter:
             return pandas.to_datetime(typed)
         return typed
     except (TypeError, ValueError, OverflowError):
         # Out of range for the dtype, or mixed time zones.
-        return pandas.Series(values, index=series.index, dtype=object,
-                             name=series.name)
+        return pandas.Series(values, index=series.index, dtype=object, name=series.name)
 
 
 def tsv_dataframe(
@@ -736,7 +784,9 @@ def tsv_dataframe(
         ) from None
     text = _without_bom(text)
     options: dict = {
-        "sep": "\t", "na_values": [NA], "keep_default_na": False,
+        "sep": "\t",
+        "na_values": [NA],
+        "keep_default_na": False,
         "quoting": csv.QUOTE_NONE,
     }
     typed = "dtype" not in kwargs and "converters" not in kwargs
@@ -756,9 +806,8 @@ def tsv_dataframe(
 
 # -- by kind -----------------------------------------------------------------------
 
-def parse(
-    kind: str, text: str | None, descriptions: Mapping | None = None
-) -> object:
+
+def parse(kind: str, text: str | None, descriptions: Mapping | None = None) -> object:
     """Parse a file of `kind`; `None` (no file yet) is empty content.
 
     `descriptions` types the columns of a TSV file (see `parse_tsv`).

@@ -27,6 +27,7 @@ share one hash, so comparing with strings would break sets and dicts.
 Convert first: `Version("1.0") == Version("1.0.0")`. This matches
 `packaging.version.Version`.
 """
+
 from __future__ import annotations
 
 import re
@@ -63,7 +64,9 @@ class Version:
     def __init__(self, version: "str | tuple[int | str, ...] | Version") -> None:
         if isinstance(version, Version):
             self.release, self.pre, self.build = (
-                version.release, version.pre, version.build
+                version.release,
+                version.pre,
+                version.build,
             )
             return
         if isinstance(version, tuple):
@@ -72,7 +75,7 @@ class Version:
             raise TypeError(
                 f"A version must be a string, a tuple or a Version, "
                 f"not {type(version).__name__}: {version!r}. Write it as a "
-                f"string, e.g. Version(\"1.10.0\")"
+                f'string, e.g. Version("1.10.0")'
             )
         match = _VERSION.fullmatch(version.strip())
         if not match:
@@ -102,8 +105,7 @@ class Version:
             # A release sorts after all of its pre-releases
             return (self.release, (1,))
         ids = tuple(
-            (0, int(x), "") if x.isdigit() else (1, 0, x)
-            for x in self.pre.split(".")
+            (0, int(x), "") if x.isdigit() else (1, 0, x) for x in self.pre.split(".")
         )
         return (self.release, (0, ids))
 
@@ -158,12 +160,10 @@ def split_specifiers(specifier: str) -> list[tuple[str, str]]:
     for spec in specifier.split(","):
         spec = spec.strip()
         if not spec:
-            raise ValueError(
-                f"Empty segment in version specifier: {specifier!r}"
-            )
+            raise ValueError(f"Empty segment in version specifier: {specifier!r}")
         for comparator in COMPARATORS:
             if spec.startswith(comparator):
-                spec = spec[len(comparator):].strip()
+                spec = spec[len(comparator) :].strip()
                 break
         else:
             comparator = "=="
@@ -191,16 +191,16 @@ def compare_versions(
 
     wildcard = (
         _WILDCARD.fullmatch(spec_version.strip())
-        if isinstance(spec_version, str) else None
+        if isinstance(spec_version, str)
+        else None
     )
     if wildcard:
         if comparator not in ("==", "!="):
             raise ValueError(
-                f"Wildcards are only allowed with == and !=: "
-                f"{comparator}{spec_version}"
+                f"Wildcards are only allowed with == and !=: {comparator}{spec_version}"
             )
         prefix = tuple(int(x) for x in wildcard["prefix"].split("."))
-        match = version.release[:len(prefix)] == prefix
+        match = version.release[: len(prefix)] == prefix
         return match if comparator == "==" else not match
 
     spec_parsed = Version(spec_version)
@@ -237,7 +237,9 @@ def version_is_satisfied(
     raises `ValueError` (see `compare_versions`). Every segment is checked,
     even once one has failed.
     """
-    return all([
-        compare_versions(version, comparator, spec)
-        for comparator, spec in split_specifiers(specifier)
-    ])
+    return all(
+        [
+            compare_versions(version, comparator, spec)
+            for comparator, spec in split_specifiers(specifier)
+        ]
+    )

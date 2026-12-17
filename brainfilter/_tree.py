@@ -43,6 +43,7 @@ method keeps its name and is awaited (`await ds.keys()`,
 `async for`. Both surfaces share the parsing below and the searches of
 `brainfilter._associated`; only the reads and writes differ.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -108,10 +109,19 @@ if TYPE_CHECKING:
     from brainfilter.filter import BidsFilter
     from brainfilter.transaction import _Entry
 
-__all__ = ["DATASET_DESCRIPTION", "AsyncJSONContentMixin",
-           "AsyncSidecarChain", "AsyncTSVContentMixin", "AsyncTreeMixin",
-           "JSONContentMixin", "LiveColumn", "SidecarChain",
-           "TSVContentMixin", "Table", "TreeMixin"]
+__all__ = [
+    "DATASET_DESCRIPTION",
+    "AsyncJSONContentMixin",
+    "AsyncSidecarChain",
+    "AsyncTSVContentMixin",
+    "AsyncTreeMixin",
+    "JSONContentMixin",
+    "LiveColumn",
+    "SidecarChain",
+    "TSVContentMixin",
+    "Table",
+    "TreeMixin",
+]
 
 # Files are read as UTF-8, skipping a byte-order mark; written without one.
 _ENCODING = "utf-8-sig"
@@ -144,12 +154,10 @@ def _not_awaitable(obj: object, operation: str, instead: str) -> TypeError:
 
 # -- shared, I/O-free logic ------------------------------------------------------
 
+
 def _is_child_name(name: object) -> bool:
     """Whether `name` can name one child (one level down, not `.` or `..`)."""
-    return (
-        isinstance(name, str) and name not in ("", ".", "..")
-        and "/" not in name
-    )
+    return isinstance(name, str) and name not in ("", ".", "..") and "/" not in name
 
 
 def _no_sidecar_error(path: Any) -> TypeError:  # noqa: ANN401
@@ -197,16 +205,12 @@ class _Deferred:
 def _detached(content: object) -> object:
     """Return a copy of a file's content that shares nothing with it."""
     if isinstance(content, Table):
-        return Table(
-            [copy.deepcopy(row) for row in content], columns=content.columns
-        )
+        return Table([copy.deepcopy(row) for row in content], columns=content.columns)
     return copy.deepcopy(content)
 
 
 def _columns(table: Table) -> dict[str, list]:
-    return {
-        column: [row.get(column) for row in table] for column in table.columns
-    }
+    return {column: [row.get(column) for row in table] for column in table.columns}
 
 
 def _rows(table: Table) -> list[dict[str, object]]:
@@ -220,8 +224,7 @@ def _column(table: Table, name: object) -> list:
     return [row.get(name) for row in table]
 
 
-def _live_column(path: object, tx: object, entry: _Entry,
-                 name: object) -> LiveColumn:
+def _live_column(path: object, tx: object, entry: _Entry, name: object) -> LiveColumn:
     """Return the column `name` of the transaction's table; `KeyError` if none.
 
     One file gives one live column per name for the whole block.
@@ -263,11 +266,11 @@ def _sync_live(entry: _Entry) -> None:
             is_open = column._tx._state == _transaction._OPEN
             if not is_open and type(column) is not LiveColumn:
                 continue
-            list.__setitem__(
-                column, slice(None), [row.get(name) for row in table]
-            )
+            list.__setitem__(column, slice(None), [row.get(name) for row in table])
             column._rows = table
             column.__class__ = LiveColumn
+
+
 def _column_values(column: str, values: object) -> list:
     """Return a copy of `values` as a list: one value per row of `column`."""
     if isinstance(values, (str, bytes, bytearray, Mapping)):
@@ -321,12 +324,9 @@ class LiveColumn(list):
         _tx: Any
 
     @classmethod
-    def _over(cls, path: object, tx: object, table: Table,
-              name: str) -> LiveColumn:
+    def _over(cls, path: object, tx: object, table: Table, name: str) -> LiveColumn:
         column = cls(row.get(name) for row in table)
-        column._path, column._tx, column._rows, column._name = (
-            path, tx, table, name
-        )
+        column._path, column._tx, column._rows, column._name = (path, tx, table, name)
         return column
 
     def _writable(self) -> Table:
@@ -422,15 +422,14 @@ class _EndedColumn(LiveColumn):
             why = "the table no longer has this column"
         else:
             why = "read in a transaction that has ended"
-        return (
-            f"<column {self._name!r} of {str(self._path)!r}: {why}>"
-        )
+        return f"<column {self._name!r} of {str(self._path)!r}: {why}>"
 
     def _gone(self, *args: object, **kwargs: object) -> NoReturn:
         tx = self._tx
         if tx._state != _transaction._OPEN:
             when = (
-                "is being committed" if tx._state == _transaction._COMMITTING
+                "is being committed"
+                if tx._state == _transaction._COMMITTING
                 else "has already closed"
             )
             raise RuntimeError(
@@ -443,20 +442,49 @@ class _EndedColumn(LiveColumn):
         raise KeyError(self._name)
 
     for _member in (
-        "__getitem__", "__setitem__", "__delitem__", "__iter__",
-        "__reversed__", "__len__", "__contains__", "__eq__",
-        "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__add__",
-        "__radd__", "__mul__", "__rmul__", "__iadd__", "__imul__",
-        "__bool__", "__copy__", "__deepcopy__", "__reduce_ex__",
-        "__reduce__", "copy", "count", "index", "append", "extend",
-        "insert", "pop", "remove", "clear", "sort", "reverse",
+        "__getitem__",
+        "__setitem__",
+        "__delitem__",
+        "__iter__",
+        "__reversed__",
+        "__len__",
+        "__contains__",
+        "__eq__",
+        "__ne__",
+        "__lt__",
+        "__le__",
+        "__gt__",
+        "__ge__",
+        "__add__",
+        "__radd__",
+        "__mul__",
+        "__rmul__",
+        "__iadd__",
+        "__imul__",
+        "__bool__",
+        "__copy__",
+        "__deepcopy__",
+        "__reduce_ex__",
+        "__reduce__",
+        "copy",
+        "count",
+        "index",
+        "append",
+        "extend",
+        "insert",
+        "pop",
+        "remove",
+        "clear",
+        "sort",
+        "reverse",
     ):
         locals()[_member] = _gone
     del _member
 
 
-def _new_table(rows: Iterable[Mapping[str, object]], columns: object,
-               origin: object) -> Table:
+def _new_table(
+    rows: Iterable[Mapping[str, object]], columns: object, origin: object
+) -> Table:
     """Return `rows` as the table a file holds in place of `origin`.
 
     `origin` is the table the file held so far: rows taken from it keep the
@@ -472,9 +500,7 @@ def _new_table(rows: Iterable[Mapping[str, object]], columns: object,
     return table
 
 
-def _with_pending(
-    directory: object, listed: list[Any], pending: set[str]
-) -> list[Any]:
+def _with_pending(directory: object, listed: list[Any], pending: set[str]) -> list[Any]:
     """Return the `listed` children and those a transaction holds, sorted."""
     names = {child.name for child in listed}
     listed.extend(directory / name for name in sorted(pending - names))
@@ -510,9 +536,7 @@ async def _ashown(directory: Any, names: set[str]) -> set[str]:  # noqa: ANN401
     filt = getattr(directory, "_filt", None)
     if filt is None or not filt.virtual:
         return names
-    return _with_root_marker(
-        names, names & await filt.achild_names(directory)
-    )
+    return _with_root_marker(names, names & await filt.achild_names(directory))
 
 
 def _with_root_marker(names: set[str], shown: set[str]) -> set[str]:
@@ -540,6 +564,7 @@ def _known_description(directory: object) -> bool | None:
 
 
 # -- the sidecars a table remembers -------------------------------------------
+
 
 class _Remembered:
     """The sidecars a table found, kept on its path object between reads.
@@ -629,6 +654,7 @@ async def _aremembered_sidecar(path: Any) -> AsyncSidecarChain:  # noqa: ANN401
 
 
 # -- the merged sidecar ----------------------------------------------------------
+
 
 class SidecarChain(ChainMap):
     """The merged content of the JSON sidecars that apply to a file.
@@ -744,7 +770,9 @@ class SidecarChain(ChainMap):
     def parents(self) -> Self:
         """The chain of every sidecar but the nearest; writes go to the next."""
         return type(self)(
-            *self.maps[1:], sidecars=self.sidecars[1:], owner=self._owner,
+            *self.maps[1:],
+            sidecars=self.sidecars[1:],
+            owner=self._owner,
             _farther=True,
         )
 
@@ -792,6 +820,7 @@ class AsyncSidecarChain(SidecarChain):
 
 # -- sync surface ----------------------------------------------------------------
 
+
 class TreeMixin:
     """A directory as a mapping `child name -> path`; a file's sidecars.
 
@@ -812,14 +841,16 @@ class TreeMixin:
         parents: tuple[Self, ...]
         suffix: str | None
 
-        def iterdir(self) -> Iterator[Self]: ...  # noqa: D102
-        def exists(self) -> bool: ...  # noqa: D102
-        def read_text(self, encoding: str | None = None) -> str: ...  # noqa: D102
-        def __truediv__(self, other: object) -> Self: ...  # noqa: D105
+        def iterdir(self) -> Iterator[Self]: ...
+        def exists(self) -> bool: ...
+        def read_text(self, encoding: str | None = None) -> str: ...
+        def __truediv__(self, other: object) -> Self: ...
 
     # -- listings ------------------------------------------------------------
     def subjects(
-        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+        self,
+        *,
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> list[str]:
         """Return the subject labels of this dataset, sorted.
 
@@ -836,7 +867,9 @@ class TreeMixin:
         return _sorted_labels(_entity_labels(self, "sub"))
 
     def sessions(
-        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+        self,
+        *,
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> list[str]:
         """Return the session labels below this path, sorted.
 
@@ -1270,9 +1303,7 @@ class TreeMixin:
         fields BIDS deprecated for it, each file once. `()` when there is
         none. See `references`.
         """
-        return _merged_fields(
-            self._answer(search_references(self, SOURCE_FIELDS))
-        )
+        return _merged_fields(self._answer(search_references(self, SOURCE_FIELDS)))
 
     @property
     def empty_room(self) -> tuple[Self, ...]:
@@ -1280,9 +1311,9 @@ class TreeMixin:
 
         Its `AssociatedEmptyRoom`; `()` when it has none. See `references`.
         """
-        return self._answer(
-            search_references(self, ("AssociatedEmptyRoom",))
-        ).get("AssociatedEmptyRoom", ())
+        return self._answer(search_references(self, ("AssociatedEmptyRoom",))).get(
+            "AssociatedEmptyRoom", ()
+        )
 
     def referenced_by(
         self, field: str | Iterable[str] | None = None, within: object = None
@@ -1336,9 +1367,7 @@ class TreeMixin:
         ```
         """
         fields = fields_of(field)
-        return self._answer(
-            search_referenced_by(self, fields, self._folders(within))
-        )
+        return self._answer(search_referenced_by(self, fields, self._folders(within)))
 
     def _folders(self, within: object) -> list[Self] | None:
         """Return the folders of a `within` argument, as paths of this family."""
@@ -1438,7 +1467,8 @@ class _ContentMixin:
     _kind: ClassVar[str]
 
     if TYPE_CHECKING:
-        def read_text(self, encoding: str | None = None) -> str: ...  # noqa: D102
+
+        def read_text(self, encoding: str | None = None) -> str: ...
 
     def _descriptions(self, reading: bool = False) -> Mapping | None:
         """Return what types the content when parsed (a table's columns).
@@ -1464,7 +1494,9 @@ class _ContentMixin:
         return buffer.load(source, self._kind, text, source._descriptions())
 
     def _tx_entry(
-        self, create: bool, tx: Any = None  # noqa: ANN401
+        self,
+        create: bool,
+        tx: Any = None,  # noqa: ANN401
     ) -> _Entry | None:
         """Return the transaction's entry for this file (`None` outside one).
 
@@ -1507,9 +1539,7 @@ class _ContentMixin:
         if entry is not None:
             return _detached(entry.content)
         text = self.read_text(encoding=_ENCODING)
-        return _content.parse(
-            self._kind, text, self._descriptions(reading=True)
-        )
+        return _content.parse(self._kind, text, self._descriptions(reading=True))
 
     def _change(self, change: Callable[[_Entry], None]) -> None:
         """Apply `change` to the content: written now, or kept by a transaction.
@@ -1758,9 +1788,7 @@ class TSVContentMixin(_ContentMixin):
             text = _content.dump_tsv(entry.content)
         else:
             text = self.read_text(encoding=_ENCODING)
-        return _content.tsv_dataframe(
-            text, kwargs, self._descriptions(reading=True)
-        )
+        return _content.tsv_dataframe(text, kwargs, self._descriptions(reading=True))
 
     # -- mapping of columns --------------------------------------------------
     def __getitem__(self, column: str) -> list | LiveColumn:
@@ -1830,12 +1858,13 @@ class TSVContentMixin(_ContentMixin):
         with its column's `Delimiter`, from the table's JSON sidecar.
         """
         rows = rows if isinstance(rows, Table) else list(rows)
-        self._change(lambda entry: entry.replace(
-            _new_table(rows, columns, entry.content)
-        ))
+        self._change(
+            lambda entry: entry.replace(_new_table(rows, columns, entry.content))
+        )
 
 
 # -- async surface ---------------------------------------------------------------
+
 
 class AsyncTreeMixin:
     """A directory as an asynchronous mapping `child name -> path`.
@@ -1857,14 +1886,16 @@ class AsyncTreeMixin:
         parents: tuple[Self, ...]
         suffix: str | None
 
-        def iterdir(self) -> AsyncIterator[Self]: ...  # noqa: D102
-        async def exists(self) -> bool: ...  # noqa: D102
-        async def read_text(self, encoding: str | None = None) -> str: ...  # noqa: D102
-        def __truediv__(self, other: object) -> Self: ...  # noqa: D105
+        def iterdir(self) -> AsyncIterator[Self]: ...
+        async def exists(self) -> bool: ...
+        async def read_text(self, encoding: str | None = None) -> str: ...
+        def __truediv__(self, other: object) -> Self: ...
 
     # -- listings ------------------------------------------------------------
     async def subjects(
-        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+        self,
+        *,
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> list[str]:
         """Return the subject labels of this dataset, sorted.
 
@@ -1876,7 +1907,9 @@ class AsyncTreeMixin:
         return _sorted_labels(await _aentity_labels(self, "sub"))
 
     async def sessions(
-        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+        self,
+        *,
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> list[str]:
         """Return the session labels below this path, sorted.
 
@@ -1888,9 +1921,7 @@ class AsyncTreeMixin:
         if _entity_label(self.name, "sub") is not None:
             return _sorted_labels(await _aentity_labels(self, "ses"))
         subjects = await _aentity_dirs(self, "sub")
-        listings = await asyncio.gather(
-            *(_aentity_labels(s, "ses") for s in subjects)
-        )
+        listings = await asyncio.gather(*(_aentity_labels(s, "ses") for s in subjects))
         return _sorted_labels(set().union(*listings))
 
     # -- transactions --------------------------------------------------------
@@ -1978,9 +2009,7 @@ class AsyncTreeMixin:
         raise _not_awaitable(self, "'in'", "await path.has(name)")
 
     def __setitem__(self, name: str, value: object) -> NoReturn:
-        raise _not_awaitable(
-            self, "assignment", "await (path / name).write(content)"
-        )
+        raise _not_awaitable(self, "assignment", "await (path / name).write(content)")
 
     def __delitem__(self, name: str) -> NoReturn:
         raise _no_delete(self)
@@ -2015,9 +2044,7 @@ class AsyncTreeMixin:
         """
         return _Deferred(lambda: self._answer(search_companions(self)))
 
-    def companion(
-        self, name: str, /, **entities: object
-    ) -> Awaitable[Self | None]:
+    def companion(self, name: str, /, **entities: object) -> Awaitable[Self | None]:
         """Return one companion of this data file by name, or `None`.
 
         Awaitable: `await bold.companion("events")`. The same rules as
@@ -2025,9 +2052,7 @@ class AsyncTreeMixin:
         anything is awaited.
         """
         entities = check_companion(name, entities)
-        return _Deferred(
-            lambda: self._answer(search_companion(self, name, entities))
-        )
+        return _Deferred(lambda: self._answer(search_companion(self, name, entities)))
 
     @property
     def fieldmaps(self) -> Awaitable[tuple[Self, ...]]:
@@ -2172,9 +2197,7 @@ class AsyncTreeMixin:
         """List `directory` for a search (see `TreeMixin._list_names`)."""
         pending = pending_names(directory)
         try:
-            names = {
-                child.name async for child in _bare(directory).iterdir()
-            }
+            names = {child.name async for child in _bare(directory).iterdir()}
         except OSError:
             return await _ashown(directory, pending)
         return await _ashown(directory, names | pending)
@@ -2197,9 +2220,7 @@ class AsyncTreeMixin:
         if names is None:
             count = _transaction.changes()
             try:
-                names = {
-                    child.name async for child in _bare(directory).iterdir()
-                }
+                names = {child.name async for child in _bare(directory).iterdir()}
             except (FileNotFoundError, NotADirectoryError):
                 names = set()
             except OSError:
@@ -2224,7 +2245,8 @@ class _AsyncContentMixin:
     _kind: ClassVar[str]
 
     if TYPE_CHECKING:
-        async def read_text(self, encoding: str | None = None) -> str: ...  # noqa: D102
+
+        async def read_text(self, encoding: str | None = None) -> str: ...
 
     async def _descriptions(self, reading: bool = False) -> Mapping | None:
         return None
@@ -2245,7 +2267,9 @@ class _AsyncContentMixin:
         return buffer.load(source, self._kind, text, descriptions)
 
     async def _tx_entry(
-        self, create: bool, tx: Any = None  # noqa: ANN401
+        self,
+        create: bool,
+        tx: Any = None,  # noqa: ANN401
     ) -> _Entry | None:
         tx = tx or active_for(self)
         if tx is None:
@@ -2276,9 +2300,7 @@ class _AsyncContentMixin:
         if entry is not None:
             return _detached(entry.content)
         text = await self.read_text(encoding=_ENCODING)
-        return _content.parse(
-            self._kind, text, await self._descriptions(reading=True)
-        )
+        return _content.parse(self._kind, text, await self._descriptions(reading=True))
 
     async def _change(self, change: Callable[[_Entry], None]) -> None:
         require_writable(self, _WRITE)
@@ -2342,16 +2364,12 @@ class AsyncJSONContentMixin(_AsyncContentMixin):
 
     async def delete(self, key: str) -> None:
         """Delete a key; `KeyError` if it is missing."""
-        await self._change(
-            lambda entry: json_object(self, entry.content).pop(key)
-        )
+        await self._change(lambda entry: json_object(self, entry.content).pop(key))
 
     async def update(self, *args: Mapping | Iterable, **kwargs: object) -> None:
         """Set several keys, as `dict.update`, in one write."""
         new = _content.copy_json(dict(*args, **kwargs))
-        await self._change(
-            lambda entry: json_object(self, entry.content).update(new)
-        )
+        await self._change(lambda entry: json_object(self, entry.content).update(new))
 
     async def has(self, key: object) -> bool:
         """Whether the JSON object has `key`."""
@@ -2511,9 +2529,7 @@ class AsyncTSVContentMixin(_AsyncContentMixin):
         raises `TypeError`.
         """
         values = _column_values(column, values)
-        await self._change(
-            lambda entry: entry.content._set_column(column, values)
-        )
+        await self._change(lambda entry: entry.content._set_column(column, values))
 
     async def delete(self, column: str) -> None:
         """Remove a column; `KeyError` if there is none."""
@@ -2526,17 +2542,15 @@ class AsyncTSVContentMixin(_AsyncContentMixin):
     ) -> None:
         """Replace the whole table with `rows` (see `BidsPath.write`)."""
         rows = rows if isinstance(rows, Table) else list(rows)
-        await self._change(lambda entry: entry.replace(
-            _new_table(rows, columns, entry.content)
-        ))
+        await self._change(
+            lambda entry: entry.replace(_new_table(rows, columns, entry.content))
+        )
 
     def __getitem__(self, column: str) -> NoReturn:
         raise _not_awaitable(self, "indexing", "await table.get(column)")
 
     def __setitem__(self, column: str, values: object) -> NoReturn:
-        raise _not_awaitable(
-            self, "assignment", "await table.set(column, values)"
-        )
+        raise _not_awaitable(self, "assignment", "await table.set(column, values)")
 
     def __delitem__(self, column: str) -> NoReturn:
         raise _not_awaitable(self, "'del'", "await table.delete(column)")
@@ -2547,11 +2561,12 @@ class AsyncTSVContentMixin(_AsyncContentMixin):
 
 # -- listings --------------------------------------------------------------------
 
+
 def _entity_label(name: str, key: str) -> str | None:
     """Return the label of a `<key>-<label>` name, or None."""
     prefix = f"{key}-"
     if name.startswith(prefix) and len(name) > len(prefix):
-        return name[len(prefix):]
+        return name[len(prefix) :]
     return None
 
 
@@ -2571,16 +2586,17 @@ def _entity_dirs(directory: TreeMixin, key: str) -> list:
     """
     if getattr(directory, "_filt", None) is not None:
         return [
-            child for child, is_dir in directory._listing()  # type: ignore[attr-defined]
+            child
+            for child, is_dir in directory._listing()  # type: ignore[attr-defined]
             if is_dir and _entity_label(child.name, key) is not None
         ]
     pending = pending_kinds(directory)
     found = []
     try:
         found = [
-            child for child in directory.iterdir()
-            if _entity_label(child.name, key) is not None
-            and child.pathinfo.is_dir()
+            child
+            for child in directory.iterdir()
+            if _entity_label(child.name, key) is not None and child.pathinfo.is_dir()
         ]
     except OSError:
         # A directory that only the transaction holds so far.
@@ -2590,14 +2606,17 @@ def _entity_dirs(directory: TreeMixin, key: str) -> list:
 
 
 def _with_pending_dirs(
-    directory: Any, found: list, key: str, pending: Mapping[str, bool]  # noqa: ANN401
+    directory: Any,  # noqa: ANN401
+    found: list,
+    key: str,
+    pending: Mapping[str, bool],
 ) -> list:
     """Add to `found` the `<key>-<label>` directories only a block holds."""
     names = {child.name for child in found}
     found.extend(
-        directory / name for name, is_dir in sorted(pending.items())
-        if is_dir and name not in names
-        and _entity_label(name, key) is not None
+        directory / name
+        for name, is_dir in sorted(pending.items())
+        if is_dir and name not in names and _entity_label(name, key) is not None
     )
     return found
 
@@ -2614,7 +2633,8 @@ async def _aentity_dirs(directory: AsyncTreeMixin, key: str) -> list:
     """Return the `<key>-<label>` directories in `directory`."""
     if getattr(directory, "_filt", None) is not None:
         return [
-            child for child, is_dir in await directory._alisting()  # type: ignore[attr-defined]
+            child
+            for child, is_dir in await directory._alisting()  # type: ignore[attr-defined]
             if is_dir and _entity_label(child.name, key) is not None
         ]
     pending = pending_kinds(directory)

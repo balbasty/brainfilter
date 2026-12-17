@@ -17,20 +17,21 @@ def _family_class(name):
     """A class of a path family: its root (`bidspath`) or a file type."""
     return getattr(T, name, None) or getattr(B, name)
 
+
 # -- parsing -------------------------------------------------------------------
 
 BIDS_NAMES = [
     "sub-01_ses-2_task-rest_bold.nii.gz",
     "sub-01_T1w.nii",
-    "sub-01_acq-a-b_T1w.nii.gz",     # a label may hold a dash
+    "sub-01_acq-a-b_T1w.nii.gz",  # a label may hold a dash
     "sub-01_ses-1_scans.tsv",
     "task-rest_bold.json",
     "T1w.json",
     "participants.tsv",
     "README",
-    "sub-01",                         # a directory: entities, no suffix
+    "sub-01",  # a directory: entities, no suffix
     "sub-01_ses-1",
-    "desc-x_sub-01_T1w.nii",          # non-canonical order is kept
+    "desc-x_sub-01_T1w.nii",  # non-canonical order is kept
 ]
 
 
@@ -160,25 +161,15 @@ T1W = "ds/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz"
 def test_with_entities_keep_and_replace():
     p = PureBidsPath(T1W)
     # By default, the other entities are kept, in canonical order.
-    assert (
-        p.with_entities(run=1, acq="x").name
-        == "sub-01_ses-1_acq-x_run-1_T1w.nii.gz"
-    )
+    assert p.with_entities(run=1, acq="x").name == "sub-01_ses-1_acq-x_run-1_T1w.nii.gz"
     assert p.with_entities(ses=None).name == "sub-01_T1w.nii.gz"
     assert p.with_entities({"acq": "x"}).name == "sub-01_ses-1_acq-x_T1w.nii.gz"
     assert (
-        p.with_entities(run=1, keep_existing=True).name
-        == p.with_entities(run=1).name
+        p.with_entities(run=1, keep_existing=True).name == p.with_entities(run=1).name
     )
-    assert (
-        p.with_entities(run=1, sort=False).name
-        == "sub-01_ses-1_run-1_T1w.nii.gz"
-    )
+    assert p.with_entities(run=1, sort=False).name == "sub-01_ses-1_run-1_T1w.nii.gz"
     # keep_existing=False replaces them, in the order given.
-    assert (
-        p.with_entities({"acq": "x"}, keep_existing=False).name
-        == "acq-x_T1w.nii.gz"
-    )
+    assert p.with_entities({"acq": "x"}, keep_existing=False).name == "acq-x_T1w.nii.gz"
     assert (
         p.with_entities(acq="x", sub="02", keep_existing=False).name
         == "acq-x_sub-02_T1w.nii.gz"
@@ -192,10 +183,7 @@ def test_with_entities_keep_and_replace():
 
 def test_sort_unknown_entities_last():
     p = PureBidsPath("foo-1_desc-a_sub-01_T1w.nii")
-    assert (
-        p.with_entities(keep_existing=True).name
-        == "sub-01_desc-a_foo-1_T1w.nii"
-    )
+    assert p.with_entities(keep_existing=True).name == "sub-01_desc-a_foo-1_T1w.nii"
 
 
 @pytest.mark.parametrize(
@@ -276,9 +264,7 @@ def test_with_subject_rejects_bad_labels():
 
 def test_with_subject_on_remote_url():
     p = PureBidsPath("s3://bucket/ds/sub-01/anat/sub-01_T1w.nii.gz")
-    assert str(p.with_subject("02")) == (
-        "s3://bucket/ds/sub-02/anat/sub-02_T1w.nii.gz"
-    )
+    assert str(p.with_subject("02")) == ("s3://bucket/ds/sub-02/anat/sub-02_T1w.nii.gz")
 
 
 # -- dispatch ------------------------------------------------------------------
@@ -439,15 +425,18 @@ def test_user_subclass_keeps_type_and_state():
     assert q.tag == "t" and q.subject == "01"
 
 
-@pytest.mark.parametrize("path, edit", [
-    ("ds/sub-01/anat", lambda p: p.with_session("02")),
-    ("ds/sub-01", lambda p: p.with_session("02")),
-    ("ds/README", lambda p: p.with_subject("02")),
-    ("ds/README", lambda p: p.with_entities(sub="02")),
-    ("ds/sub-01/ses-1/anat", lambda p: p.with_entities(run=1)),
-    ("ds/sub-01", lambda p: p.with_entities(ses="1")),
-    ("ds/sub-01", lambda p: p.with_entities(ses="1", keep_existing=False)),
-])
+@pytest.mark.parametrize(
+    "path, edit",
+    [
+        ("ds/sub-01/anat", lambda p: p.with_session("02")),
+        ("ds/sub-01", lambda p: p.with_session("02")),
+        ("ds/README", lambda p: p.with_subject("02")),
+        ("ds/README", lambda p: p.with_entities(sub="02")),
+        ("ds/sub-01/ses-1/anat", lambda p: p.with_entities(run=1)),
+        ("ds/sub-01", lambda p: p.with_entities(ses="1")),
+        ("ds/sub-01", lambda p: p.with_entities(ses="1", keep_existing=False)),
+    ],
+)
 def test_editors_add_no_entity_to_a_name_that_is_not_a_file(path, edit):
     # `anat`, `README` and `sub-01` parse as BIDS names, but are not names
     # of BIDS files: an entity added to one would corrupt the path

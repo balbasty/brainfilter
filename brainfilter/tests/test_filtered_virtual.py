@@ -5,6 +5,7 @@ both modes (`virtual=False`, a selection; `virtual=True`, a virtual
 dataset), sync, async in a worker thread and natively async; and the
 writes of a virtual path, inside and outside a block.
 """
+
 import pytest
 
 from brainfilter import AsyncBidsPath, BidsFilter, BidsPath, FilteredOutError
@@ -30,7 +31,10 @@ def test_listing_is_filtered_in_both_modes(family, local_copy, virtual):
     assert run(ds.sessions()) == []
     rows = run(ds.walk())
     assert {rel([p])[0] for p, _, _ in rows} == {
-        ".", "sub-01", "sub-01/anat", "sub-01/func",
+        ".",
+        "sub-01",
+        "sub-01/anat",
+        "sub-01/func",
     }
 
 
@@ -49,8 +53,13 @@ def test_direct_access(family, virtual):
     assert run((ds / "sub-02").is_dir()) is not virtual
     if virtual:
         assert run(unlisted.is_symlink()) is False
-        for call in (unlisted.read_text, unlisted.read_bytes, unlisted.stat,
-                     unlisted.lstat, lambda: unlisted.open("r")):
+        for call in (
+            unlisted.read_text,
+            unlisted.read_bytes,
+            unlisted.stat,
+            unlisted.lstat,
+            lambda: unlisted.open("r"),
+        ):
             _raises(FileNotFoundError, call)
     else:
         assert run(unlisted.read_text()) == '{"EchoTime": 1}'
@@ -90,8 +99,11 @@ def test_writes(family, virtual):
             run(unlisted.write({"A": 1}))
         with pytest.raises(PermissionError):
             run(unlisted.write_text("{}"))
-        assert not run(ds.with_filter(None).joinpath(
-            "sub-02/ses-1/anat/sub-02_ses-1_T1w.json").exists())
+        assert not run(
+            ds.with_filter(None)
+            .joinpath("sub-02/ses-1/anat/sub-02_ses-1_T1w.json")
+            .exists()
+        )
     else:
         run(unlisted.write({"A": 1}))
         assert run(unlisted.read_text())
@@ -109,7 +121,10 @@ def test_a_ruled_out_folder_does_not_exist_in_virtual_mode(family):
 
 def test_virtual_writes_follow_what_would_be_listed(family):
     ds = family(URL, mode="w").with_filter(
-        sub="01", suffix="T1w", associated={"sidecar"}, virtual=True,
+        sub="01",
+        suffix="T1w",
+        associated={"sidecar"},
+        virtual=True,
     )
     # a file listed (by association), one that would be listed by its
     # name, one that association would bring, and a folder
@@ -118,8 +133,12 @@ def test_virtual_writes_follow_what_would_be_listed(family):
     run((ds / "sub-01/anat/sub-01_acq-x_T1w.json").write({"A": 1}))
     run((ds / "sub-01/dwi").mkdir())
     listed = rel(run(ds.rglob("*")))
-    assert {T1W_JSON, "sub-01/anat/sub-01_acq-x_T1w.nii.gz",
-            "sub-01/anat/sub-01_acq-x_T1w.json", "sub-01/dwi"} <= set(listed)
+    assert {
+        T1W_JSON,
+        "sub-01/anat/sub-01_acq-x_T1w.nii.gz",
+        "sub-01/anat/sub-01_acq-x_T1w.json",
+        "sub-01/dwi",
+    } <= set(listed)
     # files and folders it would not list
     refused = [
         lambda: (ds / "sub-01/func/sub-01_task-rest_bold.json").write({}),
@@ -140,9 +159,11 @@ def test_virtual_writes_follow_what_would_be_listed(family):
     ):
         _raises(FilteredOutError, call)
     # a listed file is renamed, to a name it would list
-    moved = run((ds / "sub-01/anat/sub-01_acq-x_T1w.nii.gz").rename(
-        ds / "sub-01/anat/sub-01_acq-y_T1w.nii.gz"
-    ))
+    moved = run(
+        (ds / "sub-01/anat/sub-01_acq-x_T1w.nii.gz").rename(
+            ds / "sub-01/anat/sub-01_acq-y_T1w.nii.gz"
+        )
+    )
     assert run(moved.exists())
     _raises(FilteredOutError, lambda: moved.rename(ds / "sub-01/anat/notes.txt"))
 
@@ -162,7 +183,10 @@ def test_copying_out_of_a_virtual_dataset(family):
 
 def test_virtual_writes_in_a_block(filtered_store):
     ds = BidsPath(URL, mode="w").with_filter(
-        sub="01", suffix="T1w", associated={"sidecar"}, virtual=True,
+        sub="01",
+        suffix="T1w",
+        associated={"sidecar"},
+        virtual=True,
     )
     with ds:
         (ds / T1W_JSON)["EchoTime"] = 3
@@ -183,7 +207,10 @@ def test_virtual_writes_in_a_block(filtered_store):
 @pytest.mark.anyio
 async def test_async_virtual_writes_in_a_block(filtered_store):
     ds = AsyncBidsPath(URL, mode="w").with_filter(
-        sub="01", suffix="T1w", associated={"sidecar"}, virtual=True,
+        sub="01",
+        suffix="T1w",
+        associated={"sidecar"},
+        virtual=True,
     )
     async with ds:
         await (ds / T1W_JSON).set("EchoTime", 3)
@@ -198,4 +225,4 @@ def test_the_sync_staged_of_an_async_path(filtered_store):
     with pytest.raises(FilteredOutError):
         (ds / "sub-02/x.json").staged()
     (ds / "sub-01/x.json").staged()
-    assert ds._filt.facts is None          # nothing was read
+    assert ds._filt.facts is None  # nothing was read

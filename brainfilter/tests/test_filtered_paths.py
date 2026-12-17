@@ -4,6 +4,7 @@ The state of a filtered path (`filter`, `virtual`, `with_filter`), how it
 propagates to derived paths, and, on a dataset, the filtered listings,
 sync, async in a worker thread and natively async.
 """
+
 import copy
 import inspect
 import pickle
@@ -30,6 +31,7 @@ FAMILIES = [BidsPath, AsyncBidsPath]
 
 # -- state -----------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("cls", FAMILIES)
 def test_a_path_has_no_filter_by_default(cls):
     p = cls("ds")
@@ -41,7 +43,7 @@ def test_a_path_has_no_filter_by_default(cls):
 @pytest.mark.parametrize("cls", FAMILIES)
 def test_with_filter_takes_a_filter_or_conditions(cls):
     f = BidsFilter(sub=1)
-    p = cls("ds/never/listed")      # nothing is read
+    p = cls("ds/never/listed")  # nothing is read
     assert repr(p.with_filter(f).filter) == repr(f)
     assert repr(p.with_filter(sub=1).filter) == "BidsFilter(sub=1)"
     both = p.with_filter(f, datatype="anat").filter
@@ -61,11 +63,12 @@ def test_with_filter_takes_a_filter_or_conditions(cls):
 
 @pytest.mark.parametrize("cls", FAMILIES)
 def test_with_filter_gives_the_options(cls):
-    p = cls("ds").with_filter(BidsFilter(sub=1, associated=True),
-                              folders="code", bidsignore=False)
+    p = cls("ds").with_filter(
+        BidsFilter(sub=1, associated=True), folders="code", bidsignore=False
+    )
     settings = p.filter._settings()
     assert settings.folders == {"code"} and settings.bidsignore is False
-    assert settings.associated        # the filter's own, kept
+    assert settings.associated  # the filter's own, kept
     q = p.with_filter(associated=False)
     assert not q.filter._settings().associated
     assert repr(q.filter) == repr(p.filter._with_options(associated=False))
@@ -76,7 +79,7 @@ def test_a_second_filter_combines_with_the_first(cls):
     p = cls("ds").with_filter(sub=1)
     q = p.with_filter(datatype="anat")
     assert repr(q.filter) == "BidsFilter(sub=1) & BidsFilter(datatype='anat')"
-    assert repr(p.filter) == "BidsFilter(sub=1)"      # p is unchanged
+    assert repr(p.filter) == "BidsFilter(sub=1)"  # p is unchanged
     # options given apply to both
     r = p.with_filter(BidsFilter(ses=2), folders="code")
     assert all(leaf.folders == {"code"} for leaf in r.filter._leaves)
@@ -96,7 +99,7 @@ def test_a_second_filter_combines_with_the_first(cls):
 def test_virtual_is_kept_unless_given(cls):
     p = cls("ds").with_filter(sub=1, virtual=True)
     assert p.virtual
-    assert p.with_filter(datatype="anat").virtual      # never widened
+    assert p.with_filter(datatype="anat").virtual  # never widened
     assert not p.with_filter(datatype="anat", virtual=False).virtual
     assert not cls("ds").with_filter(sub=1).virtual
     # the same filter, made virtual
@@ -116,16 +119,21 @@ def test_a_new_filter_keeps_the_anchor_and_starts_afresh(cls):
 
 # -- propagation -----------------------------------------------------------------
 
+
 @pytest.mark.parametrize("cls", FAMILIES)
 def test_derived_paths_carry_the_filter(cls):
     p = cls("ds", mode="w").with_filter(sub=1, virtual=True)
     filt = p._filt
     derived = [
-        p / "sub-01", p / "sub-01" / "anat", (p / "sub-01").parent,
-        p.with_mode("r"), p / "participants.tsv",
+        p / "sub-01",
+        p / "sub-01" / "anat",
+        (p / "sub-01").parent,
+        p.with_mode("r"),
+        p / "participants.tsv",
         (p / "sub-01/anat/sub-01_T1w.nii.gz").with_extension(".json"),
         (p / "sub-01/anat/sub-01_T1w.nii.gz").with_subject("02"),
-        p.joinpath("a", "b"), copy.copy(p),
+        p.joinpath("a", "b"),
+        copy.copy(p),
     ]
     for q in derived:
         assert q._filt is filt, q
@@ -160,8 +168,12 @@ def test_the_repr_shows_the_filter(cls):
 
 @pytest.mark.parametrize("cls", FAMILIES)
 def test_a_pickled_or_deep_copied_path_keeps_its_filter(cls):
-    p = cls("ds", mode="w").with_filter(BidsFilter(sub=1) | BidsFilter(ses=2),
-                                        virtual=True, associated=True) / "sub-01"
+    p = (
+        cls("ds", mode="w").with_filter(
+            BidsFilter(sub=1) | BidsFilter(ses=2), virtual=True, associated=True
+        )
+        / "sub-01"
+    )
     p._filt.facts = "learnt"
     for q in (pickle.loads(pickle.dumps(p)), copy.deepcopy(p)):
         assert q == p and q.mode == "w" and q.virtual
@@ -188,9 +200,13 @@ def test_the_constructor_takes_a_filter(cls):
     assert BidsPath(PureBidsPath("ds")).filter is None
 
 
-@pytest.mark.parametrize("cls,other", [
-    (BidsPath, AsyncBidsPath), (AsyncBidsPath, BidsPath),
-])
+@pytest.mark.parametrize(
+    "cls,other",
+    [
+        (BidsPath, AsyncBidsPath),
+        (AsyncBidsPath, BidsPath),
+    ],
+)
 def test_a_path_of_the_other_family_keeps_the_filter(cls, other):
     p = cls("ds", mode="w").with_filter(sub=1, virtual=True) / "sub-01"
     p._filt.facts = "learnt"
@@ -204,6 +220,7 @@ def test_a_path_of_the_other_family_keeps_the_filter(cls, other):
 
 # -- listings --------------------------------------------------------------------
 
+
 def test_iterdir_shows_what_the_filter_may_keep(family):
     ds = family(URL).with_filter(datatype="anat")
     children = run(ds.iterdir())
@@ -212,16 +229,23 @@ def test_iterdir_shows_what_the_filter_may_keep(family):
     # a folder below which the filter may keep something is listed, though
     # it may turn out empty (the cheap rule of could_match)
     assert rel(run((ds / "sub-02").iterdir())) == [
-        "sub-02/ses-1", "sub-02/ses-2",
+        "sub-02/ses-1",
+        "sub-02/ses-2",
     ]
     assert rel(run((ds / "sub-02/ses-2").iterdir())) == []
     assert rel(run((ds / "sub-01/anat").iterdir())) == [
-        "sub-01/anat/sub-01_T1w.json", "sub-01/anat/sub-01_T1w.nii.gz",
+        "sub-01/anat/sub-01_T1w.json",
+        "sub-01/anat/sub-01_T1w.nii.gz",
     ]
     top = family(URL).with_filter(BidsFilter())
     assert rel(run(top.iterdir())) == [
-        "README", "dataset_description.json", "participants.tsv",
-        "sub-01", "sub-02", "sub-03", "task-rest_bold.json",
+        "README",
+        "dataset_description.json",
+        "participants.tsv",
+        "sub-01",
+        "sub-02",
+        "sub-03",
+        "task-rest_bold.json",
     ]
 
 
@@ -232,14 +256,18 @@ def test_a_folder_the_filter_rules_out_lists_nothing(family):
         assert run((ds / folder).rglob("*")) == []
     # ... but it is there: direct access sees the whole store
     assert run((ds / "sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz").exists())
-    with pytest.raises(OSError):        # as the bare path's iterdir
+    with pytest.raises(OSError):  # as the bare path's iterdir
         run((ds / "sub-01/nope").iterdir())
 
 
 FILTERS = [
-    BidsFilter(), BidsFilter(sub="01"), BidsFilter(datatype="anat"),
-    BidsFilter(ses="2"), BidsFilter(suffix="T1w") | BidsFilter(task="rest"),
-    BidsFilter(sub=Not("02"), extension=".nii.gz"), BidsFilter(kind="data"),
+    BidsFilter(),
+    BidsFilter(sub="01"),
+    BidsFilter(datatype="anat"),
+    BidsFilter(ses="2"),
+    BidsFilter(suffix="T1w") | BidsFilter(task="rest"),
+    BidsFilter(sub=Not("02"), extension=".nii.gz"),
+    BidsFilter(kind="data"),
     BidsFilter(participants={"group": "a"}, suffix="T1w"),
     BidsFilter(folders="derivatives", desc="x"),
     BidsFilter(include="sub-0[13]/*", exclude="*.json"),
@@ -258,13 +286,34 @@ def test_the_files_of_rglob_are_select(family, local_copy, f):
     assert all(p._filt is ds._filt for p in listed)
 
 
-@pytest.mark.parametrize("pattern", [
-    "*", "*/", "**", "**/", "**/*", "sub-*", "sub-0[12]/**/*.json",
-    "**/anat/*", "**/*.nii.gz", "sub-01/*/", "sub-02/ses-*/**", "README",
-    "sub-01/anat/sub-01_T1w.nii.gz", "nope/*", "[!s]*", "**/*_bold*",
-    "sub-03/meg/*.ds/*", "*.json", "sub-0?", "**/func/", "derivatives/*/sub-*",
-    "code/*", "sub-01/./anat/*",
-])
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "*",
+        "*/",
+        "**",
+        "**/",
+        "**/*",
+        "sub-*",
+        "sub-0[12]/**/*.json",
+        "**/anat/*",
+        "**/*.nii.gz",
+        "sub-01/*/",
+        "sub-02/ses-*/**",
+        "README",
+        "sub-01/anat/sub-01_T1w.nii.gz",
+        "nope/*",
+        "[!s]*",
+        "**/*_bold*",
+        "sub-03/meg/*.ds/*",
+        "*.json",
+        "sub-0?",
+        "**/func/",
+        "derivatives/*/sub-*",
+        "code/*",
+        "sub-01/./anat/*",
+    ],
+)
 def test_glob_matches_as_pathlib_does(family, pattern):
     # with every file and folder considered, a filtered glob is the glob
     everything = family(URL).with_filter(
@@ -274,21 +323,19 @@ def test_glob_matches_as_pathlib_does(family, pattern):
     bare = everything.with_filter(None)
     expected = [r for r in rel(run(bare.glob(pattern))) if not r.startswith(".git")]
     assert rel(run(everything.glob(pattern))) == expected
-    expected = [
-        r for r in rel(run(bare.rglob(pattern))) if not r.startswith(".git")
-    ]
+    expected = [r for r in rel(run(bare.rglob(pattern))) if not r.startswith(".git")]
     assert rel(run(everything.rglob(pattern))) == expected
     # type=: bagof-paths' glob, each path asked what it is
     for kind in ("file", "dir"):
         for glob in ("glob", "rglob"):
             found = run(getattr(bare, glob)(pattern))
-            expected = rel([
-                p for p in found
-                if run(p.is_file() if kind == "file" else p.is_dir())
-            ])
-            assert rel(run(getattr(bare, glob)(pattern, type=kind))) == (
-                expected
-            ), (glob, kind)
+            expected = rel(
+                [p for p in found if run(p.is_file() if kind == "file" else p.is_dir())]
+            )
+            assert rel(run(getattr(bare, glob)(pattern, type=kind))) == (expected), (
+                glob,
+                kind,
+            )
             expected = [r for r in expected if not r.startswith(".git")]
             assert rel(run(getattr(everything, glob)(pattern, type=kind))) == (
                 expected
@@ -299,7 +346,9 @@ def test_glob_is_case_sensitive_as_asked(family):
     ds = family(URL).with_filter(datatype="anat")
     assert run(ds.glob("SUB-*")) == []
     assert rel(run(ds.glob("SUB-*", case_sensitive=False))) == [
-        "sub-01", "sub-02", "sub-03",
+        "sub-01",
+        "sub-02",
+        "sub-03",
     ]
 
 
@@ -367,7 +416,8 @@ def test_names_are_judged_from_the_dataset_root(family):
     # from a folder below the root, the root is found above it
     sub = family(f"{URL}/sub-01").with_filter(include="sub-01/anat/*")
     assert files(run(sub.rglob("*"))) == [
-        "sub-01/anat/sub-01_T1w.json", "sub-01/anat/sub-01_T1w.nii.gz",
+        "sub-01/anat/sub-01_T1w.json",
+        "sub-01/anat/sub-01_T1w.nii.gz",
     ]
     assert sub._filt.root == BidsPath(URL)
     # a derivatives/<pipeline>/ folder is a root, with no description
@@ -383,7 +433,8 @@ def test_names_are_judged_from_the_dataset_root(family):
 def test_a_dataset_without_a_description_is_rooted_where_asked(family):
     ds = family("memory://bare/sub-01").with_filter(include="anat/*")
     assert rel(run(ds.rglob("*")), "memory://bare") == [
-        "sub-01/anat", "sub-01/anat/sub-01_T1w.nii.gz",
+        "sub-01/anat",
+        "sub-01/anat/sub-01_T1w.nii.gz",
     ]
     assert ds._filt.root == BidsPath("memory://bare/sub-01")
 
@@ -443,7 +494,7 @@ def test_the_files_of_a_cached_rglob_are_select(family, local_copy, f):
     selected = f.select(list(DATASET), root=local_copy)
     ds = family(URL).with_filter(f)
     assert files(run(ds.rglob("*"))) == selected
-    assert files(run(ds.rglob("*"))) == selected       # from the cache
+    assert files(run(ds.rglob("*"))) == selected  # from the cache
     # from a folder: the files of the selection below it
     sub = family(f"{URL}/sub-01").with_filter(f)
     assert files(run(sub.rglob("*"))) == [
@@ -487,7 +538,7 @@ def test_an_external_change_is_not_seen_until_a_new_filter(family):
     # written past brainfilter, on the store itself
     MemoryFileSystem().pipe("/filtered/sub-03/anat/sub-03_T1w.json", b"{}")
     assert rel(run(ds.rglob("*"))) == before
-    again = ds.with_filter(associated=True)        # a new cache
+    again = ds.with_filter(associated=True)  # a new cache
     assert "sub-03/anat/sub-03_T1w.json" in rel(run(again.rglob("*")))
 
 
@@ -515,7 +566,7 @@ def test_a_folder_changed_has_the_dataset_walked_again(family):
     run((ds.with_filter(None) / "sub-04/func").mkdir())
     listed = rel(run(ds.rglob("*")))
     assert {"sub-04/anat/sub-04_T1w.nii.gz", "sub-04/func"} <= set(listed)
-    assert "dataset_description.json" in listed       # with its files
+    assert "dataset_description.json" in listed  # with its files
 
 
 def test_a_block_is_shown_on_top_of_the_cache(family):
@@ -557,11 +608,13 @@ def test_a_cache_is_shared_by_derived_paths_not_by_a_new_filter(filtered_store):
 
 # -- navigation, and the members acting on a whole tree --------------------------
 
+
 @pytest.mark.parametrize("cached", [False, True])
 def test_navigation_sees_the_whole_store(family, cached):
     # a data file's sidecar is read, though the filter lists no JSON file
-    ds = family(URL).with_filter(kind="data", associated=None if not cached
-                                 else {"data"})
+    ds = family(URL).with_filter(
+        kind="data", associated=None if not cached else {"data"}
+    )
     t1w = ds / "sub-01/anat/sub-01_T1w.nii.gz"
     sidecars = run(t1w.sidecars)
     assert rel(sidecars) == ["sub-01/anat/sub-01_T1w.json"]
@@ -599,15 +652,23 @@ def test_members_acting_on_a_tree_work_without_the_filter(family):
 
 # the keyword-only parameters a listing member adds to bagof-paths' own
 EXTRA = {
-    "iterdir": ("filter",), "walk": ("filter",),
-    "glob": ("type", "filter"), "rglob": ("type", "filter"),
-    "copy": ("filter",), "copy_into": ("filter",), "download_to": ("filter",),
+    "iterdir": ("filter",),
+    "walk": ("filter",),
+    "glob": ("type", "filter"),
+    "rglob": ("type", "filter"),
+    "copy": ("filter",),
+    "copy_into": ("filter",),
+    "download_to": ("filter",),
 }
 
 
-@pytest.mark.parametrize("mixin,base", [
-    ("FilteredMixin", "Path"), ("AsyncFilteredMixin", "AsyncPath"),
-])
+@pytest.mark.parametrize(
+    "mixin,base",
+    [
+        ("FilteredMixin", "Path"),
+        ("AsyncFilteredMixin", "AsyncPath"),
+    ],
+)
 def test_overrides_keep_the_signatures_of_bagof(mixin, base):
     # guard_members wraps the first definition of each write member: an
     # override must take what bagof-paths' member takes, sync or async alike;
@@ -629,12 +690,14 @@ def test_overrides_keep_the_signatures_of_bagof(mixin, base):
         real = getattr(theirs, name)
 
         def shape(function):
-            return [(p.name, p.kind, p.default)
-                    for p in inspect.signature(function).parameters.values()]
+            return [
+                (p.name, p.kind, p.default)
+                for p in inspect.signature(function).parameters.values()
+            ]
 
         mine, bagofs = shape(member), shape(real)
-        assert mine[:len(bagofs)] == bagofs, name
-        for added, kind, default in mine[len(bagofs):]:
+        assert mine[: len(bagofs)] == bagofs, name
+        for added, kind, default in mine[len(bagofs) :]:
             assert name not in _MEMBERS or name in _COPIES, name
             assert added in EXTRA.get(name, ()), (name, added)
             assert (kind, default) == (inspect.Parameter.KEYWORD_ONLY, None)
@@ -643,12 +706,24 @@ def test_overrides_keep_the_signatures_of_bagof(mixin, base):
                 inspect.iscoroutinefunction(real)
             ), name
         checked.append(name)
-    assert {"rmdir", "rename", "replace", "move", "move_into", "copy",
-            "copy_into", "download_to", "iterdir", "glob", "rglob",
-            "walk"} <= set(checked)
+    assert {
+        "rmdir",
+        "rename",
+        "replace",
+        "move",
+        "move_into",
+        "copy",
+        "copy_into",
+        "download_to",
+        "iterdir",
+        "glob",
+        "rglob",
+        "walk",
+    } <= set(checked)
 
 
 # -- random datasets, every family -----------------------------------------------
+
 
 def _random_case(seed):
     """A random dataset (with a description), and filters to list it with."""
@@ -664,29 +739,30 @@ def _random_case(seed):
     )
 
     rng = random.Random(seed)
-    listing = sorted({
-        *_random_listing(seed), *rng.sample(TAGGED, 6),
-        "dataset_description.json",
-    })
-    if rng.random() < .6:
+    listing = sorted(
+        {
+            *_random_listing(seed),
+            *rng.sample(TAGGED, 6),
+            "dataset_description.json",
+        }
+    )
+    if rng.random() < 0.6:
         listing = sorted({*listing, ".bidsignore"})
     root = BidsPath(f"memory://random{seed}")
     _write_dataset(root, listing, rng)
     cases = []
     for _ in range(4):
         options = {}
-        if rng.random() < .5:
+        if rng.random() < 0.5:
             options["associated"] = _random_associated(rng)
-        if rng.random() < .3:
+        if rng.random() < 0.3:
             options["folders"] = OPTIONAL_FOLDERS
-        cases.append((_random_filter(rng, content=rng.random() < .5), options))
+        cases.append((_random_filter(rng, content=rng.random() < 0.5), options))
     # a subject folder that is no dataset root of its own
-    subjects = sorted({
-        p.split("/")[0] for p in listing if p.startswith("sub-")
-    } - {
-        p.split("/")[0] for p in listing
-        if p.endswith("/dataset_description.json")
-    })
+    subjects = sorted(
+        {p.split("/")[0] for p in listing if p.startswith("sub-")}
+        - {p.split("/")[0] for p in listing if p.endswith("/dataset_description.json")}
+    )
     folder = rng.choice(subjects) if subjects else ""
     return root, cases, folder
 
@@ -721,9 +797,10 @@ async def test_async_rglob_is_select_on_random_datasets(filtered_store, seed):
             path = AsyncBidsPath(str(root / top if top else root)).with_filter(
                 f, virtual=top == folder, **options
             )
-            assert rel([
-                p async for p in path.rglob("*", type="file")
-            ], str(root)) == below
-            assert rel([
-                p async for p in path.rglob("*") if await p.is_file()
-            ], str(root)) == below
+            assert (
+                rel([p async for p in path.rglob("*", type="file")], str(root)) == below
+            )
+            assert (
+                rel([p async for p in path.rglob("*") if await p.is_file()], str(root))
+                == below
+            )

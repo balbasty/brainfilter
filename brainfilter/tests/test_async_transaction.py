@@ -1,4 +1,5 @@
 """Async writes and transactions: local, and memory:// on the native driver."""
+
 import asyncio
 import json
 from collections import ChainMap
@@ -32,7 +33,7 @@ def memory_store():
 
     MemoryFileSystem.store.clear()
     MemoryFileSystem.pseudo_dirs[:] = [""]
-    _populate(BidsPath("memory://ds"))   # before memory:// turns async
+    _populate(BidsPath("memory://ds"))  # before memory:// turns async
     yield
     MemoryFileSystem.store.clear()
     MemoryFileSystem.pseudo_dirs[:] = [""]
@@ -41,7 +42,7 @@ def memory_store():
 @pytest.fixture
 def memory_ds(memory_store, async_memory):
     ds = AsyncBidsPath("memory://ds", mode="w")
-    assert type(ds.wrapped).__name__ == "AsyncFSPath"   # the native driver
+    assert type(ds.wrapped).__name__ == "AsyncFSPath"  # the native driver
     return ds
 
 
@@ -56,6 +57,7 @@ async def on_disk(path):
 
 
 # -- async with path: --------------------------------------------------------------
+
 
 async def test_async_with_path_gives_the_path(ds):
     async with ds as entered:
@@ -80,6 +82,7 @@ async def test_exit_without_enter(ds):
 
 # -- JSON and TSV writes in a transaction ------------------------------------------
 
+
 async def test_set_delete_update_write(ds):
     sidecar = ds / "T1w.json"
     async with ds.transaction() as tx:
@@ -93,8 +96,10 @@ async def test_set_delete_update_write(ds):
         await (ds / "dwi.json").write({"Only": "this"})
     assert tx.written == [sidecar, ds / "dwi.json"]
     assert await on_disk(sidecar) == {
-        "Level": "root", "MagneticFieldStrength": 3,
-        "RepetitionTime": 2.3, "EchoTime": 0.03,
+        "Level": "root",
+        "MagneticFieldStrength": 3,
+        "RepetitionTime": 2.3,
+        "EchoTime": 0.03,
     }
     assert await on_disk(ds / "dwi.json") == {"Only": "this"}
 
@@ -103,7 +108,7 @@ async def test_as_dict_in_a_transaction_is_a_copy(ds):
     sidecar = ds / "participants.json"
     async with ds:
         content = await sidecar.as_dict()
-        content["age"]["Units"] = "years"                 # not an edit
+        content["age"]["Units"] = "years"  # not an edit
         await sidecar.set("New", 1)
         held = await sidecar.as_dict()
         held["New"] = 2
@@ -125,9 +130,7 @@ async def test_columns(ds):
             await table.delete("nope")
         assert await table.read_text() == PARTICIPANTS
     assert await table.read_text() == (
-        "participant_id\tsex\thandedness\n"
-        "sub-01\tM\tR\n"
-        "sub-02\tM\tn/a\n"
+        "participant_id\tsex\thandedness\nsub-01\tM\tR\nsub-02\tM\tn/a\n"
     )
 
 
@@ -144,20 +147,17 @@ async def test_rows_in_a_transaction_are_copies(ds):
         await table.write(rows)
         assert await table.get("sex") == ["M", "M", None]
     assert await table.read_text() == (
-        "participant_id\tage\tsex\n"
-        "sub-01\t30\tM\n"
-        "sub-02\tn/a\tM\n"
-        "sub-03\t41\tn/a\n"
+        "participant_id\tage\tsex\nsub-01\t30\tM\nsub-02\tn/a\tM\nsub-03\t41\tn/a\n"
     )
     await table.write([{"a": "1"}])
-    assert await table.as_list() == [{"a": 1}]   # inferred as int
+    assert await table.as_list() == [{"a": 1}]  # inferred as int
 
 
 async def test_new_files(ds):
     async with ds.transaction() as tx:
         new = ds / "sub-03" / "anat" / "sub-03_T1w.json"
         await new.write({"Level": "new"})
-        await (new.parent / "x.json").set("A", 1)     # created by a key
+        await (new.parent / "x.json").set("A", 1)  # created by a key
         assert await ds.has("sub-03")
         sub = await ds.child("sub-03")
         assert await sub.keys() == ["anat"]
@@ -195,6 +195,7 @@ async def test_unsupported(ds):
 
 # -- rollback ----------------------------------------------------------------------
 
+
 async def test_exception_writes_nothing(ds):
     with pytest.raises(RuntimeError, match="boom"):
         async with ds.transaction() as tx:
@@ -226,7 +227,10 @@ async def test_a_write_that_raises_leaves_the_content(ds):
         with pytest.raises(ValueError, match="one value per row"):
             await (ds / "participants.tsv").set("extra", [1, 2, 3])
         assert await (ds / "participants.tsv").keys() == [
-            "participant_id", "age", "sex"]
+            "participant_id",
+            "age",
+            "sex",
+        ]
     assert tx.written == [ds / "T1w.json"]
     assert await on_disk(ds / "T1w.json") == {**FILES["T1w.json"], "Before": 1}
     assert await (ds / "participants.tsv").read_text() == PARTICIPANTS
@@ -234,21 +238,22 @@ async def test_a_write_that_raises_leaves_the_content(ds):
 
 # -- read your writes --------------------------------------------------------------
 
+
 async def test_sidecar_sees_the_edits(ds):
     data = ds / T1W
     async with ds.transaction():
         await (ds / "T1w.json").set("RepetitionTime", 2.3)
         await (ds / "T1w.json").delete("RootOnly")
-        await (data.parent / "sub-01_ses-1_acq-mp_run-1_T1w.json").write(
-            {"Run": 1}
-        )
+        await (data.parent / "sub-01_ses-1_acq-mp_run-1_T1w.json").write({"Run": 1})
         run = data.with_entities(run="1", keep_existing=True)
         meta = await run.sidecar
         assert meta["Run"] == 1 and meta["RepetitionTime"] == 2.3
         assert "RootOnly" not in meta
         await (await data.sidecar).set("Level", "edited")
-        assert await (data.parent / data.with_extension(".json").name).get(
-            "Level") == "edited"
+        assert (
+            await (data.parent / data.with_extension(".json").name).get("Level")
+            == "edited"
+        )
         flat = (await data.sidecar).as_dict()
         flat["Level"] = "copy"
         assert (await data.sidecar)["Level"] == "edited"
@@ -265,6 +270,7 @@ async def test_concurrent_edits_of_one_file(ds):
 
 # -- writes at once -----------------------------------------------------------------
 
+
 async def test_writes_at_once(ds):
     sidecar = ds / "T1w.json"
     await sidecar.set("RepetitionTime", 2.3)
@@ -272,8 +278,10 @@ async def test_writes_at_once(ds):
     await sidecar.delete("RootOnly")
     await sidecar.update({"EchoTime": 0.03})
     assert await on_disk(sidecar) == {
-        "Level": "root", "MagneticFieldStrength": 3,
-        "RepetitionTime": 2.3, "EchoTime": 0.03,
+        "Level": "root",
+        "MagneticFieldStrength": 3,
+        "RepetitionTime": 2.3,
+        "EchoTime": 0.03,
     }
     table = ds / "participants.tsv"
     await table.set("handedness", ["R", "L"])
@@ -336,6 +344,7 @@ async def test_new_file_is_created_only_when_set(ds):
 
 # -- read-only paths ---------------------------------------------------------------
 
+
 async def test_read_only_refuses_every_write(ds):
     ro = ds.with_mode("r")
     sidecar = ro / "T1w.json"
@@ -364,6 +373,7 @@ async def test_read_only_refuses_every_write(ds):
 
 # -- partial commit ----------------------------------------------------------------
 
+
 @pytest.mark.parametrize("n", [1, 2, 3])
 async def test_partial_failure_report(ds, fail_nth, n):
     calls = fail_nth(n)
@@ -373,20 +383,19 @@ async def test_partial_failure_report(ds, fail_nth, n):
             await (ds / "participants.tsv").set("Edited", [1, 1])
             await (ds / "dwi.json").set("Edited", 1)
     error = info.value
-    assert [p.name for p in error.written] == EDITED[:n - 1]
+    assert [p.name for p in error.written] == EDITED[: n - 1]
     assert error.failed == ds / EDITED[n - 1]
-    assert [p.name for p in error.not_written] == EDITED[n - 1:]
+    assert [p.name for p in error.not_written] == EDITED[n - 1 :]
     assert isinstance(error.error, CommitError)
     assert error.__cause__ is error.error and error.errno == 13
     assert len(calls) == n
-    assert (await on_disk(ds / "T1w.json")).get("Edited") == (
-        1 if n > 1 else None
-    )
+    assert (await on_disk(ds / "T1w.json")).get("Edited") == (1 if n > 1 else None)
     assert ("Edited" in await (ds / "participants.tsv").read_text()) == (n > 2)
     assert await on_disk(ds / "dwi.json") == FILES["dwi.json"]
 
 
 # -- a transaction only while it is open -------------------------------------------
+
 
 async def test_task_outliving_the_transaction_raises(ds):
     sidecar = ds / "T1w.json"
@@ -455,6 +464,7 @@ async def test_write_during_the_commit_raises(ds, monkeypatch):
 
 # -- one entry per file -----------------------------------------------------------
 
+
 async def test_two_names_for_one_file_share_an_entry(ds):
     other = ds / "sub-01" / ".." / "T1w.json"
     async with ds.transaction() as tx:
@@ -466,6 +476,7 @@ async def test_two_names_for_one_file_share_an_entry(ds):
 
 
 # -- sync and async together -------------------------------------------------------
+
 
 async def test_sync_and_async_transactions_do_not_overlap(local_ds):
     sync = BidsPath(str(local_ds), mode="w")
@@ -480,7 +491,7 @@ async def test_sync_and_async_transactions_do_not_overlap(local_ds):
         with pytest.raises(RuntimeError, match="already open"):
             with sync / "sub-01" / "sub-01_T1w.json":
                 pass
-        with (sync / "sub-02").transaction():        # disjoint: fine
+        with (sync / "sub-02").transaction():  # disjoint: fine
             sync["sub-02"]["sub-02_T1w.json"] = {"A": 1}
     assert await on_disk(local_ds / "T1w.json") == FILES["T1w.json"]
 
@@ -490,9 +501,9 @@ async def test_a_sync_transaction_keeps_async_writes(local_ds):
     reader = local_ds.with_mode("r")
     with sync as tx_root:
         await (local_ds / "T1w.json").set("Async", 1)
-        await (reader / "dwi.json").as_dict()        # held, read-only
+        await (reader / "dwi.json").as_dict()  # held, read-only
         await (local_ds / "dwi.json").set("Async", 2)
-        assert tx_root["T1w.json"]["Async"] == 1     # the sync read sees it
+        assert tx_root["T1w.json"]["Async"] == 1  # the sync read sees it
         assert await on_disk(local_ds / "T1w.json") == FILES["T1w.json"]
     assert (await on_disk(local_ds / "T1w.json"))["Async"] == 1
     assert (await on_disk(local_ds / "dwi.json"))["Async"] == 2
@@ -511,6 +522,7 @@ async def test_an_async_transaction_keeps_sync_writes(local_ds):
 
 # -- an interrupted commit ---------------------------------------------------------
 
+
 async def test_cancelled_commit_reports_and_propagates(ds, monkeypatch):
     from brainfilter import transaction as T
 
@@ -522,7 +534,7 @@ async def test_cancelled_commit_reports_and_propagates(ds, monkeypatch):
         calls.append(path)
         if len(calls) == 2:
             blocked.set()
-            await asyncio.Event().wait()        # until cancelled
+            await asyncio.Event().wait()  # until cancelled
         await real(path, data)
 
     monkeypatch.setattr(T, "awrite_file", awrite)
@@ -556,6 +568,7 @@ async def test_cancelled_commit_reports_and_propagates(ds, monkeypatch):
 
 # -- a sidecar that is not there ---------------------------------------------------
 
+
 async def test_sidecar_without_a_sidecar_refuses_writes(ds):
     data = ds / "sub-02" / "anat" / "sub-02_T2w.nii.gz"
     async with ds.transaction() as tx:
@@ -584,6 +597,7 @@ async def test_farther_sidecars_name_what_is_missing(ds):
 
 # -- concurrent writes through ----------------------------------------------------
 
+
 @pytest.fixture
 def slow_writes(monkeypatch):
     """Widen the gap between reading a file and replacing it (see the sync)."""
@@ -605,13 +619,14 @@ async def test_concurrent_sets_all_survive(ds, slow_writes):
     await asyncio.gather(*(sidecar.set(k, 1) for k in "abcdef"))
     content = await on_disk(sidecar)
     assert {k: 1 for k in "abcdef"}.items() <= content.items()
-    assert asyncio.get_running_loop() not in T._ALOCKS   # nothing kept
+    assert asyncio.get_running_loop() not in T._ALOCKS  # nothing kept
 
 
 async def test_concurrent_tsv_columns_all_survive(ds, slow_writes):
     table = ds / "participants.tsv"
     await asyncio.gather(
-        table.set("x", [1, 2]), table.set("y", ["a", "b"]),
+        table.set("x", [1, 2]),
+        table.set("y", ["a", "b"]),
         (ds / "sub-01" / ".." / "participants.tsv").set("z", [3, 4]),
     )
     columns = await table.as_dict()
@@ -635,7 +650,7 @@ async def test_a_cancelled_write_lets_go_of_its_lock(ds, monkeypatch):
     first = asyncio.create_task(sidecar.set("First", 1))
     await writing.wait()
     waiting = asyncio.create_task(sidecar.set("Cancelled", 1))
-    await asyncio.sleep(0)                      # waits for the lock
+    await asyncio.sleep(0)  # waits for the lock
     waiting.cancel()
     with pytest.raises(asyncio.CancelledError):
         await waiting
@@ -651,7 +666,7 @@ def test_each_event_loop_has_its_own_locks(tmp_path):
 
     _populate(BidsPath(str(tmp_path / "ds")))
     ds = AsyncBidsPath(str(tmp_path / "ds"), mode="w")
-    for run in range(2):                        # two loops, one after the other
+    for run in range(2):  # two loops, one after the other
         asyncio.run((ds / "T1w.json").set(f"Run{run}", run))
     content = json.loads((tmp_path / "ds" / "T1w.json").read_text())
     assert content["Run0"] == 0 and content["Run1"] == 1
@@ -659,6 +674,7 @@ def test_each_event_loop_has_its_own_locks(tmp_path):
 
 
 # -- a transaction is not joined from another task or thread ------------------------
+
 
 async def test_a_task_from_outside_cannot_write_past_a_transaction(ds):
     sidecar = ds / "T1w.json"
@@ -671,7 +687,7 @@ async def test_a_task_from_outside_cannot_write_past_a_transaction(ds):
         finally:
             done.set()
 
-    task = asyncio.create_task(outside())       # started before the block
+    task = asyncio.create_task(outside())  # started before the block
     with pytest.raises(RuntimeError, match="boom"):
         async with ds:
             await sidecar.set("Inside", 1)
@@ -707,6 +723,7 @@ async def test_a_thread_cannot_write_past_an_async_transaction(local_ds):
 
 # -- column values, and a table with a header and no row -------------------------
 
+
 @pytest.mark.parametrize("values", ["RL", b"RL", {"a": 1, "b": 2}])
 async def test_a_column_is_not_split_from_a_string_or_mapping(ds, values):
     table = ds / "participants.tsv"
@@ -730,6 +747,7 @@ async def test_a_header_only_table_takes_its_first_column(ds):
 
 
 # -- nested edits inside a block ----------------------------------------------------
+
 
 async def test_nested_edits_in_an_async_block_are_saved(ds):
     sidecar = ds / "T1w.json"
@@ -761,7 +779,7 @@ async def test_an_exception_discards_the_async_nested_edits(ds):
 
 async def test_async_reads_outside_a_block_and_copies_inside(ds):
     sidecar = ds / "participants.json"
-    (await sidecar.get("age"))["Units"] = "years"          # outside: a copy
+    (await sidecar.get("age"))["Units"] = "years"  # outside: a copy
     async with ds.transaction() as tx:
         (await sidecar.as_dict())["age"]["Units"] = "years"
         (await (ds / "participants.tsv").as_list())[0]["sex"] = "M"
@@ -772,6 +790,7 @@ async def test_async_reads_outside_a_block_and_copies_inside(ds):
 
 
 # -- raw writes inside a block ------------------------------------------------------
+
 
 async def test_an_async_raw_write_to_a_covered_file_is_refused(ds):
     target = ds / "T1w.json"
@@ -803,7 +822,7 @@ async def test_an_async_raw_write_to_a_covered_file_is_refused(ds):
     assert tx.written == [ds / "sub-01" / "sub-01_T1w.json"]
     assert await on_disk(target) == FILES["T1w.json"]
     assert await (ds / T1W).read_bytes() == b"new"
-    await target.write_text("{}")                           # after the block
+    await target.write_text("{}")  # after the block
     assert await on_disk(target) == {}
 
 
@@ -819,6 +838,7 @@ async def test_an_async_mkdir_where_the_block_holds_a_file_is_refused(ds):
 
 # -- a live column -------------------------------------------------------------------
 
+
 async def test_an_async_live_column(ds):
     from brainfilter._tree import LiveColumn
 
@@ -832,13 +852,16 @@ async def test_an_async_live_column(ds):
         sex.sort()
         assert (await table.as_dict())["sex"] == ["M", "M"]
         sex[:] = ["F", "M"]
-        for change in (lambda: sex.append("F"), lambda: sex.pop(),
-                       lambda: sex.__delitem__(0)):
+        for change in (
+            lambda: sex.append("F"),
+            lambda: sex.pop(),
+            lambda: sex.__delitem__(0),
+        ):
             with pytest.raises(TypeError, match="one value per row"):
                 change()
 
         async def inside():
-            sex[1] = "F"                            # a task of the block
+            sex[1] = "F"  # a task of the block
 
         await asyncio.create_task(inside())
         assert (await table.as_dict())["sex"] == ["F", "F"]
@@ -863,7 +886,7 @@ async def test_an_async_live_column_refuses_a_task_from_outside(ds):
             raised.append(error)
         done.set()
 
-    task = asyncio.create_task(outside())       # started before the block
+    task = asyncio.create_task(outside())  # started before the block
     async with ds:
         holder.append(await table.get("sex"))
         go.set()
@@ -898,9 +921,8 @@ async def test_an_async_nested_value_json_cannot_hold_names_it(ds):
 
 # -- a write through that a block opened meanwhile covers -----------------------------
 
-async def test_an_async_write_through_that_got_there_first_is_read(
-    ds, monkeypatch
-):
+
+async def test_an_async_write_through_that_got_there_first_is_read(ds, monkeypatch):
     from brainfilter import transaction as T
 
     real = T.awrite_file
@@ -908,11 +930,11 @@ async def test_an_async_write_through_that_got_there_first_is_read(
     calls = []
 
     async def awrite_file(path, data):
-        if not calls:                               # the write through
+        if not calls:  # the write through
             calls.append(path)
             writing.set()
             await go.wait()
-            await asyncio.sleep(0.05)   # the block would read the old file
+            await asyncio.sleep(0.05)  # the block would read the old file
         await real(path, data)
 
     monkeypatch.setattr(T, "awrite_file", awrite_file)
@@ -920,15 +942,16 @@ async def test_an_async_write_through_that_got_there_first_is_read(
     await writing.wait()
     async with ds:
         go.set()
-        await (ds / "T1w.json").set("Inside", 1)    # read once it is written
+        await (ds / "T1w.json").set("Inside", 1)  # read once it is written
     await writer
-    assert await on_disk(ds / "T1w.json") == {**FILES["T1w.json"],
-                                              "Outside": 1, "Inside": 1}
+    assert await on_disk(ds / "T1w.json") == {
+        **FILES["T1w.json"],
+        "Outside": 1,
+        "Inside": 1,
+    }
 
 
-async def test_an_async_write_through_a_block_got_ahead_of_raises(
-    ds, monkeypatch
-):
+async def test_an_async_write_through_a_block_got_ahead_of_raises(ds, monkeypatch):
     import contextlib
 
     from brainfilter import transaction as T
@@ -939,10 +962,10 @@ async def test_an_async_write_through_a_block_got_ahead_of_raises(
 
     @contextlib.asynccontextmanager
     async def afile_lock(path):
-        if not calls:                               # the write through
+        if not calls:  # the write through
             calls.append(path)
             waiting.set()
-            await go.wait()     # checked: no block yet; not yet locked
+            await go.wait()  # checked: no block yet; not yet locked
         async with real(path):
             yield
 
@@ -950,7 +973,7 @@ async def test_an_async_write_through_a_block_got_ahead_of_raises(
     writer = asyncio.create_task((ds / "T1w.json").set("Outside", 1))
     await waiting.wait()
     async with ds:
-        await (ds / "T1w.json").set("Inside", 1)    # read first
+        await (ds / "T1w.json").set("Inside", 1)  # read first
         go.set()
         with pytest.raises(RuntimeError) as info:
             await writer
@@ -968,6 +991,7 @@ async def test_an_async_write_through_a_block_got_ahead_of_raises(
 # take different locks, so whichever comes second must raise: the write if
 # the block has already read the file, the block if it reads the file while
 # the write is being made. Neither may be lost.
+
 
 def _is_writer():
     import threading
@@ -1008,7 +1032,7 @@ class _Pause:
             async def awrite_file(path, data):
                 if _is_writer():
                     self.reached.set()
-                    for _ in range(1000):           # without blocking a loop
+                    for _ in range(1000):  # without blocking a loop
                         if self.go.is_set():
                             break
                         await asyncio.sleep(0.005)
@@ -1022,7 +1046,7 @@ class _Pause:
 
             @contextlib.contextmanager
             def marking_through(path):
-                if _is_writer():                    # its own thread: blocks
+                if _is_writer():  # its own thread: blocks
                     self.reached.set()
                     assert self.go.wait(5)
                 with real_mark(path):
@@ -1031,8 +1055,12 @@ class _Pause:
             monkeypatch.setattr(T, "marking_through", marking_through)
 
 
-_ACROSS = ["sync writer, async block", "two event loops",
-           "async writer, sync block", "a block's worker thread"]
+_ACROSS = [
+    "sync writer, async block",
+    "two event loops",
+    "async writer, sync block",
+    "a block's worker thread",
+]
 
 
 @pytest.mark.parametrize("scenario", _ACROSS)
@@ -1050,33 +1078,32 @@ def test_a_write_through_being_made_makes_a_block_raise(
     def sync_writer():
         try:
             ds["T1w.json"]["Outside"] = 1
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             errors.append(error)
 
     def async_writer():
         try:
             asyncio.run((ads / "T1w.json").set("Outside", 1))
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             errors.append(error)
 
     refused = "is being written outside the block at this moment"
     if scenario == "a block's worker thread":
+
         async def main():
-            writer = asyncio.create_task((ads / "T1w.json").set("Outside", 1),
-                                         name="writer")
+            writer = asyncio.create_task(
+                (ads / "T1w.json").set("Outside", 1), name="writer"
+            )
             assert await asyncio.to_thread(pause.reached.wait, 5)
             with pytest.raises(RuntimeError, match=refused):
                 async with ads:
-                    await asyncio.to_thread(
-                        (ds / "T1w.json").__setitem__, "Inside", 1
-                    )
+                    await asyncio.to_thread((ds / "T1w.json").__setitem__, "Inside", 1)
             pause.go.set()
             await writer
 
         asyncio.run(main())
     else:
-        target = (sync_writer if scenario == "sync writer, async block"
-                  else async_writer)
+        target = sync_writer if scenario == "sync writer, async block" else async_writer
         thread = threading.Thread(target=target, name="writer")
         thread.start()
         try:
@@ -1086,6 +1113,7 @@ def test_a_write_through_being_made_makes_a_block_raise(
                     with ds:
                         ds["T1w.json"]["Inside"] = 1
                 else:
+
                     async def block():
                         async with ads:
                             await (ads / "T1w.json").set("Inside", 1)
@@ -1097,7 +1125,8 @@ def test_a_write_through_being_made_makes_a_block_raise(
         assert not thread.is_alive()
     assert errors == []
     assert json.loads((ds / "T1w.json").read_text()) == {
-        **FILES["T1w.json"], "Outside": 1
+        **FILES["T1w.json"],
+        "Outside": 1,
     }
 
 
@@ -1125,9 +1154,7 @@ def test_a_write_through_after_a_block_read_the_file_raises(
 
             writer = contextvars.Context().run(asyncio.ensure_future, write())
             async with ads:
-                await asyncio.to_thread(
-                    (ds / "T1w.json").__setitem__, "Inside", 1
-                )
+                await asyncio.to_thread((ds / "T1w.json").__setitem__, "Inside", 1)
                 start.set()
                 with pytest.raises(RuntimeError, match=elsewhere):
                     await writer
@@ -1141,27 +1168,27 @@ def test_a_write_through_after_a_block_read_the_file_raises(
         def sync_writer():
             try:
                 ds["T1w.json"]["Outside"] = 1
-            except Exception as error:  # noqa: BLE001
+            except Exception as error:
                 errors.append(error)
 
         def async_writer():
             try:
                 asyncio.run((ads / "T1w.json").set("Outside", 1))
-            except Exception as error:  # noqa: BLE001
+            except Exception as error:
                 errors.append(error)
 
-        target = (sync_writer if scenario == "sync writer, async block"
-                  else async_writer)
+        target = sync_writer if scenario == "sync writer, async block" else async_writer
         thread = threading.Thread(target=target, name="writer")
         thread.start()
         try:
             assert pause.reached.wait(5)
             if scenario == "async writer, sync block":
                 with ds:
-                    ds["T1w.json"]["Inside"] = 1        # read first
+                    ds["T1w.json"]["Inside"] = 1  # read first
                     pause.go.set()
                     thread.join(10)
             else:
+
                 async def block():
                     async with ads:
                         await (ads / "T1w.json").set("Inside", 1)
@@ -1176,7 +1203,8 @@ def test_a_write_through_after_a_block_read_the_file_raises(
         assert len(errors) == 1 and isinstance(errors[0], RuntimeError)
         assert elsewhere in str(errors[0])
     assert json.loads((ds / "T1w.json").read_text()) == {
-        **FILES["T1w.json"], "Inside": 1
+        **FILES["T1w.json"],
+        "Inside": 1,
     }
 
 
@@ -1185,6 +1213,6 @@ async def test_an_async_live_column_stored_in_a_live_json_value(ds):
     async with ds:
         ages = await (ds / "participants.tsv").get("age")
         extra = await (ds / "T1w.json").get("Extra")
-        extra["ages"] = ages                        # not copied: shared
+        extra["ages"] = ages  # not copied: shared
         ages[0] = 31
     assert (await on_disk(ds / "T1w.json"))["Extra"] == {"ages": [31, None]}

@@ -23,6 +23,7 @@ Besides the requests of `_associated`, `search_referenced_by` may ask
 `("list-filtered", directory)`: the names of the children of a filtered
 directory that its filter keeps (`directory.iterdir()`).
 """
+
 from __future__ import annotations
 
 import os
@@ -65,8 +66,8 @@ FIELDS: dict[str, str | None] = {
     "IntendedFor": "subject",
     # Derivatives.
     "Sources": "dataset",
-    "RawSources": "raw",          # deprecated for `Sources`
-    "BasedOn": "subject",         # deprecated for `Sources`
+    "RawSources": "raw",  # deprecated for `Sources`
+    "BasedOn": "subject",  # deprecated for `Sources`
     "SpatialReference": "dataset",  # also a URI, or an object of them
     # MEG.
     "AssociatedEmptyRoom": "dataset",
@@ -105,7 +106,7 @@ def parse_bids_uri(text: str) -> tuple[str, str] | None:
     """
     if not text.startswith("bids:"):
         return None
-    name, colon, path = text[len("bids:"):].partition(":")
+    name, colon, path = text[len("bids:") :].partition(":")
     if not colon:
         raise ValueError(
             f"invalid BIDS URI {text!r}: it must be bids:<dataset-name>:<path> "
@@ -361,6 +362,7 @@ def search_bids_uri(path: _P, relative_to: _P | None = None) -> _Search:
 
 # -- the references of a file -----------------------------------------------------
 
+
 def _entries(field: str, value: object) -> list[str]:
     """Return the references of a metadata value, in order.
 
@@ -382,7 +384,8 @@ def _entries(field: str, value: object) -> list[str]:
 def _base(path: Any, field: str) -> str | None:  # noqa: ANN401
     """Return what the legacy form of `field` is relative to, in `path`."""
     if (
-        field == "IntendedFor" and path.parent.name == "ieeg"
+        field == "IntendedFor"
+        and path.parent.name == "ieeg"
         and path.name.endswith("_coordsystem.json")
     ):
         return "dataset"
@@ -401,9 +404,7 @@ def _metadata(path: Any) -> _Search:  # noqa: ANN401
     return (yield from _merged_sidecar(path, {}, {}))
 
 
-def search_references(
-    path: _P, fields: tuple[str, ...] | None = None
-) -> _Search:
+def search_references(path: _P, fields: tuple[str, ...] | None = None) -> _Search:
     """Find the files the metadata of `path` names (`TreeMixin.references`).
 
     Returns `{field: (path, ...)}` for each field of `fields` (all of
@@ -471,8 +472,7 @@ def fields_of(field: object) -> tuple[str, ...]:
         if name not in FIELDS:
             known = ", ".join(FIELDS)
             raise ValueError(
-                f"{name!r} is not a metadata field that names files; "
-                f"one of {known}"
+                f"{name!r} is not a metadata field that names files; one of {known}"
             )
     return names
 
@@ -501,7 +501,8 @@ class _Cache:
                 elif kind == "probe":
                     names = self.listings.get(("list", str(target)))
                     answer = (
-                        DATASET_DESCRIPTION in names if names is not None
+                        DATASET_DESCRIPTION in names
+                        if names is not None
                         else (yield (kind, target))
                     )
                 else:
@@ -588,9 +589,7 @@ def search_referenced_by(
             meta = yield from cache.run(_metadata(candidate))
             if not any(meta.get(field) for field in fields):
                 continue
-            refs = yield from cache.run(
-                _resolve(_Context(candidate), meta, fields)
-            )
+            refs = yield from cache.run(_resolve(_Context(candidate), meta, fields))
             if any(_key(t) == own for targets in refs.values() for t in targets):
                 found.append(candidate)
     return tuple(sorted(found, key=str))

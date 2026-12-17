@@ -26,8 +26,8 @@ top. You construct them from a string, a URL, or another path.
 ```python
 from brainfilter import BidsPath
 
-ds = BidsPath("/data/ds000224")          # a local directory
-ds = BidsPath("s3://openneuro.org/ds000224")   # a bucket
+ds = BidsPath("/data/ds000224")  # a local directory
+ds = BidsPath("s3://openneuro.org/ds000224")  # a bucket
 ds = BidsPath("https://example.org/ds000224")  # a web server
 ```
 
@@ -227,9 +227,9 @@ package to install.
 
 ```python
 ds = BidsPath("s3://openneuro.org/ds000224")
-ds["participants.tsv"].as_dict()           # needs universal-pathlib and s3fs
+ds["participants.tsv"].as_dict()  # needs universal-pathlib and s3fs
 
-ds = BidsPath("gs://my-bucket/ds000224")   # needs gcsfs
+ds = BidsPath("gs://my-bucket/ds000224")  # needs gcsfs
 ds = BidsPath("https://example.org/ds000224")
 ```
 
@@ -265,7 +265,11 @@ ds = BidsPath(
 
 ds = BidsPath(
     "s3://my-bucket/ds",
-    storage_options={"key": "...", "secret": "...", "endpoint_url": "https://minio.local"},
+    storage_options={
+        "key": "...",
+        "secret": "...",
+        "endpoint_url": "https://minio.local",
+    },
 )
 ```
 

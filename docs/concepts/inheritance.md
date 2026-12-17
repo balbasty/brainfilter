@@ -193,9 +193,14 @@ sidecars above them that name no subject or no run.
 ```pycon
 >>> from brainfilter import BidsFilter
 >>> listing = [
-...     "dataset_description.json", "participants.tsv",
-...     "bold.json", "task-rest_bold.json", "task-other_bold.json", "T1w.json",
-...     "sub-01/sub-01_task-rest_bold.json", "sub-01/sub-01_scans.tsv",
+...     "dataset_description.json",
+...     "participants.tsv",
+...     "bold.json",
+...     "task-rest_bold.json",
+...     "task-other_bold.json",
+...     "T1w.json",
+...     "sub-01/sub-01_task-rest_bold.json",
+...     "sub-01/sub-01_scans.tsv",
 ...     "sub-01/anat/sub-01_T1w.nii.gz",
 ...     "sub-01/func/sub-01_task-rest_run-1_bold.nii.gz",
 ...     "sub-01/func/sub-01_task-rest_run-1_bold.json",

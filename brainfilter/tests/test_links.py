@@ -1,4 +1,5 @@
 """The links between files, both ways: `references` and `referenced_by`."""
+
 from __future__ import annotations
 
 import json
@@ -65,38 +66,54 @@ def top(request, tmp_path):
 def raw(top):
     """A raw dataset whose sidecars name other files, in both forms."""
     raw = top / "raw"
-    _write(raw, {
-        "dataset_description.json": _description(),
-        "README": "x",
-        BOLD: None, BOLD2: None, T1W: None, T1W2: None, ASL: None,
-        PHASEDIFF: None, EPI: None, M0: None, MEG: None, EMPTY: None,
-        HEADSHAPE: None, MRS: None, MRSREF: None,
-        # A fieldmap: one legacy entry, one BIDS URI, one of each for the
-        # same file (once), and one that names no file of a dataset.
-        PHASEDIFF.replace(".nii.gz", ".json"): {"IntendedFor": [
-            "func/sub-01_task-rest_bold.nii.gz",
-            f"bids::{BOLD2}",
-            f"bids::{BOLD}",
-            "https://example.org/x.nii.gz",
-        ]},
-        # By B0FieldIdentifier, not IntendedFor: not a reference.
-        EPI.replace(".nii.gz", ".json"): {"B0FieldIdentifier": "pepolar"},
-        "sub-01/func/sub-01_task-rest_bold.json": {"B0FieldSource": "pepolar"},
-        M0.replace(".nii.gz", ".json"): {"IntendedFor": "perf/sub-01_asl.nii.gz"},
-        MEG.replace(".fif", ".json"): {
-            "AssociatedEmptyRoom": EMPTY, "DigitizedHeadPoints": True,
+    _write(
+        raw,
+        {
+            "dataset_description.json": _description(),
+            "README": "x",
+            BOLD: None,
+            BOLD2: None,
+            T1W: None,
+            T1W2: None,
+            ASL: None,
+            PHASEDIFF: None,
+            EPI: None,
+            M0: None,
+            MEG: None,
+            EMPTY: None,
+            HEADSHAPE: None,
+            MRS: None,
+            MRSREF: None,
+            # A fieldmap: one legacy entry, one BIDS URI, one of each for the
+            # same file (once), and one that names no file of a dataset.
+            PHASEDIFF.replace(".nii.gz", ".json"): {
+                "IntendedFor": [
+                    "func/sub-01_task-rest_bold.nii.gz",
+                    f"bids::{BOLD2}",
+                    f"bids::{BOLD}",
+                    "https://example.org/x.nii.gz",
+                ]
+            },
+            # By B0FieldIdentifier, not IntendedFor: not a reference.
+            EPI.replace(".nii.gz", ".json"): {"B0FieldIdentifier": "pepolar"},
+            "sub-01/func/sub-01_task-rest_bold.json": {"B0FieldSource": "pepolar"},
+            M0.replace(".nii.gz", ".json"): {"IntendedFor": "perf/sub-01_asl.nii.gz"},
+            MEG.replace(".fif", ".json"): {
+                "AssociatedEmptyRoom": EMPTY,
+                "DigitizedHeadPoints": True,
+            },
+            MEG_COORDS: {
+                "DigitizedHeadPoints": "sub-01_headshape.pos",
+                "IntendedFor": f"bids::{T1W}",
+            },
+            IEEG_COORDS: {"IntendedFor": T1W},
+            MRS.replace(".nii.gz", ".json"): {
+                "AnatomicalImage": f"bids::{T1W}",
+                # Legacy forms are not allowed here: left out.
+                "ReferenceSignal": ["mrs/sub-01_mrsref.nii.gz", f"bids::{MRSREF}"],
+            },
         },
-        MEG_COORDS: {
-            "DigitizedHeadPoints": "sub-01_headshape.pos",
-            "IntendedFor": f"bids::{T1W}",
-        },
-        IEEG_COORDS: {"IntendedFor": T1W},
-        MRS.replace(".nii.gz", ".json"): {
-            "AnatomicalImage": f"bids::{T1W}",
-            # Legacy forms are not allowed here: left out.
-            "ReferenceSignal": ["mrs/sub-01_mrsref.nii.gz", f"bids::{MRSREF}"],
-        },
-    })
+    )
     return raw.with_mode("r")
 
 
@@ -104,35 +121,47 @@ def raw(top):
 def seg(raw):
     """A derivative dataset in `raw/derivatives/`, linked to it."""
     seg = raw.with_mode("w") / "derivatives" / "seg"
-    _write(seg, {
-        "dataset_description.json": _description(
-            DatasetType="derivative", DatasetLinks={"raw": "../.."},
-        ),
-        DSEG: None, MASK: None,
-        DSEG.replace(".nii.gz", ".json"): {
-            "Sources": [f"bids:raw:{T1W}", "bids:unknown:x.nii.gz"],
-            "RawSources": [T1W],
-            "SpatialReference": "orig",
-        },
-        MASK.replace(".nii.gz", ".json"): {
-            "Sources": [f"bids::{DSEG}"],
-            "BasedOn": "anat/sub-01_desc-brain_dseg.nii.gz",
-            "SpatialReference": {
-                "volume": f"bids:raw:{T1W}",
-                "surface": "https://templateflow.org/tpl.gii",
-                "orig": "orig",
+    _write(
+        seg,
+        {
+            "dataset_description.json": _description(
+                DatasetType="derivative",
+                DatasetLinks={"raw": "../.."},
+            ),
+            DSEG: None,
+            MASK: None,
+            DSEG.replace(".nii.gz", ".json"): {
+                "Sources": [f"bids:raw:{T1W}", "bids:unknown:x.nii.gz"],
+                "RawSources": [T1W],
+                "SpatialReference": "orig",
+            },
+            MASK.replace(".nii.gz", ".json"): {
+                "Sources": [f"bids::{DSEG}"],
+                "BasedOn": "anat/sub-01_desc-brain_dseg.nii.gz",
+                "SpatialReference": {
+                    "volume": f"bids:raw:{T1W}",
+                    "surface": "https://templateflow.org/tpl.gii",
+                    "orig": "orig",
+                },
             },
         },
-    })
+    )
     return seg.with_mode("r")
 
 
 # -- references ---------------------------------------------------------------------
 
+
 def test_fields_are_those_of_the_schema():
     assert set(FIELDS) == {
-        "IntendedFor", "Sources", "RawSources", "BasedOn", "SpatialReference",
-        "AssociatedEmptyRoom", "DigitizedHeadPoints", "AnatomicalImage",
+        "IntendedFor",
+        "Sources",
+        "RawSources",
+        "BasedOn",
+        "SpatialReference",
+        "AssociatedEmptyRoom",
+        "DigitizedHeadPoints",
+        "AnatomicalImage",
         "ReferenceSignal",
     }
 
@@ -158,7 +187,8 @@ def test_references_of_m0scan_meg_mrs(raw):
     assert (raw / MEG).references == {"AssociatedEmptyRoom": (raw / EMPTY,)}
     assert (raw / MEG).empty_room == (raw / EMPTY,)
     assert (raw / MRS).references == {
-        "AnatomicalImage": (raw / T1W,), "ReferenceSignal": (raw / MRSREF,),
+        "AnatomicalImage": (raw / T1W,),
+        "ReferenceSignal": (raw / MRSREF,),
     }
 
 
@@ -172,16 +202,20 @@ def test_references_of_coordsystem_files(raw):
 
 
 def test_references_inherited_from_a_sidecar_above(raw):
-    _write(raw.with_mode("w"), {
-        "task-nback_bold.json": {"Sources": [f"bids::{T1W}"]},
-    })
+    _write(
+        raw.with_mode("w"),
+        {
+            "task-nback_bold.json": {"Sources": [f"bids::{T1W}"]},
+        },
+    )
     assert (raw / BOLD2).references == {"Sources": (raw / T1W,)}
 
 
 def test_references_of_derivatives(raw, seg):
     dseg, mask = seg / DSEG, seg / MASK
     assert dseg.references == {
-        "Sources": (raw / T1W,), "RawSources": (raw / T1W,),
+        "Sources": (raw / T1W,),
+        "RawSources": (raw / T1W,),
     }
     assert dseg.sources == (raw / T1W,)
     assert mask.references == {
@@ -194,15 +228,19 @@ def test_references_of_derivatives(raw, seg):
 
 def test_raw_sources_of_a_dataset_kept_apart(top):
     apart = top / "apart"
-    _write(apart, {
-        "dataset_description.json": _description(DatasetType="derivative"),
-        DSEG.replace(".nii.gz", ".json"): {"RawSources": [T1W]},
-    })
+    _write(
+        apart,
+        {
+            "dataset_description.json": _description(DatasetType="derivative"),
+            DSEG.replace(".nii.gz", ".json"): {"RawSources": [T1W]},
+        },
+    )
     dseg = apart.with_mode("r") / DSEG
     assert dseg.sources == (apart / T1W,)
 
 
 # -- referenced_by ------------------------------------------------------------------
+
 
 def test_referenced_by_intended_for_agrees_with_fieldmaps(raw):
     bold = raw / BOLD
@@ -214,10 +252,12 @@ def test_referenced_by_intended_for_agrees_with_fieldmaps(raw):
 
 def test_referenced_by_every_field(raw, seg):
     t1w = raw / T1W
-    assert t1w.referenced_by() == tuple(sorted(
-        [raw / MEG_COORDS, raw / IEEG_COORDS, raw / MRS, seg / DSEG, seg / MASK],
-        key=str,
-    ))
+    assert t1w.referenced_by() == tuple(
+        sorted(
+            [raw / MEG_COORDS, raw / IEEG_COORDS, raw / MRS, seg / DSEG, seg / MASK],
+            key=str,
+        )
+    )
     assert t1w.referenced_by("AnatomicalImage") == (raw / MRS,)
     assert t1w.referenced_by(["Sources", "RawSources"]) == (seg / DSEG,)
     assert t1w.referenced_by("SpatialReference") == (seg / MASK,)
@@ -241,15 +281,19 @@ def test_referenced_by_within_the_same_derivative(raw, seg):
 def test_referenced_by_within(raw, seg, top):
     t1w = raw / T1W
     apart = top / "apart"
-    _write(apart, {
-        "dataset_description.json": _description(
-            DatasetType="derivative", DatasetLinks={"raw": "../raw"},
-        ),
-        T1W.replace("T1w", "desc-bias_T1w"): None,
-        T1W.replace("T1w.nii.gz", "desc-bias_T1w.json"): {
-            "Sources": [f"bids:raw:{T1W}"],
+    _write(
+        apart,
+        {
+            "dataset_description.json": _description(
+                DatasetType="derivative",
+                DatasetLinks={"raw": "../raw"},
+            ),
+            T1W.replace("T1w", "desc-bias_T1w"): None,
+            T1W.replace("T1w.nii.gz", "desc-bias_T1w.json"): {
+                "Sources": [f"bids:raw:{T1W}"],
+            },
         },
-    })
+    )
     apart = apart.with_mode("r")
     found = apart / T1W.replace("T1w", "desc-bias_T1w")
     assert t1w.referenced_by("Sources") == (seg / DSEG,)  # not `apart`
@@ -260,9 +304,9 @@ def test_referenced_by_within(raw, seg, top):
     )
     # A filtered folder is listed with its filter.
     assert t1w.referenced_by("Sources", within=apart.with_filter(sub="02")) == ()
-    assert t1w.referenced_by(
-        "Sources", within=apart.with_filter(sub="01")
-    ) == (apart.with_filter(sub="01") / T1W.replace("T1w", "desc-bias_T1w"),)
+    assert t1w.referenced_by("Sources", within=apart.with_filter(sub="01")) == (
+        apart.with_filter(sub="01") / T1W.replace("T1w", "desc-bias_T1w"),
+    )
 
 
 def test_referenced_by_outside_every_dataset(memory_store):
@@ -290,15 +334,14 @@ def _recording(search, log):
 def test_referenced_by_lists_and_reads_once(raw, seg):
     t1w = raw / T1W
     log = []
-    found = t1w._answer(_recording(
-        search_referenced_by(t1w, tuple(FIELDS)), log
-    ))
+    found = t1w._answer(_recording(search_referenced_by(t1w, tuple(FIELDS)), log))
     assert found == t1w.referenced_by()
     assert log
     assert len(log) == len(set(log))
 
 
 # -- async --------------------------------------------------------------------------
+
 
 @pytest.mark.anyio
 async def test_async_family(raw, seg):

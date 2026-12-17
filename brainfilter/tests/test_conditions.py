@@ -52,11 +52,10 @@ def test_glob_truediv():
 def test_glob_iter(tmp_path):
     for name in ("a.json", "b.json", "c.tsv"):
         (tmp_path / name).touch()
-    assert set(tmp_path / Glob("*.json")) == {
-        tmp_path / "a.json", tmp_path / "b.json"
-    }
+    assert set(tmp_path / Glob("*.json")) == {tmp_path / "a.json", tmp_path / "b.json"}
     assert set(tmp_path / OrGlob("a.*", "c.*")) == {
-        tmp_path / "a.json", tmp_path / "c.tsv"
+        tmp_path / "a.json",
+        tmp_path / "c.tsv",
     }
     both = AndGlob(tmp_path / Glob("*.json"), tmp_path / Glob("a.*"))
     assert set(both) == {tmp_path / "a.json"}
@@ -115,7 +114,7 @@ def test_and_or():
 
 def test_regex_full_defaults_to_the_caller():
     r = Regex("a")
-    assert r.full is None and r("ba")           # searches when used alone
+    assert r.full is None and r("ba")  # searches when used alone
     assert repr(Regex("a", full=False)) == "Regex(re.compile('a'), full=False)"
     # an explicit `full` survives a copy and Regexish
     assert Regex(Regex("a", full=True)).full is True
@@ -126,12 +125,22 @@ def test_regex_full_defaults_to_the_caller():
     assert [c.full for c in either.cond] == [True, False]
 
 
-@pytest.mark.parametrize("value", [
-    "02", {"01", "02"}, Missing, Glob("0*"), re.compile("0[12]"),
-])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "02",
+        {"01", "02"},
+        Missing,
+        Glob("0*"),
+        re.compile("0[12]"),
+    ],
+)
 def test_not_pickles_and_copies(value):
-    for copied in (pickle.loads(pickle.dumps(Not(value))), copy.copy(Not(value)),
-                   copy.deepcopy(Not(value))):
+    for copied in (
+        pickle.loads(pickle.dumps(Not(value))),
+        copy.copy(Not(value)),
+        copy.deepcopy(Not(value)),
+    ):
         assert isinstance(copied, Not)
         # (a set may print its members in another order once copied)
         assert repr(copied) == repr(Not(value)) or copied.value == value
@@ -141,17 +150,21 @@ def test_not_of_not_stays_its_value_through_pickle():
     assert pickle.loads(pickle.dumps(Not(Not("02")))) == "02"
 
 
-@pytest.mark.parametrize("make", [
-    lambda: BidsFilter(sub=Not("02")),
-    lambda: BidsFilter(sub="01") & BidsFilter(acq=Not("x")),
-    lambda: ~BidsFilter(run=Not({1, 2})) | BidsFilter(sub=Not(Missing)),
-    lambda: BidsFilter(Flag=Not(True), participants={"age": Not(Missing)}),
-])
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: BidsFilter(sub=Not("02")),
+        lambda: BidsFilter(sub="01") & BidsFilter(acq=Not("x")),
+        lambda: ~BidsFilter(run=Not({1, 2})) | BidsFilter(sub=Not(Missing)),
+        lambda: BidsFilter(Flag=Not(True), participants={"age": Not(Missing)}),
+    ],
+)
 def test_a_filter_holding_not_pickles_and_copies(make):
     f = make()
     listing = [
         "dataset_description.json",
-        "sub-01/anat/sub-01_T1w.nii.gz", "sub-01/anat/sub-01_acq-x_T1w.nii.gz",
+        "sub-01/anat/sub-01_T1w.nii.gz",
+        "sub-01/anat/sub-01_acq-x_T1w.nii.gz",
         "sub-02/func/sub-02_task-a_run-1_bold.nii.gz",
         "sub-03/func/sub-03_task-a_bold.nii.gz",
     ]
@@ -176,7 +189,9 @@ def test_a_filter_on_sidecar_values_pickles(tmp_path):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text)
     f = BidsFilter(
-        EchoTime={0.03, Missing}, On=Not(False), sidecar={"Other": Not({None})},
+        EchoTime={0.03, Missing},
+        On=Not(False),
+        sidecar={"Other": Not({None})},
     ) | BidsFilter(Name=Glob("x*"), EchoTime=0.05)
     g = BidsFilter(On=True, EchoTime=Present)
     for h in (f, g):

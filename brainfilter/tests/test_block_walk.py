@@ -1,4 +1,5 @@
 """A walk, and the other listings, inside a transaction see its files."""
+
 import json
 import threading
 
@@ -76,13 +77,15 @@ def _bold_json(root, s="01"):
 
 # -- sync ------------------------------------------------------------------------
 
+
 def test_a_new_sidecar_in_a_block_decides_the_selection(ds):
     f = BidsFilter(RepetitionTime=2)
     with ds:
         ds["sub-01"]["func"]["sub-01_task-rest_bold.json"] = {"RepetitionTime": 2}
         kept = _rel(walk(f, ds), ds)
         assert kept == [
-            f"{BOLD.format(s='01')}.json", f"{BOLD.format(s='01')}.nii.gz",
+            f"{BOLD.format(s='01')}.json",
+            f"{BOLD.format(s='01')}.nii.gz",
         ]
         assert _rel(walk(f, ds), ds) == kept
         assert all(p.mode == "w" for p in walk(f, ds))
@@ -128,7 +131,8 @@ def test_a_whole_dataset_made_in_a_block_is_walked(where):
         new["dataset_description.json"] = {"Name": "n", "BIDSVersion": "1.10.0"}
         (new / "sub-01/anat/sub-01_T1w.json").write({"Level": 1})
         assert _rel(walk(BidsFilter(), new), new) == [
-            "dataset_description.json", "sub-01/anat/sub-01_T1w.json",
+            "dataset_description.json",
+            "sub-01/anat/sub-01_T1w.json",
         ]
         assert new.subjects() == ["01"]
 
@@ -148,9 +152,11 @@ def test_participants_made_in_a_block_are_read(where):
     with pytest.raises(FileNotFoundError, match="participants.tsv"):
         walk(f, root)
     with root:
-        (root / "participants.tsv").write([
-            {"participant_id": "sub-01", "group": "patient"},
-        ])
+        (root / "participants.tsv").write(
+            [
+                {"participant_id": "sub-01", "group": "patient"},
+            ]
+        )
         assert _rel(walk(f, root), root)[-1] == f"{BOLD.format(s='01')}.nii.gz"
 
 
@@ -186,21 +192,22 @@ def test_the_store_listings_do_not_see_the_block(ds):
         func = ds["sub-01"]["func"]
         # The brainfilter listing sees the new file; the store's does not.
         assert "sub-01_task-rest_bold.json" in func.keys()
-        assert "sub-01_task-rest_bold.json" not in {
-            p.name for p in func.iterdir()
-        }
+        assert "sub-01_task-rest_bold.json" not in {p.name for p in func.iterdir()}
         assert not list(func.glob("*.json"))
         assert not _bold_json(ds).exists()
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"RepetitionTime": 2},
-    {"sub": "01"},
-    {"sub": "03", "RepetitionTime": 2},
-    {"participants": {"group": "patient"}},
-    {"suffix": "beh"},
-    {"ses": "9"},
-])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"RepetitionTime": 2},
+        {"sub": "01"},
+        {"sub": "03", "RepetitionTime": 2},
+        {"participants": {"group": "patient"}},
+        {"suffix": "beh"},
+        {"ses": "9"},
+    ],
+)
 def test_a_walk_in_a_block_keeps_what_select_keeps(ds, kwargs):
     with ds:
         _bold_json(ds).write({"RepetitionTime": 2})
@@ -220,7 +227,8 @@ def _block_listing(ds):
     """Every file of the block's view: the store's, and those it holds."""
     found = {p for p in ds.rglob("*") if p.is_file()}
     pending = [
-        "sub-01/func/sub-01_task-rest_bold.json", "task-rest_bold.json",
+        "sub-01/func/sub-01_task-rest_bold.json",
+        "task-rest_bold.json",
         "sub-03/beh/sub-03_task-x_beh.tsv",
         "sub-03/ses-9/func/sub-03_ses-9_task-rest_bold.json",
     ]
@@ -229,6 +237,7 @@ def _block_listing(ds):
 
 # -- async -----------------------------------------------------------------------
 
+
 @pytest.mark.anyio
 async def test_async_a_new_sidecar_in_a_block_decides_the_selection(ads):
     f = BidsFilter(RepetitionTime=2)
@@ -236,7 +245,8 @@ async def test_async_a_new_sidecar_in_a_block_decides_the_selection(ads):
         await _bold_json(ads).write({"RepetitionTime": 2})
         kept = _rel(await awalk(f, ads), ads)
         assert kept == [
-            f"{BOLD.format(s='01')}.json", f"{BOLD.format(s='01')}.nii.gz",
+            f"{BOLD.format(s='01')}.json",
+            f"{BOLD.format(s='01')}.nii.gz",
         ]
         assert _rel(await awalk(f, ads), ads) == kept
     assert _rel(await awalk(f, ads), ads) == kept
@@ -248,16 +258,16 @@ async def test_async_new_files_and_participants_in_a_block(ads):
     f = BidsFilter(participants={"group": "patient"})
     async with ads:
         await (ads / f"{beh}.tsv").write([{"response_time": 0.5}])
-        await (ads / "participants.tsv").write([
-            {"participant_id": "sub-03", "group": "patient"},
-        ])
+        await (ads / "participants.tsv").write(
+            [
+                {"participant_id": "sub-03", "group": "patient"},
+            ]
+        )
         assert _rel(await awalk(BidsFilter(sub="03"), ads), ads)[-1] == f"{beh}.tsv"
         assert _rel(await awalk(f, ads), ads)[-1] == f"{beh}.tsv"
         assert await ads.subjects() == ["01", "02", "03"]
         assert await ads.sessions() == []
-        assert BOLD.format(s="01") + ".nii.gz" not in _rel(
-            await awalk(f, ads), ads
-        )
+        assert BOLD.format(s="01") + ".nii.gz" not in _rel(await awalk(f, ads), ads)
 
 
 @pytest.mark.anyio
@@ -272,9 +282,14 @@ async def test_async_a_discarded_block_leaves_nothing(ads):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("kwargs", [
-    {"RepetitionTime": 2}, {"sub": "03"}, {"participants": {"group": "patient"}},
-])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"RepetitionTime": 2},
+        {"sub": "03"},
+        {"participants": {"group": "patient"}},
+    ],
+)
 async def test_async_awalk_in_a_block_is_the_committed_walk(ads, kwargs):
     f = BidsFilter(**kwargs)
     async with ads:

@@ -154,20 +154,32 @@ def test_recording_of_a_plain_file_is_itself():
 T1 = "sub-01/anat/sub-01_T1w.nii.gz"
 
 
-@pytest.mark.parametrize("meta", [
-    "T1w.json", "sub-01_T1w.json", "sub-01/sub-01_T1w.json",
-    "sub-01/anat/sub-01_T1w.json", "sub-01/anat/T1w.json",
-])
+@pytest.mark.parametrize(
+    "meta",
+    [
+        "T1w.json",
+        "sub-01_T1w.json",
+        "sub-01/sub-01_T1w.json",
+        "sub-01/anat/sub-01_T1w.json",
+        "sub-01/anat/T1w.json",
+    ],
+)
 def test_applies_to(meta):
     assert PureBidsPath(meta).applies_to(T1)
     assert PureBidsPath(meta).applies_to(PureBidsPath(T1))
 
 
-@pytest.mark.parametrize("meta", [
-    "sub-02_T1w.json", "sub-02/anat/sub-02_T1w.json", "T2w.json",
-    "sub-01/func/sub-01_T1w.json", "sub-01_acq-x_T1w.json",
-    "sub-01/anat/x/sub-01_T1w.json",
-])
+@pytest.mark.parametrize(
+    "meta",
+    [
+        "sub-02_T1w.json",
+        "sub-02/anat/sub-02_T1w.json",
+        "T2w.json",
+        "sub-01/func/sub-01_T1w.json",
+        "sub-01_acq-x_T1w.json",
+        "sub-01/anat/x/sub-01_T1w.json",
+    ],
+)
 def test_does_not_apply_to(meta):
     assert not PureBidsPath(meta).applies_to(T1)
 
@@ -190,10 +202,8 @@ ANCHORED = [
     ("/data/ds/task-rest_bold.json", "sidecar"),
     ("/data/ds/phenotype/moca.tsv", "table"),
     ("/data/ds/notes.txt", "other"),
-    ("/data/ds/derivatives/x/sub-01/anat/sub-01_desc-brain_mask.nii.gz",
-     "data"),
-    ("/data/ds/derivatives/a/derivatives/b/sub-01/anat/sub-01_T1w.json",
-     "sidecar"),
+    ("/data/ds/derivatives/x/sub-01/anat/sub-01_desc-brain_mask.nii.gz", "data"),
+    ("/data/ds/derivatives/a/derivatives/b/sub-01/anat/sub-01_T1w.json", "sidecar"),
     ("memory://ds/sub-01/anat/sub-01_T1w.nii.gz", "data"),
     ("memory://ds/participants.tsv", "table"),
     ("s3://bucket/ds/sub-01/dwi/sub-01_dwi.bval", "companion"),
@@ -207,8 +217,7 @@ def test_kind_guesses_the_root_of_anchored_paths(path, kind):
 
 
 def test_relative_paths_guess_no_root():
-    assert PureBidsPath("sourcedata/sub-01/anat/sub-01_T1w.nii.gz").kind \
-        == "other"
+    assert PureBidsPath("sourcedata/sub-01/anat/sub-01_T1w.nii.gz").kind == "other"
     assert PureBidsPath("ds/participants.tsv").kind == "other"
 
 

@@ -1,4 +1,5 @@
 """Rebuilding a path in another family (sync `BidsPath`, async `AsyncBidsPath`)."""
+
 from __future__ import annotations
 
 from typing import Any

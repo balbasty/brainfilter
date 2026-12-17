@@ -29,8 +29,12 @@ Later in the tutorial the helper is dropped, to look at the other files.
 
 ```pycon
 >>> def images(paths):
-...     print(*sorted(p.relative_to(ds).as_posix() for p in paths
-...                   if p.name.endswith(".nii.gz")), sep="\n")
+...     print(
+...         *sorted(
+...             p.relative_to(ds).as_posix() for p in paths if p.name.endswith(".nii.gz")
+...         ),
+...         sep="\n",
+...     )
 ```
 
 A listing also takes the filter for one call, as `filter=`:
@@ -55,7 +59,9 @@ label can be written with or without its `sub-` or `ses-` prefix.
 ```pycon
 >>> images(ds.with_filter(sub="01", datatype="anat", suffix="T2w").rglob("*"))
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
->>> images(ds.with_filter(sub=["sub-01", "sub-02"], datatype="anat", suffix="T2w").rglob("*"))
+>>> images(
+...     ds.with_filter(sub=["sub-01", "sub-02"], datatype="anat", suffix="T2w").rglob("*")
+... )
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
 ```
@@ -175,7 +181,9 @@ nothing else; it does not match `01`, and it certainly does not match `10`.
 
 ```pycon
 >>> import re
->>> images(ds.with_filter(sub=re.compile("0[12]"), datatype="anat", suffix="T2w").rglob("*"))
+>>> images(
+...     ds.with_filter(sub=re.compile("0[12]"), datatype="anat", suffix="T2w").rglob("*")
+... )
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
 >>> images(ds.with_filter(sub=re.compile("1"), datatype="anat", suffix="T2w").rglob("*"))
@@ -186,7 +194,9 @@ which finds the pattern anywhere in the label.
 
 ```pycon
 >>> from brainfilter import Regex
->>> images(ds.with_filter(sub=Regex("1", full=False), datatype="anat", suffix="T2w").rglob("*"))
+>>> images(
+...     ds.with_filter(sub=Regex("1", full=False), datatype="anat", suffix="T2w").rglob("*")
+... )
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
 sub-10/ses-1/anat/sub-10_ses-1_acq-fse_T2w.nii.gz
 sub-10/ses-2/anat/sub-10_ses-2_acq-fse_T2w.nii.gz
@@ -328,7 +338,9 @@ values take the same forms as for sidecars, and they are compared with the
 typed values of the table, so the ages below are numbers.
 
 ```pycon
->>> images(ds.with_filter(participants={"age": lambda age: age > 28}, suffix="T2w").rglob("*"))
+>>> images(
+...     ds.with_filter(participants={"age": lambda age: age > 28}, suffix="T2w").rglob("*")
+... )
 sub-01/ses-1/anat/sub-01_ses-1_acq-fse_T2w.nii.gz
 sub-02/ses-1/anat/sub-02_ses-1_acq-fse_T2w.nii.gz
 >>> images(ds.with_filter(participants={"sex": "F"}, suffix="T2w").rglob("*"))
@@ -421,7 +433,9 @@ holds, and it is listed once. Below, the top-level `task-rest_bold.json` has
 no subject, so neither side matches it.
 
 ```pycon
->>> files = ds.with_filter(BidsFilter(sub=1, task="rest") | BidsFilter(sub=2, task="rest")).rglob("*", type="file")
+>>> files = ds.with_filter(
+...     BidsFilter(sub=1, task="rest") | BidsFilter(sub=2, task="rest")
+... ).rglob("*", type="file")
 >>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 sub-01/ses-1/func/sub-01_ses-1_task-rest_bold.nii.gz
 sub-01/ses-1/func/sub-01_ses-1_task-rest_events.tsv
@@ -457,7 +471,12 @@ JSON files alone.
 >>> no_json = BidsFilter(sub=1, task="nback", exclude="*.json")
 >>> sorted(p.name for p in ds.with_filter(no_json).rglob("*", type="file"))
 ['sub-01_ses-1_task-nback_bold.nii.gz', 'sub-01_ses-1_task-nback_events.tsv']
->>> sorted(p.name for p in ds.with_filter(no_json | BidsFilter(sub=1, extension=".json", task="nback")).rglob("*", type="file"))
+>>> sorted(
+...     p.name
+...     for p in ds.with_filter(
+...         no_json | BidsFilter(sub=1, extension=".json", task="nback")
+...     ).rglob("*", type="file")
+... )
 ['sub-01_ses-1_task-nback_bold.json', 'sub-01_ses-1_task-nback_bold.nii.gz', 'sub-01_ses-1_task-nback_events.tsv']
 ```
 
@@ -475,7 +494,9 @@ default selection to the raw data. Hidden files and folders, such as
 other, and their files are matched on their names as any file is.
 
 ```pycon
->>> files = ds.with_filter(sub=1, include="derivatives/*", folders="derivatives").rglob("*", type="file")
+>>> files = ds.with_filter(sub=1, include="derivatives/*", folders="derivatives").rglob(
+...     "*", type="file"
+... )
 >>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 derivatives/fmriprep/sub-01/anat/sub-01_desc-preproc_T1w.nii.gz
 derivatives/fmriprep/sub-01/anat/sub-01_space-MNI152NLin2009cAsym_desc-preproc_T1w.nii.gz
@@ -528,7 +549,9 @@ only derivatives use, such as `space` and `desc`.
 
 ```pycon
 >>> fmriprep = ds["derivatives"]["fmriprep"]
->>> files = fmriprep.with_filter(sub=1, space="MNI152NLin2009cAsym", desc="preproc").rglob("*", type="file")
+>>> files = fmriprep.with_filter(sub=1, space="MNI152NLin2009cAsym", desc="preproc").rglob(
+...     "*", type="file"
+... )
 >>> print(*sorted(p.relative_to(fmriprep).as_posix() for p in files), sep="\n")
 sub-01/anat/sub-01_space-MNI152NLin2009cAsym_desc-preproc_T1w.nii.gz
 ```
@@ -574,7 +597,9 @@ sub-01/ses-1/func/sub-01_ses-1_task-nback_events.tsv
 sub-01/ses-1/func/sub-01_ses-1_task-rest_events.tsv
 sub-01/ses-1/sub-01_ses-1_scans.tsv
 sub-01/sub-01_sessions.tsv
->>> files = ds.with_filter(BidsFilter(sub=1, task="nback") | BidsFilter(kind="dataset")).rglob("*", type="file")
+>>> files = ds.with_filter(
+...     BidsFilter(sub=1, task="nback") | BidsFilter(kind="dataset")
+... ).rglob("*", type="file")
 >>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 README
 dataset_description.json
@@ -617,7 +642,9 @@ those alone: the sidecars and companions of the image, without the tables and
 the dataset's files.
 
 ```pycon
->>> files = ds.with_filter(nback, associated={"sidecar", "companion"}).rglob("*", type="file")
+>>> files = ds.with_filter(nback, associated={"sidecar", "companion"}).rglob(
+...     "*", type="file"
+... )
 >>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.json
 sub-01/ses-1/func/sub-01_ses-1_task-nback_bold.nii.gz
@@ -630,7 +657,9 @@ file, brings the `sessions.tsv` of its subject alone: the `scans.tsv` lists
 recordings, not their events.
 
 ```pycon
->>> files = ds.with_filter(sub=10, suffix="events", associated={"table"}).rglob("*", type="file")
+>>> files = ds.with_filter(sub=10, suffix="events", associated={"table"}).rglob(
+...     "*", type="file"
+... )
 >>> print(*sorted(p.relative_to(ds).as_posix() for p in files), sep="\n")
 sub-10/ses-1/func/sub-10_ses-1_task-nback_events.tsv
 sub-10/ses-1/func/sub-10_ses-1_task-rest_events.tsv
@@ -655,7 +684,12 @@ with its description and tables:
 
 ```pycon
 >>> sub01 = ds.with_filter(nback, associated=True).copy("ds-nback")
->>> print(*sorted(p.relative_to(sub01).as_posix() for p in BidsPath(sub01).rglob("*", type="file")), sep="\n")
+>>> print(
+...     *sorted(
+...         p.relative_to(sub01).as_posix() for p in BidsPath(sub01).rglob("*", type="file")
+...     ),
+...     sep="\n",
+... )
 README
 dataset_description.json
 participants.tsv

@@ -204,10 +204,12 @@ length raise `TypeError`); rows are added by writing the table. `sort()` and
 ```
 
 ```pycon
->>> (writer / "participants.tsv").write([
-...     {"participant_id": "sub-01", "group": "patient"},
-...     {"participant_id": "sub-02", "group": "patient"},
-... ])
+>>> (writer / "participants.tsv").write(
+...     [
+...         {"participant_id": "sub-01", "group": "patient"},
+...         {"participant_id": "sub-02", "group": "patient"},
+...     ]
+... )
 >>> with writer:
 ...     groups = writer["participants.tsv"]["group"]
 ...     groups[1] = "control"
@@ -279,7 +281,10 @@ is not there until the commit has written it.
 ...     t1w = writer / "sub-01" / "anat" / "sub-01_T1w.json"
 ...     t1w.write({"RepetitionTime": 2.3})
 ...     kept = writer.with_filter(RepetitionTime=2.3).rglob("*")
-...     print("sub-01/anat/sub-01_T1w.json" in [p.relative_to(writer).as_posix() for p in kept])
+...     print(
+...         "sub-01/anat/sub-01_T1w.json"
+...         in [p.relative_to(writer).as_posix() for p in kept]
+...     )
 ...     print(writer.subjects(), list(writer.glob("sub-01/anat/*")))
 True
 ['01'] []

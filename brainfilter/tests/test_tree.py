@@ -18,8 +18,8 @@ FILES = {
     # dataset level
     "T1w.json": {"Level": "root", "RootOnly": 1, "MagneticFieldStrength": 3},
     "task-rest_bold.json": {"Level": "root", "TaskName": "rest"},
-    "task-other_bold.json": {"TaskName": "other"},   # entity mismatch
-    "dwi.json": {"Level": "wrong-suffix"},            # suffix mismatch
+    "task-other_bold.json": {"TaskName": "other"},  # entity mismatch
+    "dwi.json": {"Level": "wrong-suffix"},  # suffix mismatch
     # subject level
     "sub-01/sub-01_T1w.json": {"Level": "subject", "SubjectOnly": 1},
     "sub-01/sub-02_T1w.json": {"Level": "other-subject"},
@@ -77,6 +77,7 @@ def ds(request):
 
 # -- tree navigation -----------------------------------------------------------
 
+
 def test_navigation(ds):
     anat = ds["sub-01"]["ses-1"]["anat"]
     assert isinstance(anat, BidsPath)
@@ -101,14 +102,15 @@ def test_missing_directory(ds):
         (ds / "nope").keys()
     # a directory that is not there holds no sidecar; the root's apply
     assert [s.name for s in (ds / "nope" / "sub-01_T1w.nii.gz").sidecars] == [
-        "T1w.json"]
+        "T1w.json"
+    ]
 
 
 def test_missing_child(ds):
     with pytest.raises(KeyError):
         ds["sub-03"]
     with pytest.raises(KeyError):
-        ds["sub-01/ses-1"]   # one level at a time
+        ds["sub-01/ses-1"]  # one level at a time
     assert ds.get("sub-03") is None
 
 
@@ -129,6 +131,7 @@ def test_read_only(ds):
 
 # -- contents ------------------------------------------------------------------
 
+
 def test_json_reads_as_mapping(ds):
     sidecar = ds["T1w.json"]
     assert isinstance(sidecar, T.BidsJSONFile)
@@ -148,15 +151,18 @@ def test_json_reads_as_mapping(ds):
 
 
 ROWS = [
-    {"participant_id": "sub-01", "age": 30.0, "sex": "F"},   # BIDS: number
+    {"participant_id": "sub-01", "age": 30.0, "sex": "F"},  # BIDS: number
     {"participant_id": "sub-02", "age": None, "sex": "M"},
 ]
 RAW_ROWS = [
     {"participant_id": "sub-01", "age": "30", "sex": "F"},
     {"participant_id": "sub-02", "age": "n/a", "sex": "M"},
 ]
-COLUMNS = {"participant_id": ["sub-01", "sub-02"], "age": [30.0, None],
-           "sex": ["F", "M"]}
+COLUMNS = {
+    "participant_id": ["sub-01", "sub-02"],
+    "age": [30.0, None],
+    "sex": ["F", "M"],
+}
 
 
 def test_tsv_loads_as_rows_and_columns(ds):
@@ -167,13 +173,16 @@ def test_tsv_loads_as_rows_and_columns(ds):
     assert table.as_list(raw=True) == list(table.rows(raw=True)) == RAW_ROWS
     assert table.as_dict() == table.columns() == COLUMNS
     assert list(table.as_dict()) == ["participant_id", "age", "sex"]
-    assert table.as_dict(raw=True)["age"] == table.columns(raw=True)["age"] == [
-        "30", "n/a"]
+    assert (
+        table.as_dict(raw=True)["age"]
+        == table.columns(raw=True)["age"]
+        == ["30", "n/a"]
+    )
 
 
 def test_tsv_is_a_mapping_of_columns(ds):
     table = ds["participants.tsv"]
-    assert table["age"] == [30.0, None]           # typed
+    assert table["age"] == [30.0, None]  # typed
     assert table.keys() == list(table) == ["participant_id", "age", "sex"]
     assert "sex" in table and "hand" not in table
     assert table.get("hand") is None and table.get("hand", []) == []
@@ -212,31 +221,33 @@ def test_pandas_not_imported_at_import():
     import sys
 
     code = "import brainfilter, sys; print('pandas' in sys.modules)"
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                         text=True, check=True)
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
     assert out.stdout.strip() == "False"
 
 
 # -- sidecar inheritance -------------------------------------------------------
+
 
 def test_sidecars_nearest_first(ds):
     sidecars = (ds / T1W).sidecars
     assert isinstance(sidecars, tuple)
     names = [s.name for s in sidecars]
     assert names == [
-        "sub-01_ses-1_acq-mp_T1w.json",   # datatype
-        "sub-01_ses-1_T1w.json",          # session
-        "sub-01_T1w.json",                # subject
-        "T1w.json",                       # dataset root
+        "sub-01_ses-1_acq-mp_T1w.json",  # datatype
+        "sub-01_ses-1_T1w.json",  # session
+        "sub-01_T1w.json",  # subject
+        "T1w.json",  # dataset root
     ]
 
 
 def test_sidecar_chainmap(ds):
     meta = (ds / T1W).sidecar
     assert isinstance(meta, ChainMap)
-    assert meta["Level"] == "datatype"        # nearest wins
-    assert meta["SubjectOnly"] == 1           # inherited from subject level
-    assert meta["RootOnly"] == 1              # inherited from the root
+    assert meta["Level"] == "datatype"  # nearest wins
+    assert meta["SubjectOnly"] == 1  # inherited from subject level
+    assert meta["RootOnly"] == 1  # inherited from the root
     assert meta.maps[-1] == FILES["T1w.json"]
     assert meta.sidecars == (ds / T1W).sidecars
     assert "TaskName" not in meta
@@ -247,10 +258,12 @@ def test_sidecar_as_dict(ds):
     flat = meta.as_dict()
     assert type(flat) is dict
     assert flat == {
-        "Level": "datatype", "SubjectOnly": 1, "RootOnly": 1,
+        "Level": "datatype",
+        "SubjectOnly": 1,
+        "RootOnly": 1,
         "MagneticFieldStrength": 3,
     }
-    flat["Level"] = "changed"                  # a copy
+    flat["Level"] = "changed"  # a copy
     assert meta["Level"] == "datatype"
     assert (ds / "sub-02/anat/sub-02_T2w.nii.gz").sidecar.as_dict() == {}
 
@@ -259,7 +272,7 @@ def test_metadata_entity_subset_and_suffix(ds):
     bold = ds / BOLD
     meta = bold.sidecar
     assert [s.name for s in bold.sidecars] == ["task-rest_bold.json"]
-    assert meta["TaskName"] == "rest"         # not task-other, not events.json
+    assert meta["TaskName"] == "rest"  # not task-other, not events.json
     # a companion file gets its own sidecar, not the data file's
     events = ds / "sub-01/ses-1/func/sub-01_ses-1_task-rest_events.tsv"
     assert events.sidecar["Level"] == "events"
@@ -272,7 +285,7 @@ def test_sidecar_of_table_and_unsuffixed(ds):
     assert ds["participants.tsv"].sidecar["age"] == {"Units": "year"}
     assert ds["dataset_description.json"].sidecar == ChainMap()
     assert ds["dataset_description.json"].sidecars == ()
-    assert ds.sidecars == ()                   # a directory has no suffix
+    assert ds.sidecars == ()  # a directory has no suffix
     # a sidecar is not its own sidecar
     sidecar = ds / "sub-01/sub-01_T1w.json"
     assert [s.name for s in sidecar.sidecars] == ["T1w.json"]
@@ -280,9 +293,8 @@ def test_sidecar_of_table_and_unsuffixed(ds):
 
 def test_root_is_not_an_argument(ds):
     with pytest.raises(TypeError):
-        (ds / T1W).sidecars(root=ds)          # a tuple, not a method
-    for gone in ("read", "read_dataframe", "read_metadata", "metadata",
-                 "edit"):
+        (ds / T1W).sidecars(root=ds)  # a tuple, not a method
+    for gone in ("read", "read_dataframe", "read_metadata", "metadata", "edit"):
         assert not hasattr(ds["participants.tsv"], gone)
         assert not hasattr(ds["T1w.json"], gone)
         assert not hasattr(ds / T1W, gone)
@@ -291,10 +303,10 @@ def test_root_is_not_an_argument(ds):
 # A directory with no dataset root above it: its own sidecars apply, and
 # not those above it.
 LOOSE = {
-    "T1w.json": {"Above": 1},                               # not inherited
+    "T1w.json": {"Above": 1},  # not inherited
     "loose/sub-01_T1w.json": {"Level": "own"},
     "loose/T1w.json": {"Level": "generic", "Generic": 1},
-    "loose/sub-02_T1w.json": {"Level": "other-subject"},   # entity mismatch
+    "loose/sub-02_T1w.json": {"Level": "other-subject"},  # entity mismatch
     "loose/sub-01_bold.json": {"Level": "wrong-suffix"},
     "loose/sub-01_T1w.nii.gz": b"nifti",
 }
@@ -328,7 +340,8 @@ def test_no_dataset_root_sidecar_write(tmp_path):
         data.sidecar["EchoTime"] = 0.03
     assert tx.written == [top / "loose/sub-01_T1w.json"]
     assert json.loads((top / "loose/sub-01_T1w.json").read_text()) == {
-        "Level": "own", "EchoTime": 0.03,
+        "Level": "own",
+        "EchoTime": 0.03,
     }
 
 
@@ -354,9 +367,7 @@ def test_no_dataset_root_lists_only_the_own_directory(memory_ds, monkeypatch):
     # The file's own directory is listed; each ancestor above it is only
     # asked whether it holds a dataset_description.json, once.
     assert [MemoryFileSystem._strip_protocol(c) for c in calls] == ["/top/loose"]
-    assert probed == [
-        str(d / "dataset_description.json") for d in data.parents[1:]
-    ]
+    assert probed == [str(d / "dataset_description.json") for d in data.parents[1:]]
 
 
 def test_each_directory_listed_once(memory_ds, monkeypatch):
@@ -371,7 +382,7 @@ def test_each_directory_listed_once(memory_ds, monkeypatch):
 
     monkeypatch.setattr(MemoryFileSystem, "ls", ls)
     (memory_ds / T1W).sidecars
-    assert len(calls) == len(set(calls)) == 4   # anat, ses-1, sub-01, ds
+    assert len(calls) == len(set(calls)) == 4  # anat, ses-1, sub-01, ds
 
 
 def test_applies_to_companions_flag():
@@ -382,6 +393,7 @@ def test_applies_to_companions_flag():
 
 
 # -- child names -------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("name", [".", "..", "", "a/b"])
 def test_dot_and_dot_dot_are_not_children(ds, name):
@@ -415,6 +427,7 @@ def test_dot_dot_is_not_covered_by_the_transaction(tmp_path):
 
 # -- sidecar read errors -----------------------------------------------------------
 
+
 def test_metadata_raises_the_nearest_unreadable_sidecar(ds):
     near = ds / "sub-01/ses-1/anat/sub-01_ses-1_acq-mp_T1w.json"
     near.with_mode("w").write_text("{near")
@@ -425,6 +438,7 @@ def test_metadata_raises_the_nearest_unreadable_sidecar(ds):
 
 
 # -- typed reads ------------------------------------------------------------------
+
 
 def _loose_table(top):
     top = top.with_mode("w")
@@ -439,7 +453,7 @@ def test_typed_read_finds_the_root_itself(tmp_path):
     top = BidsPath(str(tmp_path))
     table = _loose_table(top)
     # no dataset root: only the table's own directory describes it
-    assert table.as_list() == [{"code": 1}, {"code": 2}]      # inferred
+    assert table.as_list() == [{"code": 1}, {"code": 2}]  # inferred
     (top.with_mode("w") / "dataset_description.json").write_text("{}")
     assert table.as_list() == [{"code": "1"}, {"code": "2"}]  # described
     with top.with_mode("w"):

@@ -26,11 +26,12 @@ files where an image would be, which is all the examples need.
         path.write_text(text)
 
 
-    write("dataset_description.json",
-          json.dumps({"Name": "Demo", "BIDSVersion": "1.9.0"}))
+    write("dataset_description.json", json.dumps({"Name": "Demo", "BIDSVersion": "1.9.0"}))
     write("README", "An example dataset.")
-    write("participants.tsv",
-          "participant_id\tage\tsex\nsub-01\t30\tF\nsub-02\t41\tM\nsub-10\t25\tF\n")
+    write(
+        "participants.tsv",
+        "participant_id\tage\tsex\nsub-01\t30\tF\nsub-02\t41\tM\nsub-10\t25\tF\n",
+    )
     write("task-rest_bold.json", json.dumps({"RepetitionTime": 2.0}))
     write("T1w.json", json.dumps({"MagneticFieldStrength": 3}))
 
@@ -47,15 +48,17 @@ files where an image would be, which is all the examples need.
             write(f"{d}/anat/{stem}_acq-fse_T2w.nii.gz")
             for task in ("rest", "nback"):
                 write(f"{d}/func/{stem}_task-{task}_bold.nii.gz")
-                write(f"{d}/func/{stem}_task-{task}_events.tsv",
-                      "onset\tduration\n0\t1\n")
-            write(f"{d}/func/{stem}_task-nback_bold.json",
-                  json.dumps({"RepetitionTime": 1.5}))
+                write(f"{d}/func/{stem}_task-{task}_events.tsv", "onset\tduration\n0\t1\n")
+            write(
+                f"{d}/func/{stem}_task-nback_bold.json", json.dumps({"RepetitionTime": 1.5})
+            )
 
     write("derivatives/fmriprep/dataset_description.json", "{}")
     write("derivatives/fmriprep/sub-01/anat/sub-01_desc-preproc_T1w.nii.gz")
-    write("derivatives/fmriprep/sub-01/anat/"
-          "sub-01_space-MNI152NLin2009cAsym_desc-preproc_T1w.nii.gz")
+    write(
+        "derivatives/fmriprep/sub-01/anat/"
+        "sub-01_space-MNI152NLin2009cAsym_desc-preproc_T1w.nii.gz"
+    )
     write(".datalad/config")
     ```
 

@@ -1,4 +1,5 @@
 """A path's dataset, and the references between files: BIDS URIs, DatasetLinks."""
+
 from __future__ import annotations
 
 import json
@@ -34,9 +35,12 @@ def _populate(top, links=None, other_links=None):
         target.write_bytes(b"")
     seg = raw / "derivatives" / "seg"
     seg.mkdir(parents=True, exist_ok=True)
-    (seg / "dataset_description.json").write_text(_description(
-        DatasetType="derivative", DatasetLinks=links or {},
-    ))
+    (seg / "dataset_description.json").write_text(
+        _description(
+            DatasetType="derivative",
+            DatasetLinks=links or {},
+        )
+    )
     (seg / SEG).parent.mkdir(parents=True, exist_ok=True)
     (seg / SEG).write_bytes(b"")
     other = top / "other"
@@ -74,6 +78,7 @@ def top(request, tmp_path):
 
 # -- parsing --------------------------------------------------------------------
 
+
 def test_parse_bids_uri():
     assert parse_bids_uri("bids::sub-01/anat/x.nii.gz") == ("", "sub-01/anat/x.nii.gz")
     assert parse_bids_uri("bids:raw:sub-01/./anat//x") == ("raw", "sub-01/anat/x")
@@ -81,10 +86,16 @@ def test_parse_bids_uri():
     assert parse_bids_uri("https://example.org/x") is None
 
 
-@pytest.mark.parametrize("bad", [
-    "bids:sub-01/x", "bids::", "bids::/sub-01/x", "bids::../x",
-    "bids:raw:sub-01/../../x",
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "bids:sub-01/x",
+        "bids::",
+        "bids::/sub-01/x",
+        "bids::../x",
+        "bids:raw:sub-01/../../x",
+    ],
+)
 def test_parse_bids_uri_refuses(bad):
     with pytest.raises(ValueError, match="BIDS URI"):
         parse_bids_uri(bad)
@@ -92,13 +103,14 @@ def test_parse_bids_uri_refuses(bad):
 
 # -- dataset ------------------------------------------------------------------
 
+
 def test_dataset(top):
     raw, seg, other = _populate(top)
     assert (raw / T1W).dataset == raw
     assert (raw / BOLD).parent.dataset == raw
-    assert raw.dataset == raw                                   # itself
+    assert raw.dataset == raw  # itself
     assert (raw / "dataset_description.json").dataset == raw
-    assert (seg / SEG).dataset == seg                           # nearest
+    assert (seg / SEG).dataset == seg  # nearest
     assert (other / "x.txt").dataset == other
 
 
@@ -106,8 +118,9 @@ def test_dataset_of_a_pipeline_folder_without_description(top):
     raw, _, _ = _populate(top)
     bare = raw.with_mode("w") / "derivatives" / "bare"
     (bare / "sub-01").mkdir(parents=True)
-    assert (raw / "derivatives" / "bare" / "sub-01").dataset \
-        == raw / "derivatives" / "bare"
+    assert (
+        raw / "derivatives" / "bare" / "sub-01"
+    ).dataset == raw / "derivatives" / "bare"
 
 
 def test_no_dataset(loose):
@@ -132,6 +145,7 @@ def test_dataset_counts_a_description_written_in_a_block(loose):
 
 # -- locate -------------------------------------------------------------------
 
+
 def test_locate_a_bids_uri_in_its_own_dataset(top):
     raw, seg, _ = _populate(top)
     fmap = raw / FMAP
@@ -139,12 +153,18 @@ def test_locate_a_bids_uri_in_its_own_dataset(top):
     assert (seg / SEG).locate(f"bids::{SEG}") == seg / SEG
 
 
-@pytest.mark.parametrize("base,reference,expected", [
-    ("dataset", BOLD, BOLD),
-    ("subject", "ses-1/func/sub-01_ses-1_task-rest_bold.nii.gz", BOLD),
-    ("file", "sub-01_ses-1_phasediff.json",
-     "sub-01/ses-1/fmap/sub-01_ses-1_phasediff.json"),
-])
+@pytest.mark.parametrize(
+    "base,reference,expected",
+    [
+        ("dataset", BOLD, BOLD),
+        ("subject", "ses-1/func/sub-01_ses-1_task-rest_bold.nii.gz", BOLD),
+        (
+            "file",
+            "sub-01_ses-1_phasediff.json",
+            "sub-01/ses-1/fmap/sub-01_ses-1_phasediff.json",
+        ),
+    ],
+)
 def test_locate_a_legacy_path(top, base, reference, expected):
     raw, _, _ = _populate(top)
     assert (raw / FMAP).locate(reference, base=base) == raw / expected
@@ -166,15 +186,14 @@ def test_locate_through_a_relative_link(top):
 def test_locate_through_a_link_with_a_scheme(top, tmp_path):
     raw, _, _ = _populate(top)
     location = (
-        "memory://refs/raw" if top.startswith("memory://")
+        "memory://refs/raw"
+        if top.startswith("memory://")
         else (tmp_path / "refs" / "raw").as_uri()
     )
     _, seg, _ = _populate(top, links={"raw": location})
-    found = (seg / SEG).with_filter(BidsFilter(sub="01")).locate(
-        f"bids:raw:{T1W}"
-    )
+    found = (seg / SEG).with_filter(BidsFilter(sub="01")).locate(f"bids:raw:{T1W}")
     assert found == raw / T1W
-    assert found.filter is None          # another dataset: no filter
+    assert found.filter is None  # another dataset: no filter
 
 
 def test_locate_through_an_absolute_link(tmp_path):
@@ -215,6 +234,7 @@ def test_locate_reads_links_written_in_a_block(top):
 
 # -- as_bids_uri --------------------------------------------------------------
 
+
 def test_as_bids_uri(top):
     raw, seg, _ = _populate(top)
     assert (raw / T1W).as_bids_uri() == f"bids::{T1W}"
@@ -243,6 +263,7 @@ def test_as_bids_uri_refuses(top, loose):
 
 # -- async ----------------------------------------------------------------------
 
+
 @pytest.mark.anyio
 async def test_async_family(top):
     raw, seg, _ = _populate(top, links={"raw": "../.."})
@@ -252,8 +273,11 @@ async def test_async_family(top):
     uri = await (araw / T1W).as_bids_uri(relative_to=aseg)
     assert uri == f"bids:raw:{T1W}"
     assert await (aseg / SEG).locate(uri) == araw / T1W
-    assert await (araw / FMAP).locate(
-        "ses-1/func/sub-01_ses-1_task-rest_bold.nii.gz", base="subject"
-    ) == araw / BOLD
+    assert (
+        await (araw / FMAP).locate(
+            "ses-1/func/sub-01_ses-1_task-rest_bold.nii.gz", base="subject"
+        )
+        == araw / BOLD
+    )
     with pytest.raises(ValueError, match="do not name"):
         await (aseg / SEG).locate(f"bids:x:{T1W}")
