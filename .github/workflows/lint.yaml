@@ -40,9 +40,13 @@ jobs:
           python-version: ${{ inputs.python-version || '3.12' }}
       - name: Install ruff
         run: pip install ruff==0.16.9
-      # Rules and line length are configured in pyproject.toml
+      # Rules, line length and layout are configured in pyproject.toml
       - name: Ruff check
         run: ruff check --output-format=github .
+      # The code is formatted with `ruff format` (the same ruff version):
+      # run it, and commit what it changes
+      - name: Ruff format
+        run: ruff format --check --diff .
 
   spellcheck:
     runs-on: ubuntu-24.04

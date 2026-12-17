@@ -27,13 +27,17 @@ from brainfilter import BidsPath
 root = tempfile.mkdtemp()
 sync = BidsPath(root, mode="w")
 (sync / "dataset_description.json").write({"Name": "Demo", "BIDSVersion": "1.10.0"})
-(sync / "participants.tsv").write([
-    {"participant_id": "sub-01", "age": 30, "sex": "F"},
-    {"participant_id": "sub-02", "age": None, "sex": "M"},
-])
+(sync / "participants.tsv").write(
+    [
+        {"participant_id": "sub-01", "age": 30, "sex": "F"},
+        {"participant_id": "sub-02", "age": None, "sex": "M"},
+    ]
+)
 for sub in ("sub-01", "sub-02"):
     func = sync / sub / "func"
-    (func / f"{sub}_task-rest_bold.json").write({"RepetitionTime": 20.0, "TaskName": "rest"})
+    (func / f"{sub}_task-rest_bold.json").write(
+        {"RepetitionTime": 20.0, "TaskName": "rest"}
+    )
     (func / f"{sub}_task-rest_bold.nii.gz").touch()
 (sync / "task-rest_bold.json").write({"EchoTime": 0.03})
 ```
@@ -48,7 +52,7 @@ pass `mode="w"`, and the mode passes on to every path derived from it.
 from brainfilter import AsyncBidsPath
 
 ds = AsyncBidsPath(root, mode="w")
-ds.mode          # 'w'
+ds.mode  # 'w'
 ```
 
 Creating the path does no I/O. Nothing is read until you await something.
@@ -69,8 +73,8 @@ await func.keys()
 # ['sub-01_task-rest_bold.json', 'sub-01_task-rest_bold.nii.gz']
 
 bold = func / "sub-01_task-rest_bold.json"
-await bold.get("RepetitionTime")      # 20.0
-await bold.as_dict()                  # {'RepetitionTime': 20.0, 'TaskName': 'rest'}
+await bold.get("RepetitionTime")  # 20.0
+await bold.as_dict()  # {'RepetitionTime': 20.0, 'TaskName': 'rest'}
 ```
 
 Joining names with `/` is a lexical operation, so it needs no `await`, and it
@@ -92,8 +96,8 @@ A TSV file works the same way, and its rows arrive one at a time.
 
 ```python
 participants = ds / "participants.tsv"
-await participants.keys()             # ['participant_id', 'age', 'sex']
-await participants.get("age")         # [30.0, None]
+await participants.keys()  # ['participant_id', 'age', 'sex']
+await participants.get("age")  # [30.0, None]
 async for row in participants.rows():
     print(row)
 # {'participant_id': 'sub-01', 'age': 30.0, 'sex': 'F'}
@@ -114,8 +118,8 @@ await run.sidecars
 #  AsyncBidsSidecarFile('.../task-rest_bold.json', mode='w'))
 
 merged = await run.sidecar
-merged["RepetitionTime"]              # 20.0, from the nearest sidecar
-merged["EchoTime"]                    # 0.03, inherited from the task-level file
+merged["RepetitionTime"]  # 20.0, from the nearest sidecar
+merged["EchoTime"]  # 0.03, inherited from the task-level file
 merged.as_dict()
 # {'EchoTime': 0.03, 'RepetitionTime': 20.0, 'TaskName': 'rest'}
 ```
@@ -128,8 +132,8 @@ The other files that belong with a data file, its `companions` and its
 in the same way. This dataset has neither, so both are empty.
 
 ```python
-await run.companions                  # ()
-await run.fieldmaps                   # ()
+await run.companions  # ()
+await run.fieldmaps  # ()
 ```
 
 ## Writing
@@ -142,7 +146,7 @@ await bold.set("RepetitionTime", 2.0)
 await bold.delete("TaskName")
 await participants.set("handedness", ["R", "L"])
 await (ds / "sub-03" / "sub-03_T1w.json").write({"Level": "new"})
-await merged.set("FlipAngle", 90)     # to the nearest sidecar
+await merged.set("FlipAngle", 90)  # to the nearest sidecar
 ```
 
 Two writes to one file that overlap in time, from two tasks on the same event

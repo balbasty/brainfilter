@@ -11,7 +11,8 @@ from brainfilter.bidspath import AsyncBidsPath, BidsPath
 
 def pytest_configure(config):
     config.addinivalue_line(
-        "markers", "slow: a benchmark, skipped unless BRAINFILTER_BENCHMARK=1",
+        "markers",
+        "slow: a benchmark, skipped unless BRAINFILTER_BENCHMARK=1",
     )
 
 
@@ -34,10 +35,10 @@ def no_filtered_path_listed_inside(monkeypatch):
                 caller = sys._getframe(1).f_globals.get("__name__", "")
                 if caller.startswith(("bagof.", "brainfilter.filter")):
                     pytest.fail(
-                        f"{caller} listed the filtered path {self!r} "
-                        f"({real.__name__})"
+                        f"{caller} listed the filtered path {self!r} ({real.__name__})"
                     )
             return real(self, *args, **kwargs)
+
         return listing
 
     for cls in (FilteredMixin, AsyncFilteredMixin):
@@ -99,6 +100,7 @@ def fail_nth(monkeypatch):
                 if len(calls) == n:
                     raise PermissionError(13, "refused by the test")
                 return real(*args, **kwargs)
+
             return commit
 
         def awrap(real):
@@ -107,13 +109,12 @@ def fail_nth(monkeypatch):
                 if len(calls) == n:
                     raise PermissionError(13, "refused by the test")
                 return await real(*args, **kwargs)
+
             return commit
 
         monkeypatch.setattr(_staged, "_commit_local", wrap(_staged._commit_local))
         monkeypatch.setattr(_staged, "_commit_remote", wrap(_staged._commit_remote))
-        monkeypatch.setattr(
-            _staged, "_acommit_remote", awrap(_staged._acommit_remote)
-        )
+        monkeypatch.setattr(_staged, "_acommit_remote", awrap(_staged._acommit_remote))
         return calls
 
     return arm
@@ -219,8 +220,10 @@ URL = "memory://filtered"
 
 
 def write_files(root, files):
-    root = BidsPath(str(root), mode="w") if isinstance(root, str) else (
-        _in_family(root, BidsPath).with_mode("w")
+    root = (
+        BidsPath(str(root), mode="w")
+        if isinstance(root, str)
+        else (_in_family(root, BidsPath).with_mode("w"))
     )
     for rel, content in files.items():
         path = root / rel
@@ -248,7 +251,7 @@ def filtered_store():
     MemoryFileSystem.store.clear()
     MemoryFileSystem.pseudo_dirs[:] = [""]
     write_files(URL, DATASET)
-    write_files("memory://bare", BARE)     # no dataset_description.json
+    write_files("memory://bare", BARE)  # no dataset_description.json
     yield URL
     MemoryFileSystem.store.clear()
     MemoryFileSystem.pseudo_dirs[:] = [""]
@@ -276,12 +279,16 @@ def family(request, filtered_store):
 def run(value):
     """The result of a call, sync or async: a list for an iterator."""
     if hasattr(value, "__aiter__"):
+
         async def collect():
             return [item async for item in value]
+
         return _LOOP[-1].run_until_complete(collect())
     if inspect.isawaitable(value):
+
         async def wait():
             return await value
+
         return _LOOP[-1].run_until_complete(wait())
     if hasattr(value, "__next__"):
         return list(value)

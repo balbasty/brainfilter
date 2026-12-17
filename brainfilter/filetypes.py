@@ -47,6 +47,7 @@ classes add nothing but their type.
 The family roots are in `brainfilter.bidspath`; importing `brainfilter`
 imports this module, which registers its classes with their root.
 """
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

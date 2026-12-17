@@ -7,6 +7,7 @@ Needs fontTools; only run it to change the text or the font.
 
 Usage: python tools/artwork/outline_text.py [FONT.otf]
 """
+
 import sys
 from pathlib import Path
 
@@ -16,10 +17,13 @@ from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 
 HERE = Path(__file__).parent
-FONT = sys.argv[1] if len(sys.argv) > 1 else \
-    "/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf"
+FONT = (
+    sys.argv[1]
+    if len(sys.argv) > 1
+    else "/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf"
+)
 TEXTS = ("brainfilter",)
-TRACKING = -0.02                 # letter spacing, in em
+TRACKING = -0.02  # letter spacing, in em
 
 
 def outline(
@@ -44,6 +48,7 @@ if __name__ == "__main__":
     lines = []
     for text in TEXTS:
         d, advance, (x0, y0, x1, y1) = outline(font, text)
-        lines.append(f'{text}\t{font["head"].unitsPerEm}\t{advance}\t'
-                     f"{x0} {y0} {x1} {y1}\t{d}")
+        lines.append(
+            f"{text}\t{font['head'].unitsPerEm}\t{advance}\t{x0} {y0} {x1} {y1}\t{d}"
+        )
     (HERE / "wordmark.txt").write_text("\n".join(lines) + "\n")

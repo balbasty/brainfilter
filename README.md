@@ -32,16 +32,16 @@ or an `s3://` URL works the same way.
 ```python
 from brainfilter import BidsPath
 
-ds = BidsPath("memory://ds")                    # read-only by default
+ds = BidsPath("memory://ds")  # read-only by default
 t1w = ds["sub-01"]["anat"]["sub-01_T1w.nii.gz"]
-t1w.sidecar["RepetitionTime"]                   # merged sidecars, nearest first
-ds["participants.tsv"]["age"]                   # one typed column of a table
+t1w.sidecar["RepetitionTime"]  # merged sidecars, nearest first
+ds["participants.tsv"]["age"]  # one typed column of a table
 
 kept = ds.with_filter(sub=1, datatype="anat")  # the dataset, filtered
 [str(p.relative_to(ds)) for p in kept.rglob("*", type="file")]
 
-ds = ds.with_mode("w")                          # opt in to writing
-with ds:                                        # written together on exit
+ds = ds.with_mode("w")  # opt in to writing
+with ds:  # written together on exit
     ds["sub-01"]["anat"]["sub-01_T1w.json"]["RepetitionTime"] = 2.3
     ds["participants.tsv"]["handedness"] = ["R", "L"]
 ```

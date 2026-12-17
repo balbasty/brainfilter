@@ -47,9 +47,7 @@ func = w / "sub-01" / "func"
 func["sub-01_task-rest_bold.json"] = {"RepetitionTime": 2.5, "EchoTime": 0.03}
 (func / "sub-01_task-rest_bold.nii.gz").write_bytes(b"")
 (func / "sub-01_task-rest_events.tsv").write_text(
-    "onset\tduration\ttrial_type\tresponse_time\n"
-    "0.5\t1\tgo\t0.43\n"
-    "4\t1\tstop\tn/a\n"
+    "onset\tduration\ttrial_type\tresponse_time\n0.5\t1\tgo\t0.43\n4\t1\tstop\tn/a\n"
 )
 func["sub-01_task-rest_events.json"] = {
     "trial_type": {"Levels": {"go": "respond", "stop": "withhold"}}

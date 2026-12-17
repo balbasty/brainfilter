@@ -1,4 +1,5 @@
 """Typed TSV values: how a column is typed, and how a table is written back."""
+
 import json
 from datetime import date, datetime, time, timedelta, timezone
 
@@ -15,43 +16,106 @@ from brainfilter.bidspath import AsyncBidsPath, BidsPath
 # -- the column descriptions and the rows of the test table -------------------
 
 DESCRIPTIONS = {
-    "age": {"Format": "integer"},             # (a) beats the schema's number
+    "age": {"Format": "integer"},  # (a) beats the schema's number
     "weight": {"Format": "number"},
     "flag": {"Format": "boolean"},
     "grp": {"Format": "integer", "Levels": {"1": "one", "2": "two"}},
     "channels": {"Delimiter": ","},
     "counts": {"Format": "integer", "Delimiter": "|"},
     "when": {"Format": "date"},
-    "bad": {"Format": "integer"},             # does not parse: falls back
-    "notes": {"Description": "no Format"},    # (b)/(c) still apply
+    "bad": {"Format": "integer"},  # does not parse: falls back
+    "notes": {"Description": "no Format"},  # (b)/(c) still apply
 }
 
 HEADER = [
-    "participant_id", "age", "weight", "score", "code", "ratio", "flag",
-    "grp", "channels", "counts", "when", "onset", "trial_type", "bad",
+    "participant_id",
+    "age",
+    "weight",
+    "score",
+    "code",
+    "ratio",
+    "flag",
+    "grp",
+    "channels",
+    "counts",
+    "when",
+    "onset",
+    "trial_type",
+    "bad",
     "notes",
 ]
 LINES = [
-    ["sub-01", "30", "70.50", "1", "02", "0.5", "true", "1", "C3,C4", "1|2",
-     "2024-01-31", "1", "1", "1.5", "7"],
-    ["sub-02", "n/a", "1e2", "2", "10", "1.25", "false", "2", "n/a", "",
-     "n/a", "2.5", "2", "2", "8"],
+    [
+        "sub-01",
+        "30",
+        "70.50",
+        "1",
+        "02",
+        "0.5",
+        "true",
+        "1",
+        "C3,C4",
+        "1|2",
+        "2024-01-31",
+        "1",
+        "1",
+        "1.5",
+        "7",
+    ],
+    [
+        "sub-02",
+        "n/a",
+        "1e2",
+        "2",
+        "10",
+        "1.25",
+        "false",
+        "2",
+        "n/a",
+        "",
+        "n/a",
+        "2.5",
+        "2",
+        "2",
+        "8",
+    ],
 ]
 TEXT = "".join("\t".join(cells) + "\n" for cells in [HEADER, *LINES])
 
 TYPED = [
     {
-        "participant_id": "sub-01", "age": 30, "weight": 70.5, "score": 1,
-        "code": "02", "ratio": 0.5, "flag": True, "grp": "1",
-        "channels": ["C3", "C4"], "counts": [1, 2],
-        "when": date(2024, 1, 31), "onset": 1.0, "trial_type": "1",
-        "bad": "1.5", "notes": 7,
+        "participant_id": "sub-01",
+        "age": 30,
+        "weight": 70.5,
+        "score": 1,
+        "code": "02",
+        "ratio": 0.5,
+        "flag": True,
+        "grp": "1",
+        "channels": ["C3", "C4"],
+        "counts": [1, 2],
+        "when": date(2024, 1, 31),
+        "onset": 1.0,
+        "trial_type": "1",
+        "bad": "1.5",
+        "notes": 7,
     },
     {
-        "participant_id": "sub-02", "age": None, "weight": 100.0, "score": 2,
-        "code": "10", "ratio": 1.25, "flag": False, "grp": "2",
-        "channels": None, "counts": [], "when": None, "onset": 2.5,
-        "trial_type": "2", "bad": "2", "notes": 8,
+        "participant_id": "sub-02",
+        "age": None,
+        "weight": 100.0,
+        "score": 2,
+        "code": "10",
+        "ratio": 1.25,
+        "flag": False,
+        "grp": "2",
+        "channels": None,
+        "counts": [],
+        "when": None,
+        "onset": 2.5,
+        "trial_type": "2",
+        "bad": "2",
+        "notes": 8,
     },
 ]
 
@@ -97,6 +161,7 @@ def column(texts, descriptions=None, name="col"):
 
 # -- precedence -----------------------------------------------------------------
 
+
 def test_typed_read(ds):
     table = ds["participants.tsv"]
     rows = table.as_list()
@@ -122,10 +187,11 @@ def test_standard_columns_come_second():
     assert STANDARD_COLUMNS["age"] == "number"
     assert STANDARD_COLUMNS["participant_id"] == "string"
     assert column(["1", "2.5"], name="onset") == [1.0, 2.5]
-    assert column(["1", "2"], name="trial_type") == ["1", "2"]   # not inferred
+    assert column(["1", "2"], name="trial_type") == ["1", "2"]  # not inferred
     assert column(["true", "false"], name="short_channel") == [True, False]
     assert column(["2024-01-31T10:00:00", "n/a"], name="acq_time") == [
-        datetime(2024, 1, 31, 10), None,
+        datetime(2024, 1, 31, 10),
+        None,
     ]
 
 
@@ -141,27 +207,31 @@ def test_a_declared_type_that_does_not_parse_falls_back():
 
 # -- lossless inference -----------------------------------------------------------
 
-@pytest.mark.parametrize("texts, values", [
-    (["1", "-2", "30"], [1, -2, 30]),
-    (["0.5", "-1.25", "1e-05"], [0.5, -1.25, 1e-05]),
-    (["123456789012345678901234567890"], [123456789012345678901234567890]),
-    (["1", "n/a"], [1, None]),
-    # not written back the same way: kept as text
-    (["02", "10"], ["02", "10"]),            # leading zero
-    (["+3", "4"], ["+3", "4"]),
-    (["-0", "1"], ["-0", "1"]),
-    (["1e3", "1.5"], ["1e3", "1.5"]),        # scientific notation
-    (["1.50", "2.5"], ["1.50", "2.5"]),      # trailing zero
-    (["3", "1.5"], ["3", "1.5"]),            # mixed int and float
-    (["1", "x"], ["1", "x"]),                # mixed number and text
-    (["1_000"], ["1_000"]),
-    (["nan", "inf"], ["nan", "inf"]),
-    (["", "1"], ["", "1"]),
-    # never guessed
-    (["true", "false"], ["true", "false"]),
-    (["2024-01-31"], ["2024-01-31"]),
-    (["n/a", "n/a"], [None, None]),
-])
+
+@pytest.mark.parametrize(
+    "texts, values",
+    [
+        (["1", "-2", "30"], [1, -2, 30]),
+        (["0.5", "-1.25", "1e-05"], [0.5, -1.25, 1e-05]),
+        (["123456789012345678901234567890"], [123456789012345678901234567890]),
+        (["1", "n/a"], [1, None]),
+        # not written back the same way: kept as text
+        (["02", "10"], ["02", "10"]),  # leading zero
+        (["+3", "4"], ["+3", "4"]),
+        (["-0", "1"], ["-0", "1"]),
+        (["1e3", "1.5"], ["1e3", "1.5"]),  # scientific notation
+        (["1.50", "2.5"], ["1.50", "2.5"]),  # trailing zero
+        (["3", "1.5"], ["3", "1.5"]),  # mixed int and float
+        (["1", "x"], ["1", "x"]),  # mixed number and text
+        (["1_000"], ["1_000"]),
+        (["nan", "inf"], ["nan", "inf"]),
+        (["", "1"], ["", "1"]),
+        # never guessed
+        (["true", "false"], ["true", "false"]),
+        (["2024-01-31"], ["2024-01-31"]),
+        (["n/a", "n/a"], [None, None]),
+    ],
+)
 def test_inference(texts, values):
     got = column(texts)
     assert got == values
@@ -169,6 +239,7 @@ def test_inference(texts, values):
 
 
 # -- Levels, Delimiter, n/a, dates ---------------------------------------------
+
 
 def test_levels_keep_their_keys():
     levels = {"Levels": {"1": "a", "02": "b"}}
@@ -195,17 +266,25 @@ def test_dates_and_times():
 
     assert column(["2024-01-31"], fmt("date")) == [date(2024, 1, 31)]
     assert column(["10:20:30", "10:20:30.5"], fmt("time")) == [
-        time(10, 20, 30), time(10, 20, 30, 500000),
+        time(10, 20, 30),
+        time(10, 20, 30, 500000),
     ]
     assert column(
-        ["2024-01-31T10:00:00", "2024-01-31T10:00:00Z",
-         "2024-01-31T10:00:00.25-05:30"],
+        ["2024-01-31T10:00:00", "2024-01-31T10:00:00Z", "2024-01-31T10:00:00.25-05:30"],
         fmt("datetime"),
     ) == [
         datetime(2024, 1, 31, 10),
         datetime(2024, 1, 31, 10, tzinfo=timezone.utc),
-        datetime(2024, 1, 31, 10, 0, 0, 250000,
-                 tzinfo=timezone(-timedelta(hours=5, minutes=30))),
+        datetime(
+            2024,
+            1,
+            31,
+            10,
+            0,
+            0,
+            250000,
+            tzinfo=timezone(-timedelta(hours=5, minutes=30)),
+        ),
     ]
     # not unambiguous ISO 8601: the whole column stays text
     for texts, name in [
@@ -231,6 +310,7 @@ def test_raw_read(ds):
 
 # -- writing back ------------------------------------------------------------------
 
+
 def test_unchanged_table_is_not_written(ds):
     with ds.transaction() as tx:
         assert ds["participants.tsv"].as_list() == TYPED
@@ -247,23 +327,31 @@ def test_edit_one_cell_keeps_the_others(ds):
     lines = [cells[:] for cells in LINES]
     lines[1][HEADER.index("weight")] = "101.0"
     want = "".join("\t".join(c) + "\n" for c in [HEADER, *lines])
-    assert table.read_text() == want   # `70.50`, `1e2`, `n/a`, `` kept
-    table["weight"] = [70.5, 102.0]    # the same, written at once
+    assert table.read_text() == want  # `70.50`, `1e2`, `n/a`, `` kept
+    table["weight"] = [70.5, 102.0]  # the same, written at once
     assert table.read_text() == want.replace("101.0", "102.0")
 
 
 def test_changed_and_new_cells_are_formatted(ds):
     table = ds["participants.tsv"]
     rows = table.as_list()
-    rows[0]["channels"].append("Cz")          # a list changed
-    rows[0]["weight"] = 70.5                  # equal value: text kept
-    rows[0]["age"] = 30.0                     # equal, another type
+    rows[0]["channels"].append("Cz")  # a list changed
+    rows[0]["weight"] = 70.5  # equal value: text kept
+    rows[0]["age"] = 30.0  # equal, another type
     rows[0]["flag"] = False
-    rows.append({
-        "participant_id": "sub-03", "age": 41, "weight": 1e-7,
-        "flag": True, "channels": ["C3"], "counts": [3, None],
-        "when": date(2025, 2, 1), "onset": 0.1, "notes": "x y",
-    })
+    rows.append(
+        {
+            "participant_id": "sub-03",
+            "age": 41,
+            "weight": 1e-7,
+            "flag": True,
+            "channels": ["C3"],
+            "counts": [3, None],
+            "when": date(2025, 2, 1),
+            "onset": 0.1,
+            "notes": "x y",
+        }
+    )
     table.write(rows)
     out = table.as_list(raw=True)
     assert out[0]["channels"] == "C3,C4,Cz"
@@ -272,11 +360,21 @@ def test_changed_and_new_cells_are_formatted(ds):
     assert out[0]["flag"] == "false"
     assert out[1] == dict(zip(HEADER, LINES[1]))
     assert out[2] == {
-        "participant_id": "sub-03", "age": "41", "weight": "1e-07",
-        "score": "n/a", "code": "n/a", "ratio": "n/a", "flag": "true",
-        "grp": "n/a", "channels": "C3", "counts": "3|n/a",
-        "when": "2025-02-01", "onset": "0.1", "trial_type": "n/a",
-        "bad": "n/a", "notes": "x y",
+        "participant_id": "sub-03",
+        "age": "41",
+        "weight": "1e-07",
+        "score": "n/a",
+        "code": "n/a",
+        "ratio": "n/a",
+        "flag": "true",
+        "grp": "n/a",
+        "channels": "C3",
+        "counts": "3|n/a",
+        "when": "2025-02-01",
+        "onset": "0.1",
+        "trial_type": "n/a",
+        "bad": "n/a",
+        "notes": "x y",
     }
 
 
@@ -287,7 +385,7 @@ def test_list_without_delimiter_is_refused(ds):
     with pytest.raises(TypeError, match="no Delimiter"):
         with ds:
             table["notes"] = [[1, 2], 8]
-    assert table.read_text() == TEXT   # nothing written
+    assert table.read_text() == TEXT  # nothing written
 
 
 def test_copied_table_keeps_the_text():
@@ -299,11 +397,14 @@ def test_copied_table_keeps_the_text():
     )
 
 
-@pytest.mark.parametrize("copy", [
-    lambda rows: rows[::-1],                     # the rows, reordered
-    lambda rows: [dict(r) for r in rows[::-1]],  # copies of them
-    lambda rows: Table(rows)[::-1],              # rows of another table
-])
+@pytest.mark.parametrize(
+    "copy",
+    [
+        lambda rows: rows[::-1],  # the rows, reordered
+        lambda rows: [dict(r) for r in rows[::-1]],  # copies of them
+        lambda rows: Table(rows)[::-1],  # rows of another table
+    ],
+)
 @pytest.mark.parametrize("in_transaction", [False, True])
 def test_rewritten_table_keeps_the_text(ds, copy, in_transaction):
     table = ds["participants.tsv"]
@@ -342,16 +443,15 @@ def test_rewritten_lists_keep_their_text():
     assert origin[0]["v"] == [1.5, 2.0]
     copies = [dict(r, v=list(r["v"])) for r in origin]
     assert dump_tsv(Table(copies, _origin=origin)) == text
-    copies[0]["v"].append(5.0)                   # changed: formatted
-    assert dump_tsv(Table(copies, _origin=origin)).splitlines()[1] == (
-        "a\t1.5,2.0,5.0"
-    )
+    copies[0]["v"].append(5.0)  # changed: formatted
+    assert dump_tsv(Table(copies, _origin=origin)).splitlines()[1] == ("a\t1.5,2.0,5.0")
 
 
 def test_new_table_lists_use_the_sidecar_delimiter(ds):
     with ds:
-        ds["participants.tsv"].write([{"participant_id": "sub-9",
-                                       "channels": ["a", "b"]}])
+        ds["participants.tsv"].write(
+            [{"participant_id": "sub-9", "channels": ["a", "b"]}]
+        )
     assert ds["participants.tsv"].read_text() == (
         "participant_id\tchannels\nsub-9\ta,b\n"
     )
@@ -363,7 +463,7 @@ def test_raw_read_in_a_transaction_is_a_copy(ds):
         table["score"] = [5, 2]
         raw = table.as_list(raw=True)
         assert raw[0]["score"] == "5" and raw[0]["weight"] == "70.50"
-        raw[0]["score"] = "6"                    # not an edit
+        raw[0]["score"] = "6"  # not an edit
         table.as_dict(raw=True)["score"][0] = "6"
         assert table.as_dict(raw=True)["score"] == ["5", "2"]
         assert table.keys() == HEADER
@@ -373,16 +473,16 @@ def test_raw_read_in_a_transaction_is_a_copy(ds):
 
 # -- pandas ------------------------------------------------------------------------
 
+
 def test_dataframe_dtypes(ds):
     pytest.importorskip("pandas")
     df = ds["participants.tsv"].as_dataframe()
     dtypes = {name: str(dtype) for name, dtype in df.dtypes.items()}
-    assert dtypes["age"] == "Int64"            # integer, with a missing value
+    assert dtypes["age"] == "Int64"  # integer, with a missing value
     assert dtypes["score"] == "int64"
     assert dtypes["weight"] == dtypes["onset"] == "float64"
     assert dtypes["flag"] == "bool"
-    for name in ("participant_id", "code", "grp", "trial_type", "channels",
-                 "when"):
+    for name in ("participant_id", "code", "grp", "trial_type", "channels", "when"):
         assert dtypes[name] in ("object", "str"), name
     assert df["code"].tolist() == ["02", "10"]
     assert df["channels"][0] == ["C3", "C4"]
@@ -404,6 +504,7 @@ def test_dataframe_datetime():
 
 
 # -- async -------------------------------------------------------------------------
+
 
 @pytest.fixture
 def async_ds(local_ds):
@@ -487,12 +588,13 @@ def test_tab_or_line_break_is_refused(ds, value):
             table["notes"] = [value, 8]
     with pytest.raises(ValueError, match="tab or a line break"):
         table["notes"] = [value, 8]
-    assert table.read_text() == TEXT   # nothing written
+    assert table.read_text() == TEXT  # nothing written
     with pytest.raises(ValueError, match="column name"):
         dump_tsv(Table([{value: 1}]))
 
 
 # -- NaN and infinity --------------------------------------------------------------
+
 
 def test_nan_is_written_as_na():
     nan = float("nan")
@@ -515,20 +617,19 @@ def test_nan_from_a_dataframe(ds):
     with ds.transaction():
         table.write(rows)
     # 70.5 was read from `70.50`: its text is kept
-    assert table.read_text() == (
-        "participant_id\tweight\nsub-01\t70.50\nsub-02\tn/a\n"
-    )
+    assert table.read_text() == ("participant_id\tweight\nsub-01\t70.50\nsub-02\tn/a\n")
     assert table.as_list()[1]["weight"] is None
-    table["weight"] = frame["weight"].tolist()       # a column of a frame
+    table["weight"] = frame["weight"].tolist()  # a column of a frame
     assert table["weight"] == [70.5, 100.0]
 
 
 # -- the sidecar's Delimiters, for new columns and new tables ----------------------
 
+
 def _with_tags(ds):
-    ds["participants.json"].write_text(json.dumps(
-        {**DESCRIPTIONS, "tags": {"Delimiter": ","}}
-    ))
+    ds["participants.json"].write_text(
+        json.dumps({**DESCRIPTIONS, "tags": {"Delimiter": ","}})
+    )
     (ds / "sessions.json").write_text(json.dumps({"tags": {"Delimiter": "|"}}))
 
 
@@ -550,12 +651,13 @@ def test_new_table_uses_the_sidecar_delimiter(ds):
         new["tags"] = [["c", "d"]]
     assert new.read_text() == "session_id\ttags\nses-2\tc|d\n"
     other = ds / "sub-02" / "sub-02_sessions.tsv"
-    other["session_id"] = ["ses-1"]            # a new table, by column
+    other["session_id"] = ["ses-1"]  # a new table, by column
     other["tags"] = [["e", "f"]]
     assert other.read_text() == "session_id\ttags\nses-1\te|f\n"
 
 
 # -- a byte-order mark -------------------------------------------------------------
+
 
 def test_byte_order_mark_is_skipped(ds):
     table, sidecar = ds / "bom.tsv", ds / "bom.json"

@@ -1,4 +1,5 @@
 """Read/write mode: inherited by derived paths, and guarding the writes."""
+
 import copy
 import inspect
 import pickle
@@ -18,6 +19,7 @@ READ_ONLY = r"read-only; get a writable path with path\.with_mode\('w'\)"
 
 # -- the mode ----------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("cls", FAMILIES)
 def test_read_only_by_default(cls):
     assert cls("ds").mode == "r"
@@ -29,8 +31,8 @@ def test_read_only_by_default(cls):
 def test_with_mode(cls):
     p = cls("ds/sub-01/anat/sub-01_T1w.json")
     w = p.with_mode("w")
-    assert w.mode == "w" and p.mode == "r"         # a new path
-    assert type(w) is type(p) and w == p           # the same place and class
+    assert w.mode == "w" and p.mode == "r"  # a new path
+    assert type(w) is type(p) and w == p  # the same place and class
     assert w.with_mode("r").mode == "r"
     with pytest.raises(ValueError, match="mode='r'.*mode='w'"):
         p.with_mode("rw")
@@ -62,7 +64,7 @@ def test_mode_is_not_identity():
 def test_a_path_built_from_another_keeps_its_mode(source, target):
     assert target(source("ds", mode="w")).mode == "w"
     assert target(source("ds")).mode == "r"
-    assert target(source("ds", mode="w"), mode="r").mode == "r"   # unless asked
+    assert target(source("ds", mode="w"), mode="r").mode == "r"  # unless asked
     assert target(source("ds"), mode="w").mode == "w"
 
 
@@ -81,6 +83,7 @@ def test_a_remote_pure_path_keeps_its_mode():
 
 
 # -- derived paths -----------------------------------------------------------------
+
 
 def _derived(p):
     """Every lexical way to derive a path from a BIDS file path."""
@@ -125,11 +128,16 @@ def local_ds(tmp_path):
 def test_listed_paths_inherit_the_mode(local_ds, mode):
     ds = local_ds.with_mode(mode)
     listed = [
-        *ds.iterdir(), *ds.glob("*.json"), *ds.rglob("*.tsv"),
+        *ds.iterdir(),
+        *ds.glob("*.json"),
+        *ds.rglob("*.tsv"),
         *(dirpath for dirpath, _, _ in ds.walk()),
-        *ds.values(), ds["sub-01"], ds.get("sub-01"),
+        *ds.values(),
+        ds["sub-01"],
+        ds.get("sub-01"),
         *(child for _, child in ds.items()),
-        *(ds / T1W).sidecars, *(ds / T1W).sidecar.sidecars,
+        *(ds / T1W).sidecars,
+        *(ds / T1W).sidecar.sidecars,
         *(ds / T1W).sidecar.parents.sidecars,
     ]
     assert len(listed) > 20
@@ -177,9 +185,11 @@ async def test_native_async_listing_inherits_the_mode(async_memory):
 def test_filter_walk_keeps_the_mode(tmp_path, mode):
     _make(BidsPath(str(tmp_path)), LISTING)
     f = BidsFilter(sub="01")
-    for root in (BidsPath(str(tmp_path), mode=mode),
-                 PureBidsPath(str(tmp_path), mode=mode),
-                 AsyncBidsPath(str(tmp_path), mode=mode)):
+    for root in (
+        BidsPath(str(tmp_path), mode=mode),
+        PureBidsPath(str(tmp_path), mode=mode),
+        AsyncBidsPath(str(tmp_path), mode=mode),
+    ):
         kept = walk(f, root)
         assert kept and {p.mode for p in kept} == {mode}
         assert all(isinstance(p, BidsPath) for p in kept)
@@ -191,15 +201,18 @@ def test_filter_walk_keeps_the_mode(tmp_path, mode):
 async def test_filter_awalk_keeps_the_mode(tmp_path, mode):
     _make(BidsPath(str(tmp_path)), LISTING)
     f = BidsFilter(sub="01")
-    for root in (AsyncBidsPath(str(tmp_path), mode=mode),
-                 PureBidsPath(str(tmp_path), mode=mode),
-                 BidsPath(str(tmp_path), mode=mode)):
+    for root in (
+        AsyncBidsPath(str(tmp_path), mode=mode),
+        PureBidsPath(str(tmp_path), mode=mode),
+        BidsPath(str(tmp_path), mode=mode),
+    ):
         kept = await awalk(f, root)
         assert kept and {p.mode for p in kept} == {mode}
         assert all(isinstance(p, AsyncBidsPath) for p in kept)
 
 
 # -- guarded members: sync ---------------------------------------------------------
+
 
 @pytest.fixture
 def tree(tmp_path):
@@ -246,8 +259,7 @@ def test_read_only_refuses_the_mutating_members(tree, name):
         SYNC_REFUSED[name](ro)
     message = str(info.value)
     assert "cannot " in message
-    for internal in (" _mode", "._mode", "guard", "require", "super",
-                     "brainfilter."):
+    for internal in (" _mode", "._mode", "guard", "require", "super", "brainfilter."):
         assert internal not in message
     assert sorted(str(p) for p in ro.rglob("*")) == before
     assert (ro / "T1w.json").read_text() == "{}"
@@ -304,12 +316,12 @@ def test_copy_and_move_onto_a_read_only_path(tree):
 
 def test_copy_from_a_read_only_path(tree):
     root, ro = tree
-    copied = (ro / "T1w.json").copy(root / "T2w.json")    # the source is read
+    copied = (ro / "T1w.json").copy(root / "T2w.json")  # the source is read
     assert (root / "T2w.json").read_text() == "{}"
     assert copied == root / "T2w.json"
     (ro / "sub-01").copy_into(root / "sub-01" / ".." / "copies")
     assert (root / "copies" / "sub-01" / "sub-01_T1w.json").exists()
-    (ro / "T1w.json").copy(str(root / "T3w.json"))        # a string target
+    (ro / "T1w.json").copy(str(root / "T3w.json"))  # a string target
     assert (root / "T3w.json").exists()
 
 
@@ -350,9 +362,11 @@ def test_wrapped_bypasses_the_mode(tree):
 def test_signatures_are_kept():
     for name in ("write_text", "open", "mkdir", "move", "staged"):
         assert inspect.signature(getattr(BidsPath, name)) == inspect.signature(
-            getattr(Path, name))
+            getattr(Path, name)
+        )
         assert inspect.signature(getattr(AsyncBidsPath, name)) == (
-            inspect.signature(getattr(AsyncPath, name)))
+            inspect.signature(getattr(AsyncPath, name))
+        )
         assert getattr(BidsPath, name).__doc__ == getattr(Path, name).__doc__
     # the copies take bagof-paths' parameters, and `filter=` (#89)
     for ours, theirs in ((BidsPath, Path), (AsyncBidsPath, AsyncPath)):
@@ -367,7 +381,7 @@ def test_signatures_are_kept():
 def test_a_bad_call_raises_its_own_error(tree):
     _, ro = tree
     with pytest.raises(TypeError):
-        (ro / "T1w.json").copy()          # no target: the member's own error
+        (ro / "T1w.json").copy()  # no target: the member's own error
     with pytest.raises(TypeError):
         (ro / "T1w.json").open("r", 1, None, None, None, None, None)
 
@@ -398,8 +412,7 @@ ASYNC_REFUSED = {
     "move": lambda p: (p / "T1w.json").move(str(p / "T2w.json")),
     "move_into": lambda p: (p / "T1w.json").move_into(str(p / "sub-01")),
     "copy onto": lambda p: (p.with_mode("w") / "T1w.json").copy(p / "T2w.json"),
-    "copy_into onto": lambda p: (p.with_mode("w") / "T1w.json").copy_into(
-        p / "sub-01"),
+    "copy_into onto": lambda p: (p.with_mode("w") / "T1w.json").copy_into(p / "sub-01"),
     "move onto": lambda p: (p.with_mode("w") / "T1w.json").move(p / "T2w.json"),
 }
 
@@ -420,7 +433,7 @@ async def test_async_staged_is_refused(tree):
     root, _ = tree
     ro = AsyncBidsPath(str(root))
     with pytest.raises(ReadOnlyError, match="stage"):
-        ro.staged()                       # a plain method: refused at once
+        ro.staged()  # a plain method: refused at once
 
 
 @pytest.mark.anyio
@@ -471,7 +484,7 @@ def test_rebuilt_without_storage_options(monkeypatch):
 
     root = AsyncBidsPath("memory://ds", mode="w")
     monkeypatch.setattr(AsyncPath, "storage_options", property(refuse))
-    rebuilt = in_family(root, BidsPath)       # a driver with no options
+    rebuilt = in_family(root, BidsPath)  # a driver with no options
     assert isinstance(rebuilt, BidsPath) and rebuilt.mode == "w"
     assert str(rebuilt) == str(root)
 

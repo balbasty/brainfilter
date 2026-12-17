@@ -10,6 +10,7 @@ built by `README_DATASET` below (the one setup the examples need) and holds
 only what they read. The full guide lives on the documentation site; the
 list of operations a read-only path refuses is checked on its modes page.
 """
+
 from __future__ import annotations
 
 import ast
@@ -87,7 +88,9 @@ def test_the_readme_runs_top_to_bottom(readme_dataset):
     namespace: dict = {"__name__": "readme"}
     for number, block in enumerate(_blocks(_readme()), 1):
         code = compile(
-            block, f"<README block {number}>", "exec",
+            block,
+            f"<README block {number}>",
+            "exec",
             flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT,
         )
         if code.co_flags & inspect.CO_COROUTINE:
@@ -96,9 +99,7 @@ def test_the_readme_runs_top_to_bottom(readme_dataset):
             exec(code, namespace)
     # What the writes left, read past the README's own paths.
     ds = readme_dataset
-    sidecar = json.loads(
-        (ds / "sub-01" / "anat" / "sub-01_T1w.json").read_text()
-    )
+    sidecar = json.loads((ds / "sub-01" / "anat" / "sub-01_T1w.json").read_text())
     assert sidecar == {"EchoTime": 0.002, "RepetitionTime": 2.3}
     assert ds["participants.tsv"]["handedness"] == ["R", "L"]
 

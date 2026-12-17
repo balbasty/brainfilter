@@ -1,4 +1,5 @@
 """How often the sidecar search lists a directory, across reads and blocks."""
+
 import json
 import pickle
 
@@ -26,9 +27,7 @@ def ds(listed_dirs):
     for rel, content in FILES.items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(content) if isinstance(content, dict) else content
-        )
+        path.write_text(json.dumps(content) if isinstance(content, dict) else content)
     listed_dirs.clear()
     yield root
     MemoryFileSystem.store.clear()
@@ -83,13 +82,13 @@ def test_a_sidecar_added_by_another_program_is_seen_by_a_new_path(ds):
     )
     assert events["code"] == [1, 2]
     assert (ds / f"{EVENTS}.tsv")["code"] == ["1", "2"]
-    assert events.sidecars                        # the property searches anew
+    assert events.sidecars  # the property searches anew
 
 
 def test_a_copy_and_a_pickle_of_the_path(ds, listed_dirs):
     events = ds / f"{EVENTS}.tsv"
     assert events["onset"] == [1.0, 3.0]
-    assert events.with_mode("r")["onset"] == [1.0, 3.0]   # the same file
+    assert events.with_mode("r")["onset"] == [1.0, 3.0]  # the same file
     assert (events.parent / events.name)["onset"] == [1.0, 3.0]
     assert listed_dirs == THREE
     # A derived path is another file: what it remembers is not used there.
@@ -116,7 +115,8 @@ def test_a_block_lists_each_directory_once(ds, listed_dirs):
         (ds / "sub-01/func/sub-01_task-rest_bold.json").write({"Level": 1})
         (ds / "task-rest_bold.json").write({"Level": 0, "TaskName": "rest"})
         assert [s.name for s in bold.sidecars] == [
-            "sub-01_task-rest_bold.json", "task-rest_bold.json",
+            "sub-01_task-rest_bold.json",
+            "task-rest_bold.json",
         ]
         assert bold.sidecar.as_dict() == {"Level": 1, "TaskName": "rest"}
         assert listed_dirs == THREE
@@ -161,6 +161,7 @@ def test_a_root_is_found_without_listing_above_it(ds, listed_dirs):
 
 
 # -- async -----------------------------------------------------------------------
+
 
 @pytest.fixture
 def ads(ds, async_memory):

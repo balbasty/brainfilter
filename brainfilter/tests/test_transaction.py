@@ -1,4 +1,5 @@
 """Writes and transactions, on a local and a memory:// tree."""
+
 import json
 from collections import ChainMap
 
@@ -46,11 +47,12 @@ def staging_leftovers(ds):
 
 # -- with path: --------------------------------------------------------------------
 
+
 def test_with_path_gives_the_path(ds):
     with ds as entered:
         assert entered is ds
         ds["T1w.json"]["RepetitionTime"] = 2.3
-        assert on_disk(ds / "T1w.json") == FILES["T1w.json"]   # kept
+        assert on_disk(ds / "T1w.json") == FILES["T1w.json"]  # kept
     assert on_disk(ds / "T1w.json")["RepetitionTime"] == 2.3
 
 
@@ -94,16 +96,17 @@ def test_writes_through_any_path_object_are_kept(ds):
         by_string = BidsPath("memory://ds/T1w.json", mode="w")
     read_only = by_string.with_mode("r")
     with ds as tx_root:
-        by_string["Other"] = 1                     # not derived from ds
+        by_string["Other"] = 1  # not derived from ds
         assert on_disk(ds / "T1w.json") == FILES["T1w.json"]
         assert tx_root["T1w.json"]["Other"] == 1
-        assert read_only["Other"] == 1             # reads see it, any path
+        assert read_only["Other"] == 1  # reads see it, any path
         with pytest.raises(ReadOnlyError):
-            read_only["Other"] = 2                 # but cannot write
+            read_only["Other"] = 2  # but cannot write
     assert on_disk(ds / "T1w.json")["Other"] == 1
 
 
 # -- JSON writes in a transaction --------------------------------------------------
+
 
 def test_set_and_delete_keys(ds):
     sidecar = ds["T1w.json"]
@@ -111,11 +114,13 @@ def test_set_and_delete_keys(ds):
         sidecar["RepetitionTime"] = 2.3
         del sidecar["RootOnly"]
         sidecar.update(EchoTime=0.03)
-        assert on_disk(sidecar) == FILES["T1w.json"]   # nothing written yet
+        assert on_disk(sidecar) == FILES["T1w.json"]  # nothing written yet
     assert tx.written == [sidecar]
     assert on_disk(sidecar) == {
-        "Level": "root", "MagneticFieldStrength": 3,
-        "RepetitionTime": 2.3, "EchoTime": 0.03,
+        "Level": "root",
+        "MagneticFieldStrength": 3,
+        "RepetitionTime": 2.3,
+        "EchoTime": 0.03,
     }
     assert staging_leftovers(ds) == []
 
@@ -131,26 +136,25 @@ def test_write_copies_and_checks_content(ds):
     content = {"A": [1]}
     with ds:
         ds["T1w.json"].write(content)
-        content["A"].append(2)          # the caller's object is not held
+        content["A"].append(2)  # the caller's object is not held
         with pytest.raises(TypeError, match="serializable"):
             ds["T1w.json"].write({"bad": object()})
         value = {"B": [1]}
         ds["T1w.json"]["V"] = value
-        value["B"].append(2)            # nor is a value set
+        value["B"].append(2)  # nor is a value set
     assert on_disk(ds / "T1w.json") == {"A": [1], "V": {"B": [1]}}
 
 
 def test_as_dict_in_a_transaction_is_a_copy(ds):
     with ds:
         content = ds["participants.json"].as_dict()
-        content["age"]["Units"] = "years"            # not an edit
+        content["age"]["Units"] = "years"  # not an edit
         assert ds["participants.json"].as_dict() == FILES["participants.json"]
         ds["participants.json"]["New"] = 1
         held = ds["participants.json"].as_dict()
         held["New"] = 2
         assert ds["participants.json"]["New"] == 1
-    assert on_disk(ds / "participants.json") == {**FILES["participants.json"],
-                                                 "New": 1}
+    assert on_disk(ds / "participants.json") == {**FILES["participants.json"], "New": 1}
 
 
 def test_missing_key(ds):
@@ -162,23 +166,22 @@ def test_missing_key(ds):
 
 # -- TSV writes in a transaction ---------------------------------------------------
 
+
 def test_columns(ds):
     table = ds["participants.tsv"]
     with ds:
-        table["handedness"] = ["R", None]            # a new, last column
-        table["sex"] = ["M", "M"]                    # a column replaced
+        table["handedness"] = ["R", None]  # a new, last column
+        table["sex"] = ["M", "M"]  # a column replaced
         del table["age"]
         assert table.keys() == ["participant_id", "sex", "handedness"]
         assert table["handedness"] == ["R", None]
-        assert table.read_text() == PARTICIPANTS     # nothing written yet
+        assert table.read_text() == PARTICIPANTS  # nothing written yet
         with pytest.raises(ValueError, match="one value per row"):
             table["x"] = [1]
         with pytest.raises(KeyError):
             del table["nope"]
     assert table.read_text() == (
-        "participant_id\tsex\thandedness\n"
-        "sub-01\tM\tR\n"
-        "sub-02\tM\tn/a\n"
+        "participant_id\tsex\thandedness\nsub-01\tM\tR\nsub-02\tM\tn/a\n"
     )
 
 
@@ -186,19 +189,16 @@ def test_rows_in_a_transaction_are_copies(ds):
     table = ds["participants.tsv"]
     with ds:
         rows = table.as_list()
-        rows[0]["sex"] = "M"                          # not an edit
+        rows[0]["sex"] = "M"  # not an edit
         rows.append({"participant_id": "sub-03"})
         next(table.rows())["sex"] = "M"
         table.as_dict()["sex"][0] = "M"
         assert table["sex"] == ["F", "M"]
-        table.write([*rows])                          # written back
+        table.write([*rows])  # written back
         assert table["sex"] == ["M", "M", None]
         assert len(table.as_list()) == 3
     assert table.read_text() == (
-        "participant_id\tage\tsex\n"
-        "sub-01\t30\tM\n"
-        "sub-02\tn/a\tM\n"
-        "sub-03\tn/a\tn/a\n"
+        "participant_id\tage\tsex\nsub-01\t30\tM\nsub-02\tn/a\tM\nsub-03\tn/a\tn/a\n"
     )
 
 
@@ -210,7 +210,7 @@ def test_dataframe_in_a_transaction(ds):
         frame = table.as_dataframe()
         assert frame["sex"].tolist() == ["M", "M"]
         assert frame["age"].isna().tolist() == [False, True]
-        frame.loc[0, "sex"] = "F"                     # a copy
+        frame.loc[0, "sex"] = "F"  # a copy
         assert table["sex"] == ["M", "M"]
 
 
@@ -219,12 +219,11 @@ def test_replace_table(ds):
         ds["participants.tsv"].write(
             [{"participant_id": "sub-09", "age": None}], columns=["age"]
         )
-    assert ds["participants.tsv"].read_text() == (
-        "age\tparticipant_id\nn/a\tsub-09\n"
-    )
+    assert ds["participants.tsv"].read_text() == ("age\tparticipant_id\nn/a\tsub-09\n")
 
 
 # -- new files -------------------------------------------------------------------
+
 
 def test_new_files(ds):
     with ds.transaction() as tx:
@@ -237,7 +236,8 @@ def test_new_files(ds):
         assert ds["sub-03"]["anat"]["sub-03_T1w.json"]["Level"] == "new"
         assert not (anat / "sub-03_T1w.json").exists()
     assert [p.name for p in tx.written] == [
-        "sub-03_sessions.tsv", "sub-03_T1w.json",
+        "sub-03_sessions.tsv",
+        "sub-03_T1w.json",
     ]
     assert on_disk(anat / "sub-03_T1w.json") == {"Level": "new"}
     assert ds["sub-03_sessions.tsv"].as_list() == [{"session_id": "ses-1"}]
@@ -291,6 +291,7 @@ def test_only_json_and_tsv_can_be_written(ds):
 
 # -- rollback --------------------------------------------------------------------
 
+
 def test_exception_writes_nothing(ds):
     with pytest.raises(RuntimeError, match="boom"):
         with ds.transaction() as tx:
@@ -308,8 +309,8 @@ def test_exception_writes_nothing(ds):
 def test_unwritable_content_writes_nothing(ds):
     with pytest.raises(ValueError, match="tab or a line break"):
         with ds:
-            ds["T1w.json"]["RepetitionTime"] = 2.3              # fine
-            ds["participants.tsv"]["note"] = ["a\tb", "c"]      # cannot be
+            ds["T1w.json"]["RepetitionTime"] = 2.3  # fine
+            ds["participants.tsv"]["note"] = ["a\tb", "c"]  # cannot be
     assert on_disk(ds / "T1w.json") == FILES["T1w.json"]
     assert ds["participants.tsv"].read_text() == PARTICIPANTS
 
@@ -317,9 +318,9 @@ def test_unwritable_content_writes_nothing(ds):
 def test_unchanged_files_are_not_written(ds):
     with ds.transaction() as tx:
         ds["T1w.json"].as_dict()
-        ds["T1w.json"]["Level"] = "root"                 # the same value
+        ds["T1w.json"]["Level"] = "root"  # the same value
         ds["participants.tsv"].as_list()
-        ds["participants.tsv"]["sex"] = ["F", "M"]       # the same values
+        ds["participants.tsv"]["sex"] = ["F", "M"]  # the same values
         (ds / T1W).sidecar
         assert tx.changed == []
     assert tx.written == []
@@ -333,7 +334,7 @@ def test_a_write_to_a_list_that_raises_puts_it_back(ds):
             listed["a"] = 1
         entry = tx._buffer.get(listed)
         assert entry.content == [1, 2]
-        entry.content.append(3)                 # as a failed write could
+        entry.content.append(3)  # as a failed write could
         restore = entry.snapshot()
         entry.content.append(4)
         restore()
@@ -347,7 +348,7 @@ def test_a_new_file_that_cannot_be_written_is_listed(ds):
     with pytest.raises(ValueError, match="tab or a line break"):
         with ds:
             (ds / "new.tsv")["x"] = ["a\tb"]
-            assert "new.tsv" in ds              # it will be written, or fail
+            assert "new.tsv" in ds  # it will be written, or fail
     assert not (ds / "new.tsv").exists()
 
 
@@ -386,8 +387,9 @@ def test_snapshot_puts_content_back_in_place(ds):
     with ds.transaction() as tx:
         ds["T1w.json"]["A"] = 1
         ds["participants.tsv"]["sex"] = ["M", "M"]
-        entries = [tx._buffer.get(ds / name)
-                   for name in ("T1w.json", "participants.tsv")]
+        entries = [
+            tx._buffer.get(ds / name) for name in ("T1w.json", "participants.tsv")
+        ]
         held = [entry.content for entry in entries]
         restores = [entry.snapshot() for entry in entries]
         ds["T1w.json"]["B"] = 2
@@ -395,9 +397,8 @@ def test_snapshot_puts_content_back_in_place(ds):
         del ds["participants.tsv"]["age"]
         for restore in restores:
             restore()
-        assert [entry.content for entry in entries] == held    # same objects
-        assert all(a is b for a, b in zip(
-            [entry.content for entry in entries], held))
+        assert [entry.content for entry in entries] == held  # same objects
+        assert all(a is b for a, b in zip([entry.content for entry in entries], held))
         assert "B" not in ds["T1w.json"]
         assert ds["participants.tsv"]["sex"] == ["M", "M"]
         assert "age" in ds["participants.tsv"]
@@ -405,6 +406,7 @@ def test_snapshot_puts_content_back_in_place(ds):
 
 
 # -- read your writes --------------------------------------------------------------
+
 
 def test_reads_see_the_edits(ds):
     with ds:
@@ -437,11 +439,11 @@ def test_sidecar_sees_the_edits(ds):
         assert data.sidecar["Level"] == "datatype"
         # a write through the ChainMap edits the nearest sidecar
         data.sidecar["Level"] = "edited"
-        assert ds["sub-01"]["ses-1"]["anat"][
-            "sub-01_ses-1_acq-mp_T1w.json"]["Level"] == "edited"
-    assert on_disk(data.parent / "sub-01_ses-1_acq-mp_T1w.json") == {
-        "Level": "edited"
-    }
+        assert (
+            ds["sub-01"]["ses-1"]["anat"]["sub-01_ses-1_acq-mp_T1w.json"]["Level"]
+            == "edited"
+        )
+    assert on_disk(data.parent / "sub-01_ses-1_acq-mp_T1w.json") == {"Level": "edited"}
     assert data.with_entities(run="1", keep_existing=True).sidecar["Run"] == 1
 
 
@@ -452,12 +454,13 @@ def test_sidecar_as_dict_in_a_transaction_is_a_copy(ds):
         flat = data.sidecar.as_dict()
         assert flat["EchoTime"] == 0.03 and flat["Level"] == "datatype"
         flat["EchoTime"] = 1.0
-        data.sidecar.maps[0]["EchoTime"] = 1.0      # a map is a copy too
+        data.sidecar.maps[0]["EchoTime"] = 1.0  # a map is a copy too
         assert data.sidecar["EchoTime"] == 0.03
     assert on_disk(data.sidecars[0])["EchoTime"] == 0.03
 
 
 # -- writes at once -----------------------------------------------------------------
+
 
 def test_json_writes_at_once(ds):
     sidecar = ds["T1w.json"]
@@ -467,8 +470,11 @@ def test_json_writes_at_once(ds):
     assert "RootOnly" not in on_disk(sidecar)
     sidecar.update({"EchoTime": 0.03}, Flip=9)
     assert on_disk(sidecar) == {
-        "Level": "root", "MagneticFieldStrength": 3,
-        "RepetitionTime": 2.3, "EchoTime": 0.03, "Flip": 9,
+        "Level": "root",
+        "MagneticFieldStrength": 3,
+        "RepetitionTime": 2.3,
+        "EchoTime": 0.03,
+        "Flip": 9,
     }
     ds["new.json"] = {"New": 1}
     assert on_disk(ds / "new.json") == {"New": 1}
@@ -481,9 +487,7 @@ def test_tsv_writes_at_once(ds):
     table = ds["participants.tsv"]
     table["handedness"] = ["R", "L"]
     assert table.read_text() == (
-        "participant_id\tage\tsex\thandedness\n"
-        "sub-01\t30\tF\tR\n"
-        "sub-02\tn/a\tM\tL\n"
+        "participant_id\tage\tsex\thandedness\nsub-01\t30\tF\tR\nsub-02\tn/a\tM\tL\n"
     )
     del table["handedness"]
     assert table.read_text() == PARTICIPANTS
@@ -508,8 +512,11 @@ def test_each_write_is_one_atomic_replace(ds, monkeypatch):
     ds["T1w.json"].update(A=1, B=2)
     ds["participants.tsv"]["x"] = [1, 2]
     (ds / T1W).sidecar.update(C=3, D=4)
-    assert writes == [ds / "T1w.json", ds / "participants.tsv",
-                      ds / "sub-01/ses-1/anat/sub-01_ses-1_acq-mp_T1w.json"]
+    assert writes == [
+        ds / "T1w.json",
+        ds / "participants.tsv",
+        ds / "sub-01/ses-1/anat/sub-01_ses-1_acq-mp_T1w.json",
+    ]
 
 
 def test_nested_change_is_not_saved(ds):
@@ -532,7 +539,7 @@ def test_sidecar_writes_go_to_the_nearest(ds):
     assert meta["EchoTime"] == 0.03 and meta.maps[0]["EchoTime"] == 0.03
     del meta["Level"]
     assert on_disk(nearest) == {"EchoTime": 0.03}
-    assert meta["Level"] == "session"         # the next sidecar shows through
+    assert meta["Level"] == "session"  # the next sidecar shows through
     meta.update(A=1)
     meta |= {"B": 2}
     assert meta.pop("A") == 1 and meta.pop("A", None) is None
@@ -554,7 +561,7 @@ def test_sidecar_views(ds):
     parents = meta.parents
     assert type(parents) is type(meta)
     assert parents.sidecars == data.sidecars[1:]
-    parents["P"] = 1                          # the next sidecar
+    parents["P"] = 1  # the next sidecar
     assert on_disk(data.sidecars[1])["P"] == 1
     detached = meta.copy()
     assert type(detached) is ChainMap and dict(detached) == dict(meta)
@@ -587,7 +594,7 @@ def test_bad_content_writes_nothing(ds):
 def test_new_file_is_created_only_when_set(ds):
     new = ds / "new.json"
     with pytest.raises(KeyError):
-        del new["k"]                 # nothing to delete: nothing written
+        del new["k"]  # nothing to delete: nothing written
     assert not new.exists()
     with ds.transaction() as tx:
         with pytest.raises(KeyError):
@@ -596,7 +603,7 @@ def test_new_file_is_created_only_when_set(ds):
         with pytest.raises(FileNotFoundError):
             new.as_dict()
         new["k"] = 1
-        del new["k"]                 # set, then emptied: still nothing
+        del new["k"]  # set, then emptied: still nothing
         assert tx.changed == []
     assert tx.written == [] and not new.exists()
     table = ds / "sub-01" / "sub-01_scans.tsv"
@@ -604,12 +611,13 @@ def test_new_file_is_created_only_when_set(ds):
         del table["filename"]
     assert not table.exists()
     with ds:
-        new.write({})                # replaced: written, even empty
+        new.write({})  # replaced: written, even empty
         table.write([])
     assert on_disk(new) == {} and table.exists()
 
 
 # -- read-only paths ---------------------------------------------------------------
+
 
 def test_read_only_refuses_every_write(ds):
     ro = ds.with_mode("r")
@@ -647,6 +655,7 @@ def test_read_only_error_is_a_permission_error(ds):
 
 # -- nothing hidden ----------------------------------------------------------------
 
+
 def test_tracking_module_is_gone():
     with pytest.raises(ImportError):
         import brainfilter.tracking  # noqa: F401
@@ -661,6 +670,7 @@ def test_edit_is_gone(ds):
 
 # -- transaction scope -------------------------------------------------------------
 
+
 def test_transactions_do_not_nest(ds):
     with ds.transaction():
         with pytest.raises(RuntimeError, match="already open"):
@@ -668,9 +678,9 @@ def test_transactions_do_not_nest(ds):
     with ds["sub-01"].transaction():
         with pytest.raises(RuntimeError, match="already open"):
             ds.transaction().__enter__()
-        with ds["sub-02"].transaction():          # disjoint: fine
+        with ds["sub-02"].transaction():  # disjoint: fine
             ds["sub-02"]["sub-02_T1w.json"] = {"A": 1}
-        ds["T1w.json"]["Level"] = "x"             # not covered: written now
+        ds["T1w.json"]["Level"] = "x"  # not covered: written now
         assert on_disk(ds / "T1w.json")["Level"] == "x"
     tx = ds.transaction()
     with tx:
@@ -699,9 +709,9 @@ def test_partial_failure_report(ds, fail_nth, n):
     error = info.value
     assert isinstance(error, OSError) and error.errno == 13
     assert error.root == ds
-    assert [p.name for p in error.written] == EDITED[:n - 1]
+    assert [p.name for p in error.written] == EDITED[: n - 1]
     assert error.failed == ds / EDITED[n - 1]
-    assert [p.name for p in error.not_written] == EDITED[n - 1:]
+    assert [p.name for p in error.not_written] == EDITED[n - 1 :]
     assert tx.written == error.written
     # the store's refusal, as bagof-paths reports it
     assert isinstance(error.error, CommitError)
@@ -711,7 +721,7 @@ def test_partial_failure_report(ds, fail_nth, n):
     assert EDITED[n - 1] in str(error) and "not written" in str(error)
     # the commit stopped: the files after the failure were not attempted
     assert len(calls) == n
-    for name in EDITED[:n - 1]:
+    for name in EDITED[: n - 1]:
         assert "Edited" in (ds / name).read_text()
     assert on_disk(ds / "T1w.json").get("Edited") == (1 if n > 1 else None)
     assert ("Edited" in ds["participants.tsv"].read_text()) == (n > 2)
@@ -731,6 +741,7 @@ def test_failure_on_a_new_directory(ds, fail_nth):
 
 
 # -- Table -------------------------------------------------------------------------
+
 
 def test_table():
     table = Table([{"a": "1"}], columns=["a", "b"])
@@ -760,12 +771,11 @@ def test_write_a_table_keeps_its_column_order(ds):
     ds["participants.tsv"].write(
         Table([{"participant_id": "sub-01"}], columns=["sex", "participant_id"])
     )
-    assert ds["participants.tsv"].read_text() == (
-        "sex\tparticipant_id\nn/a\tsub-01\n"
-    )
+    assert ds["participants.tsv"].read_text() == ("sex\tparticipant_id\nn/a\tsub-01\n")
 
 
 # -- a transaction only while it is open -------------------------------------------
+
 
 def test_write_after_the_transaction_closed_raises(ds):
     import contextvars
@@ -816,6 +826,7 @@ def test_write_during_the_commit_raises(ds, monkeypatch):
 
 # -- one entry per file -----------------------------------------------------------
 
+
 def test_two_names_for_one_file_share_an_entry(ds):
     other = ds / "sub-01" / ".." / "T1w.json"
     with ds.transaction() as tx:
@@ -859,12 +870,13 @@ def test_a_symlink_and_its_target_share_an_entry(local_ds):
 
 def test_dot_dot_out_of_the_root_is_not_covered(ds):
     with ds["sub-01"].transaction() as tx:
-        (ds / "sub-01" / ".." / "T1w.json")["Level"] = "x"   # written now
+        (ds / "sub-01" / ".." / "T1w.json")["Level"] = "x"  # written now
         assert on_disk(ds / "T1w.json")["Level"] == "x"
     assert tx.written == []
 
 
 # -- an interrupted commit ---------------------------------------------------------
+
 
 def test_interrupted_commit_reports_and_propagates(ds, monkeypatch):
     from brainfilter import transaction as T
@@ -893,6 +905,7 @@ def test_interrupted_commit_reports_and_propagates(ds, monkeypatch):
 
 
 # -- a sidecar that is not there ---------------------------------------------------
+
 
 def test_sidecar_without_a_sidecar_refuses_writes(ds):
     data = ds / "sub-02" / "anat" / "sub-02_T2w.nii.gz"
@@ -931,6 +944,7 @@ def test_farther_sidecars_name_what_is_missing(ds):
 
 # -- concurrent writes through ----------------------------------------------------
 
+
 @pytest.fixture
 def slow_writes(monkeypatch):
     """Widen the gap between reading a file and replacing it.
@@ -957,7 +971,7 @@ def test_threaded_writes_to_one_file_all_survive(ds, slow_writes):
     from brainfilter import transaction as T
 
     sidecar = ds / "T1w.json"
-    other = ds / "sub-01" / ".." / "T1w.json"   # another name, one file
+    other = ds / "sub-01" / ".." / "T1w.json"  # another name, one file
     with ThreadPoolExecutor(max_workers=8) as pool:
         done = [
             pool.submit((sidecar if i % 2 else other).__setitem__, f"K{i}", i)
@@ -967,7 +981,7 @@ def test_threaded_writes_to_one_file_all_survive(ds, slow_writes):
             future.result()
     content = on_disk(sidecar)
     assert {f"K{i}": i for i in range(16)}.items() <= content.items()
-    assert T._LOCKS == {}                       # nothing kept once done
+    assert T._LOCKS == {}  # nothing kept once done
 
 
 def test_threaded_tsv_columns_all_survive(ds, slow_writes):
@@ -975,12 +989,10 @@ def test_threaded_tsv_columns_all_survive(ds, slow_writes):
 
     table = ds / "participants.tsv"
     with ThreadPoolExecutor(max_workers=6) as pool:
-        done = [
-            pool.submit(table.__setitem__, f"c{i}", [i, i + 1]) for i in range(6)
-        ]
+        done = [pool.submit(table.__setitem__, f"c{i}", [i, i + 1]) for i in range(6)]
         for future in done:
             future.result()
-    keys = table.keys()                         # in the order they landed
+    keys = table.keys()  # in the order they landed
     assert keys[:3] == ["participant_id", "age", "sex"]
     assert sorted(keys[3:]) == [f"c{i}" for i in range(6)]
     assert table.as_dict()["c3"] == [3, 4]
@@ -992,11 +1004,12 @@ def test_a_failed_write_lets_go_of_its_lock(ds):
     with pytest.raises(ValueError, match="one value per row"):
         ds["participants.tsv"]["x"] = [1]
     assert T._LOCKS == {}
-    ds["participants.tsv"]["x"] = [1, 2]        # not held by the failure
+    ds["participants.tsv"]["x"] = [1, 2]  # not held by the failure
     assert ds["participants.tsv"]["x"] == [1, 2]
 
 
 # -- a transaction is not joined from another thread --------------------------------
+
 
 def test_a_thread_cannot_write_past_a_transaction(ds):
     from concurrent.futures import ThreadPoolExecutor
@@ -1008,8 +1021,11 @@ def test_a_thread_cannot_write_past_a_transaction(ds):
         with pytest.raises(RuntimeError, match="boom"):
             with ds:
                 ds["T1w.json"]["Inside"] = 1
-                for path in (ds / "T1w.json", ds / "dwi.json",
-                             ds / "sub-01" / "sub-01_new.json"):
+                for path in (
+                    ds / "T1w.json",
+                    ds / "dwi.json",
+                    ds / "sub-01" / "sub-01_new.json",
+                ):
                     future = pool.submit(write, path, "Thread")
                     with pytest.raises(RuntimeError) as info:
                         future.result()
@@ -1018,15 +1034,14 @@ def test_a_thread_cannot_write_past_a_transaction(ds):
                     # the message quotes the paths (`repr`)
                     assert repr(str(path)) in message
                     assert repr(str(ds)) in message
-                future = pool.submit(
-                    (ds / "participants.tsv").__setitem__, "x", [1, 2]
-                )
+                future = pool.submit((ds / "participants.tsv").__setitem__, "x", [1, 2])
                 with pytest.raises(RuntimeError, match="another thread"):
                     future.result()
                 # nor does a transaction open there on the same files
                 future = pool.submit(lambda: ds["sub-01"].__enter__())
-                with pytest.raises(RuntimeError, match="already open in "
-                                   "another thread or task"):
+                with pytest.raises(
+                    RuntimeError, match="already open in another thread or task"
+                ):
                     future.result()
                 raise RuntimeError("boom")
         # nothing the thread tried was written, and nothing of the block
@@ -1082,8 +1097,8 @@ def test_a_write_during_the_commit_from_the_block_raises(ds, monkeypatch):
 
 # -- column values ------------------------------------------------------------------
 
-@pytest.mark.parametrize("values", ["RL", b"RL", bytearray(b"RL"),
-                                    {"a": 1, "b": 2}])
+
+@pytest.mark.parametrize("values", ["RL", b"RL", bytearray(b"RL"), {"a": 1, "b": 2}])
 def test_a_column_is_not_split_from_a_string_or_mapping(ds, values):
     table = ds["participants.tsv"]
     with pytest.raises(TypeError, match="one value per row") as info:
@@ -1094,11 +1109,12 @@ def test_a_column_is_not_split_from_a_string_or_mapping(ds, values):
         with pytest.raises(TypeError, match="one value per row"):
             table["s"] = values
     assert table.read_text() == PARTICIPANTS
-    table["s"] = ("R", "L")                     # any other iterable is fine
+    table["s"] = ("R", "L")  # any other iterable is fine
     assert table["s"] == ["R", "L"]
 
 
 # -- a table with a header and no row -------------------------------------------------
+
 
 @pytest.mark.parametrize("in_transaction", [False, True])
 def test_a_header_only_table_takes_its_first_column(ds, in_transaction):
@@ -1132,18 +1148,19 @@ def test_a_header_only_table_takes_a_new_column(ds):
 
 # -- nested edits inside a block ----------------------------------------------------
 
+
 def test_nested_json_edits_in_a_block_are_saved(ds):
     sidecar = ds / "T1w.json"
     sidecar.update(Extra={"Coils": [{"Name": "head"}]}, Notes=[])
-    with sidecar:                                   # a block on the file itself
-        sidecar["Extra"]["Coils"][0]["Name"] = "neck"   # dict in list in dict
+    with sidecar:  # a block on the file itself
+        sidecar["Extra"]["Coils"][0]["Name"] = "neck"  # dict in list in dict
         sidecar["Notes"].append("checked")
         sidecar.get("Extra")["Coils"].append({"Name": "spine"})
         # the same file, through a path built from a string
         BidsPath(str(sidecar), mode="w")["Notes"].append("twice")
         assert sidecar["Extra"]["Coils"][0]["Name"] == "neck"
         assert sidecar.as_dict()["Notes"] == ["checked", "twice"]
-        assert on_disk(sidecar)["Notes"] == []      # kept until the end
+        assert on_disk(sidecar)["Notes"] == []  # kept until the end
     assert on_disk(sidecar) == {
         **FILES["T1w.json"],
         "Extra": {"Coils": [{"Name": "neck"}, {"Name": "spine"}]},
@@ -1154,12 +1171,10 @@ def test_nested_json_edits_in_a_block_are_saved(ds):
 def test_nested_tsv_edits_in_a_block_keep_the_other_cells(ds):
     ds["participants.json"]["tags"] = {"Delimiter": ","}
     table = ds / "participants.tsv"
-    table.write_text(
-        "participant_id\tage\ttags\nsub-01\t30\ta,b\nsub-02\t007\tc\n"
-    )
+    table.write_text("participant_id\tage\ttags\nsub-01\t30\ta,b\nsub-02\t007\tc\n")
     with ds.transaction() as tx:
         table["age"][0] = 31
-        table["tags"][0].append("x")                # a list a cell holds
+        table["tags"][0].append("x")  # a list a cell holds
         table.get("tags")[1][0] = "d"
         assert table["age"] == [31, 7.0]
         assert table.as_dict()["tags"] == [["a", "b", "x"], ["d"]]
@@ -1176,7 +1191,7 @@ def test_live_values_read_but_unchanged_are_not_written(ds):
         ages = ds["participants.tsv"]["age"]
         assert extra == {"Coil": "head"} and ages == [30.0, None]
         extra["Coil"] = "neck"
-        extra["Coil"] = "head"                      # put back
+        extra["Coil"] = "head"  # put back
         ages[1] = None
     assert tx.written == []
 
@@ -1196,7 +1211,7 @@ def test_a_value_assigned_in_a_block_is_copied(ds):
         cell.append("b")
         assert ds["T1w.json"]["Extra"] == {"Coils": ["head"]}
         assert ds["participants.tsv"]["sex"] == [["a"], "M"]
-        ds["participants.tsv"]["sex"][0] = "F"     # sex has no Delimiter
+        ds["participants.tsv"]["sex"][0] = "F"  # sex has no Delimiter
     assert ds["participants.tsv"]["age"] == [1, 2]
     assert on_disk(ds / "T1w.json")["Extra"] == {"Coils": ["head"]}
     assert on_disk(ds / "dwi.json")["Extra"] == {"Coils": ["head", "dwi"]}
@@ -1208,13 +1223,12 @@ def test_other_reads_in_a_block_are_copies(ds):
     table.write_text("participant_id\ttags\nsub-01\ta\n")
     with ds.transaction() as tx:
         ds["participants.json"].as_dict()["age"]["Units"] = "x"
-        for read in (table.as_list(), list(table.rows()),
-                     table.as_list(raw=True)):
+        for read in (table.as_list(), list(table.rows()), table.as_list(raw=True)):
             read[0]["participant_id"] = "x"
         for read in (table.as_dict(), table.columns(), dict(table.items())):
             read["tags"][0].append("x")
         table.values()[0][0] = "x"
-        table.sidecar["tags"]["Delimiter"] = ";"    # the merged view
+        table.sidecar["tags"]["Delimiter"] = ";"  # the merged view
         list(ds["participants.json"].values())[0]["Units"] = "x"
         assert tx.changed == []
     assert tx.written == []
@@ -1248,7 +1262,7 @@ def test_a_write_that_raises_keeps_the_live_values(ds):
         age = ds["participants.json"]["age"]
         with pytest.raises(KeyError):
             del ds["participants.json"]["Nope"]
-        age["Units"] = "years"                      # still the file's own
+        age["Units"] = "years"  # still the file's own
         cell = ds["participants.tsv"]["tags"][0]
         with pytest.raises(ValueError, match="one value per row"):
             ds["participants.tsv"]["extra"] = [1, 2]
@@ -1268,14 +1282,21 @@ def test_a_live_column(ds):
     with ds:
         sex = table["sex"]
         assert isinstance(sex, LiveColumn) and isinstance(sex, list)
-        assert table["sex"] is sex                  # one per column
+        assert table["sex"] is sex  # one per column
         assert sex == ["F", "M"] and sex != ["F"] and sex != "FM"
         assert repr(sex) == "['F', 'M']" and len(sex) == 2
         assert list(sex) == ["F", "M"] and sex[-1] == "M" and sex[:1] == ["F"]
         assert json.dumps(sex) == '["F", "M"]'
-        for plain in (sex + ["x"], sex * 2, sex.copy(), sex[:], sorted(sex),
-                      copy.copy(sex), copy.deepcopy(sex),
-                      pickle.loads(pickle.dumps(sex))):
+        for plain in (
+            sex + ["x"],
+            sex * 2,
+            sex.copy(),
+            sex[:],
+            sorted(sex),
+            copy.copy(sex),
+            copy.deepcopy(sex),
+            pickle.loads(pickle.dumps(sex)),
+        ):
             assert type(plain) is list
         assert sex + ["x"] == ["F", "M", "x"] and sex * 2 == ["F", "M"] * 2
         sex[:] = ["M", "F"]
@@ -1285,7 +1306,7 @@ def test_a_live_column(ds):
         sex.sort(reverse=True)
         assert sex == ["M", "F"] and table.as_dict()["sex"] == ["M", "F"]
         with pytest.raises(TypeError):
-            sex.sort(key=lambda value: {})          # put back as it was
+            sex.sort(key=lambda value: {})  # put back as it was
         assert sex == ["M", "F"] and table.as_dict()["sex"] == ["M", "F"]
         sex[::-1] = ["M", "F"]
         assert sex == ["F", "M"]
@@ -1301,10 +1322,18 @@ def test_a_live_column(ds):
         def setslice():
             sex[:] = ["M"]
 
-        for change in (lambda: sex.append("F"), lambda: sex.extend(["F"]),
-                       lambda: sex.insert(0, "F"), lambda: sex.pop(),
-                       lambda: sex.remove("F"), lambda: sex.clear(),
-                       lambda: sex.__delitem__(0), iadd, imul, setslice):
+        for change in (
+            lambda: sex.append("F"),
+            lambda: sex.extend(["F"]),
+            lambda: sex.insert(0, "F"),
+            lambda: sex.pop(),
+            lambda: sex.remove("F"),
+            lambda: sex.clear(),
+            lambda: sex.__delitem__(0),
+            iadd,
+            imul,
+            setslice,
+        ):
             with pytest.raises(TypeError, match="one value per row"):
                 change()
         assert sex == ["F", "M"] and table.as_dict()["sex"] == ["F", "M"]
@@ -1317,18 +1346,26 @@ def test_a_live_column(ds):
             future = pool.submit(sex.__setitem__, 0, "x")
             with pytest.raises(RuntimeError, match="another thread"):
                 future.result()
-            assert pool.submit(lambda: sex[0]).result() == "F"   # a read
+            assert pool.submit(lambda: sex[0]).result() == "F"  # a read
         assert sex == ["F", "M"]
-    for use in (lambda: sex[0], lambda: list(sex), lambda: len(sex),
-                lambda: bool(sex), lambda: sex == ["F", "M"],
-                lambda: sex + [1], lambda: sex.copy(), lambda: sorted(sex)):
+    for use in (
+        lambda: sex[0],
+        lambda: list(sex),
+        lambda: len(sex),
+        lambda: bool(sex),
+        lambda: sex == ["F", "M"],
+        lambda: sex + [1],
+        lambda: sex.copy(),
+        lambda: sorted(sex),
+    ):
         with pytest.raises(RuntimeError, match="has already closed"):
             use()
     with pytest.raises(RuntimeError, match="has already closed"):
         sex[0] = "x"
     # printing it, or a value that holds it, says what it is
-    assert repr(sex) == (f"<column 'sex' of {str(table)!r}: read in a "
-                         "transaction that has ended>")
+    assert repr(sex) == (
+        f"<column 'sex' of {str(table)!r}: read in a transaction that has ended>"
+    )
     assert repr({"sex": sex}) == f"{{'sex': {sex!r}}}"
     assert table.read_text() == PARTICIPANTS
 
@@ -1337,26 +1374,32 @@ def test_a_live_column_follows_the_table(ds):
     table = ds / "participants.tsv"
     with ds:
         sex = table["sex"]
-        table["sex"] = ["M", "M"]                   # set through the file
+        table["sex"] = ["M", "M"]  # set through the file
         assert sex == ["M", "M"]
         with pytest.raises(ValueError, match="one value per row"):
-            table["sex"] = ["F"]                    # raises: put back
+            table["sex"] = ["F"]  # raises: put back
         assert sex == ["M", "M"]
-        del table["sex"]                            # dropped: KeyError
-        for use in (lambda: sex[0], lambda: len(sex), lambda: list(sex),
-                    lambda: bool(sex), lambda: sex == []):
+        del table["sex"]  # dropped: KeyError
+        for use in (
+            lambda: sex[0],
+            lambda: len(sex),
+            lambda: list(sex),
+            lambda: bool(sex),
+            lambda: sex == [],
+        ):
             with pytest.raises(KeyError):
                 use()
-        assert repr(sex) == (f"<column 'sex' of {str(table)!r}: the table "
-                             "no longer has this column>")
+        assert repr(sex) == (
+            f"<column 'sex' of {str(table)!r}: the table no longer has this column>"
+        )
         assert "no longer has" in str({"sex": sex})  # does not raise
         with pytest.raises(KeyError):
             sex[0] = "F"
-        table["sex"] = ["F", "F"]                   # back: the file's column
+        table["sex"] = ["F", "F"]  # back: the file's column
         assert sex == ["F", "F"]
         sex[1] = "M"
         table.write([{"participant_id": "sub-09", "sex": "F"}])
-        assert sex == ["F"]                         # the table was replaced
+        assert sex == ["F"]  # the table was replaced
         sex[0] = "M"
         assert table.as_list() == [{"participant_id": "sub-09", "sex": "M"}]
         table.write([{"participant_id": "sub-09"}])
@@ -1369,29 +1412,25 @@ def test_a_live_column_assigned_into_json_is_a_copy(ds):
     with ds:
         ages = ds["participants.tsv"]["age"]
         ds["T1w.json"]["Ages"] = ages
-        ds["participants.tsv"]["sex"][0] = ages     # a cell takes a copy
+        ds["participants.tsv"]["sex"][0] = ages  # a cell takes a copy
         ages[0] = 99
         assert ds["T1w.json"]["Ages"] == [30.0, None]
         assert type(ds["T1w.json"]["Ages"]) is list
         ds["participants.tsv"]["sex"][0] = "F"
     assert on_disk(ds / "T1w.json")["Ages"] == [30.0, None]
-    assert ds["participants.tsv"].read_text() == PARTICIPANTS.replace(
-        "30", "99"
-    )
+    assert ds["participants.tsv"].read_text() == PARTICIPANTS.replace("30", "99")
 
 
 def test_a_live_column_stored_in_a_live_json_value_is_written(ds):
     ds["T1w.json"]["Extra"] = {}
     with ds:
         ages = ds["participants.tsv"]["age"]
-        ds["T1w.json"]["Extra"]["ages"] = ages      # not copied: shared
+        ds["T1w.json"]["Extra"]["ages"] = ages  # not copied: shared
         ages[0] = 31
     assert on_disk(ds / "T1w.json")["Extra"] == {"ages": [31, None]}
-    assert ds["participants.tsv"].read_text() == PARTICIPANTS.replace(
-        "30", "31"
-    )
+    assert ds["participants.tsv"].read_text() == PARTICIPANTS.replace("30", "31")
     with pytest.raises(RuntimeError, match="has already closed"):
-        list(ages)                                  # ended once written
+        list(ages)  # ended once written
 
 
 def test_a_change_that_ends_after_its_block_does_not_revive_a_column(
@@ -1410,7 +1449,7 @@ def test_a_change_that_ends_after_its_block_does_not_revive_a_column(
     def snapshot(self):
         if threading.current_thread().name == "late":
             reached.set()
-            assert go.wait(5)       # the block ends meanwhile
+            assert go.wait(5)  # the block ends meanwhile
         return real(self)
 
     monkeypatch.setattr(T._Entry, "snapshot", snapshot)
@@ -1419,15 +1458,14 @@ def test_a_change_that_ends_after_its_block_does_not_revive_a_column(
     def late():
         try:
             table["age"] = [1, 2]
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             errors.append(error)
 
     with ds:
         ages = table["age"]
         # a worker that shares the block, as `asyncio.to_thread` does
         context = contextvars.copy_context()
-        thread = threading.Thread(target=context.run, args=(late,),
-                                  name="late")
+        thread = threading.Thread(target=context.run, args=(late,), name="late")
         thread.start()
         assert reached.wait(5)
     go.set()
@@ -1458,8 +1496,7 @@ def test_a_live_column_is_as_fast_as_a_list(ds):
 
     rows = 20000
     table = ds / "participants.tsv"
-    table.write([{"participant_id": f"sub-{i:05d}", "age": i}
-                 for i in range(rows)])
+    table.write([{"participant_id": f"sub-{i:05d}", "age": i} for i in range(rows)])
     with ds:
         ages = table["age"]
         start = time.perf_counter()
@@ -1482,6 +1519,7 @@ def test_reads_outside_a_block_stay_copies(ds):
 
 
 # -- raw writes inside a block ------------------------------------------------------
+
 
 def _raw_writes(path, other):
     """Each raw write of `path`, a JSON or TSV file; `other` is another file."""
@@ -1529,13 +1567,15 @@ def test_a_raw_write_to_a_file_the_block_covers_is_refused(ds, member, held):
         message = str(info.value)
         assert repr(str(target)) in message and repr(str(ds)) in message
         assert "after the block ends" in message
-    assert on_disk(target) == ({**FILES["T1w.json"], "Inside": 1} if held
-                               else FILES["T1w.json"])
+    assert on_disk(target) == (
+        {**FILES["T1w.json"], "Inside": 1} if held else FILES["T1w.json"]
+    )
     assert tx.written == ([target] if held else [])
 
 
-@pytest.mark.parametrize("member", ["rmdir", "rmtree", "rename", "move",
-                                    "staged", "copy-target"])
+@pytest.mark.parametrize(
+    "member", ["rmdir", "rmtree", "rename", "move", "staged", "copy-target"]
+)
 def test_a_raw_change_to_a_directory_holding_edits_is_refused(ds, member):
     held = ds / "sub-01" / "sub-01_T1w.json"
     directory = ds / "sub-01"
@@ -1544,14 +1584,13 @@ def test_a_raw_change_to_a_directory_holding_edits_is_refused(ds, member):
         "rmdir": lambda: directory.rmdir(),
         "rmtree": lambda: directory.rmtree(),
         "rename": lambda: directory.rename(elsewhere),
-        "move": lambda: ds.move(elsewhere),          # an ancestor
+        "move": lambda: ds.move(elsewhere),  # an ancestor
         "staged": lambda: directory.staged(),
         "copy-target": lambda: (ds / "sub-02").copy(directory),
     }[member]
     with ds:
         held["Inside"] = 1
-        with pytest.raises(RuntimeError, match="holds files in this "
-                           "directory") as info:
+        with pytest.raises(RuntimeError, match="holds files in this directory") as info:
             change()
         assert "after the block ends" in str(info.value)
     assert on_disk(held)["Inside"] == 1
@@ -1569,8 +1608,8 @@ def test_raw_writes_to_other_files_are_allowed_in_a_block(ds):
         (nifti.parent / "new.nii.gz").rename(nifti.parent / "moved.nii.gz")
         (nifti.parent / "moved.nii.gz").unlink()
         (ds / "sub-03" / "anat").mkdir(parents=True)  # creating is not lost
-        (ds / "sub-03").rmtree()                     # holds no held file
-        (ds / "sub-02").rename(ds / "sub-04")        # nor does this one
+        (ds / "sub-03").rmtree()  # holds no held file
+        (ds / "sub-02").rename(ds / "sub-04")  # nor does this one
         # a read of a file the block covers is not a write
         assert json.loads((ds / "T1w.json").read_text()) == FILES["T1w.json"]
         with (ds / "T1w.json").open() as handle:
@@ -1585,7 +1624,7 @@ def test_a_raw_write_is_allowed_outside_the_root_and_after_the_block(local_ds):
     ds = local_ds
     outside = BidsPath(str(ds.parent), mode="w") / "outside.json"
     with ds["sub-01"]:
-        ds["T1w.json"].write_text("{}")             # not below the root
+        ds["T1w.json"].write_text("{}")  # not below the root
         outside.write_text("{}")
         with pytest.raises(RuntimeError):
             ds["sub-01"]["sub-01_T1w.json"].write_text("{}")
@@ -1667,11 +1706,12 @@ def test_a_raw_write_check_does_not_scan_the_new_files(local_ds, monkeypatch):
     with ds:
         for i in range(count):
             (ds / f"sub-{i:04d}" / f"sub-{i:04d}_T1w.json")["New"] = i
-        monkeypatch.setattr(T._Entry, "absent",
-                            lambda self: checked.append(self) or absent(self))
-        monkeypatch.setattr(T, "_within",
-                            lambda *places: checked.append(places)
-                            or within(*places))
+        monkeypatch.setattr(
+            T._Entry, "absent", lambda self: checked.append(self) or absent(self)
+        )
+        monkeypatch.setattr(
+            T, "_within", lambda *places: checked.append(places) or within(*places)
+        )
         for i in range(count):
             directory = ds / f"sub-{i:04d}"
             directory.mkdir(exist_ok=True)
@@ -1706,11 +1746,10 @@ def test_mkdir_where_the_block_holds_a_file_is_refused(ds):
     with ds.transaction() as tx:
         ds["new.json"] = {"n": 1}
         for path in (ds / "new.json", ds / "new.json" / "below"):
-            with pytest.raises(RuntimeError, match="holds a file at this "
-                               "path") as info:
+            with pytest.raises(RuntimeError, match="holds a file at this path") as info:
                 path.mkdir(parents=True)
             assert "after the block ends" in str(info.value)
-        (ds / "sub-09").mkdir()                     # elsewhere: allowed
+        (ds / "sub-09").mkdir()  # elsewhere: allowed
         (ds / "other.json" / "x").mkdir(parents=True)  # held by nothing
     assert tx.written == [ds / "new.json"]
     assert on_disk(ds / "new.json") == {"n": 1}
@@ -1724,7 +1763,7 @@ def test_a_directory_where_the_commit_writes_writes_nothing(local_ds):
         with ds.transaction() as tx:
             ds["T1w.json"]["Inside"] = 1
             ds["new.json"] = {"n": 1}
-            os.mkdir(os.fspath(ds / "new.json"))    # past brainfilter
+            os.mkdir(os.fspath(ds / "new.json"))  # past brainfilter
     assert tx.written == []
     assert on_disk(ds / "T1w.json") == FILES["T1w.json"]
     os.rmdir(os.fspath(ds / "new.json"))
@@ -1732,18 +1771,18 @@ def test_a_directory_where_the_commit_writes_writes_nothing(local_ds):
         with ds:
             ds["T1w.json"]["Inside"] = 1
             (ds / "sub-09" / "sub-09_T1w.json").write({"n": 1})
-            with open(os.fspath(ds / "sub-09"), "wb"):   # past brainfilter
+            with open(os.fspath(ds / "sub-09"), "wb"):  # past brainfilter
                 pass
     assert on_disk(ds / "T1w.json") == FILES["T1w.json"]
 
 
 # -- a value that cannot be written ---------------------------------------------------
 
+
 @pytest.mark.parametrize("file_first", [True, False])
 def test_a_file_and_a_file_below_it_write_nothing(ds, file_first):
     a = ds / "sub-09" / "a.json"
-    edits = [lambda: a.__setitem__("k", 1),
-             lambda: (a / "b.json").__setitem__("k", 2)]
+    edits = [lambda: a.__setitem__("k", 1), lambda: (a / "b.json").__setitem__("k", 2)]
     with pytest.raises(NotADirectoryError, match="nothing was written") as info:
         with ds.transaction() as tx:
             ds["T1w.json"]["Inside"] = 1
@@ -1765,10 +1804,13 @@ def test_a_nested_value_json_cannot_hold_names_its_file_and_key(ds):
     assert message.startswith(f"{ds / 'T1w.json'}: Extra.Coils[0].Name: ")
     assert "Object of type set is not JSON serializable" in message
     assert isinstance(info.value.__cause__, TypeError)
-    assert on_disk(ds / "T1w.json") == FILES["T1w.json"]   # nothing written
+    assert on_disk(ds / "T1w.json") == FILES["T1w.json"]  # nothing written
     assert ds["participants.tsv"].read_text() == PARTICIPANTS
-    with pytest.raises(ValueError, match=r"participants\.tsv: row 0 of "
-                       "column 'sex' holds a tab"):
+    with pytest.raises(
+        ValueError,
+        match=r"participants\.tsv: row 0 of "
+        "column 'sex' holds a tab",
+    ):
         with ds:
             ds["participants.tsv"]["sex"][0] = "a\tb"
     assert ds["participants.tsv"].read_text() == PARTICIPANTS
@@ -1776,9 +1818,8 @@ def test_a_nested_value_json_cannot_hold_names_its_file_and_key(ds):
 
 # -- a write through that a block opened meanwhile covers -----------------------------
 
-def test_a_write_through_that_got_there_first_is_read_by_the_block(
-    ds, monkeypatch
-):
+
+def test_a_write_through_that_got_there_first_is_read_by_the_block(ds, monkeypatch):
     import threading
     import time
 
@@ -1791,7 +1832,7 @@ def test_a_write_through_that_got_there_first_is_read_by_the_block(
         if threading.current_thread().name == "writer":
             writing.set()
             go.wait(5)
-            time.sleep(0.05)        # the block would read the old file now
+            time.sleep(0.05)  # the block would read the old file now
         real(path, data)
 
     monkeypatch.setattr(T, "write_file", write_file)
@@ -1800,7 +1841,7 @@ def test_a_write_through_that_got_there_first_is_read_by_the_block(
     def writer():
         try:
             ds["T1w.json"]["Outside"] = 1
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             errors.append(error)
 
     thread = threading.Thread(target=writer, name="writer")
@@ -1808,11 +1849,10 @@ def test_a_write_through_that_got_there_first_is_read_by_the_block(
     assert writing.wait(5)
     with ds:
         go.set()
-        ds["T1w.json"]["Inside"] = 1                # read once it is written
+        ds["T1w.json"]["Inside"] = 1  # read once it is written
     thread.join()
     assert errors == []
-    assert on_disk(ds / "T1w.json") == {**FILES["T1w.json"], "Outside": 1,
-                                        "Inside": 1}
+    assert on_disk(ds / "T1w.json") == {**FILES["T1w.json"], "Outside": 1, "Inside": 1}
 
 
 def test_a_write_through_that_a_block_got_ahead_of_raises(ds, monkeypatch):
@@ -1826,7 +1866,7 @@ def test_a_write_through_that_a_block_got_ahead_of_raises(ds, monkeypatch):
     def file_lock(path):
         if threading.current_thread().name == "writer":
             waiting.set()
-            go.wait(5)              # checked: no block yet; not yet locked
+            go.wait(5)  # checked: no block yet; not yet locked
         return real(path)
 
     monkeypatch.setattr(T, "file_lock", file_lock)
@@ -1835,14 +1875,14 @@ def test_a_write_through_that_a_block_got_ahead_of_raises(ds, monkeypatch):
     def writer():
         try:
             ds["T1w.json"]["Outside"] = 1
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             errors.append(error)
 
     thread = threading.Thread(target=writer, name="writer")
     thread.start()
     assert waiting.wait(5)
     with ds:
-        ds["T1w.json"]["Inside"] = 1                # read first
+        ds["T1w.json"]["Inside"] = 1  # read first
         go.set()
         thread.join()
     assert len(errors) == 1 and isinstance(errors[0], RuntimeError)

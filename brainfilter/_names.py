@@ -4,6 +4,7 @@ Everything here works on name strings only and never touches a filesystem,
 so it applies equally to local paths, remote paths, pure paths and paths
 that do not exist yet.
 """
+
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
@@ -14,10 +15,25 @@ from typing import NamedTuple
 # Datatype directories (`sub-<label>[/ses-<label>]/<datatype>/`): the
 # `objects.datatypes` of the official BIDS 1.11.2 schema, but `phenotype`,
 # which is a dataset-level directory.
-DATATYPES = frozenset({
-    "anat", "func", "dwi", "fmap", "perf", "beh", "eeg", "emg", "meg",
-    "ieeg", "pet", "micr", "nirs", "motion", "mrs",
-})
+DATATYPES = frozenset(
+    {
+        "anat",
+        "func",
+        "dwi",
+        "fmap",
+        "perf",
+        "beh",
+        "eeg",
+        "emg",
+        "meg",
+        "ieeg",
+        "pet",
+        "micr",
+        "nirs",
+        "motion",
+        "mrs",
+    }
+)
 
 # The datatype directories each data and metadata suffix of a raw dataset may
 # be in: every `suffixes`/`datatypes` pair of `rules.files.raw` in the official
@@ -51,9 +67,20 @@ RAW_SUFFIX_DATATYPES: dict[str, frozenset[str]] = {
     "electrodes": frozenset({"eeg", "emg", "ieeg", "meg"}),
     "emg": frozenset({"emg"}),
     "epi": frozenset({"fmap"}),
-    "events": frozenset({
-        "beh", "eeg", "emg", "func", "ieeg", "meg", "motion", "mrs", "nirs", "pet",
-    }),
+    "events": frozenset(
+        {
+            "beh",
+            "eeg",
+            "emg",
+            "func",
+            "ieeg",
+            "meg",
+            "motion",
+            "mrs",
+            "nirs",
+            "pet",
+        }
+    ),
     "expADC": frozenset({"dwi"}),
     "FA": frozenset({"dwi"}),
     "fieldmap": frozenset({"fmap"}),
@@ -102,14 +129,38 @@ RAW_SUFFIX_DATATYPES: dict[str, frozenset[str]] = {
     "phase2": frozenset({"fmap"}),
     "phasediff": frozenset({"fmap"}),
     "photo": frozenset({"eeg", "emg", "ieeg", "meg", "micr", "nirs"}),
-    "physio": frozenset({
-        "anat", "beh", "dwi", "eeg", "emg", "func", "ieeg", "meg", "motion",
-        "nirs", "perf", "pet",
-    }),
-    "physioevents": frozenset({
-        "anat", "beh", "dwi", "eeg", "emg", "func", "ieeg", "meg", "motion",
-        "nirs", "perf", "pet",
-    }),
+    "physio": frozenset(
+        {
+            "anat",
+            "beh",
+            "dwi",
+            "eeg",
+            "emg",
+            "func",
+            "ieeg",
+            "meg",
+            "motion",
+            "nirs",
+            "perf",
+            "pet",
+        }
+    ),
+    "physioevents": frozenset(
+        {
+            "anat",
+            "beh",
+            "dwi",
+            "eeg",
+            "emg",
+            "func",
+            "ieeg",
+            "meg",
+            "motion",
+            "nirs",
+            "perf",
+            "pet",
+        }
+    ),
     "PLI": frozenset({"micr"}),
     "R1map": frozenset({"anat"}),
     "R2map": frozenset({"anat"}),
@@ -121,10 +172,22 @@ RAW_SUFFIX_DATATYPES: dict[str, frozenset[str]] = {
     "SEM": frozenset({"micr"}),
     "SPIM": frozenset({"micr"}),
     "SR": frozenset({"micr"}),
-    "stim": frozenset({
-        "anat", "beh", "dwi", "eeg", "emg", "func", "ieeg", "meg", "motion",
-        "nirs", "perf", "pet",
-    }),
+    "stim": frozenset(
+        {
+            "anat",
+            "beh",
+            "dwi",
+            "eeg",
+            "emg",
+            "func",
+            "ieeg",
+            "meg",
+            "motion",
+            "nirs",
+            "perf",
+            "pet",
+        }
+    ),
     "svs": frozenset({"mrs"}),
     "T1map": frozenset({"anat"}),
     "T1rho": frozenset({"anat"}),
@@ -202,7 +265,9 @@ def _merged(*tables: dict[str, frozenset[str]]) -> dict[str, frozenset[str]]:
 # proposed. A name with another suffix is placed only in a datatype directory
 # that is given (see `BidsPathMixin.__floordiv__`).
 SUFFIX_DATATYPES: dict[str, frozenset[str]] = _merged(
-    RAW_SUFFIX_DATATYPES, DERIVATIVE_SUFFIX_DATATYPES, BEP_SUFFIX_DATATYPES,
+    RAW_SUFFIX_DATATYPES,
+    DERIVATIVE_SUFFIX_DATATYPES,
+    BEP_SUFFIX_DATATYPES,
 )
 
 # The level of the subject and session tables (`rules.files.common.tables`
@@ -230,11 +295,26 @@ TABULAR_DATA_SUFFIXES = frozenset({"beh", "motion", "blood"})
 # `perf.asllabeling`, `pet.blood`, the `photo` group, `meg.headshape`,
 # `meg.markers` and the `scans`/`sessions` tables, in `rules.files` of the
 # official BIDS 1.11.2 schema.
-COMPANION_SUFFIXES = frozenset({
-    "scans", "sessions", "events", "physio", "physioevents", "stim",
-    "channels", "electrodes", "coordsystem", "optodes", "aslcontext",
-    "asllabeling", "blood", "photo", "headshape", "markers",
-})
+COMPANION_SUFFIXES = frozenset(
+    {
+        "scans",
+        "sessions",
+        "events",
+        "physio",
+        "physioevents",
+        "stim",
+        "channels",
+        "electrodes",
+        "coordsystem",
+        "optodes",
+        "aslcontext",
+        "asllabeling",
+        "blood",
+        "photo",
+        "headshape",
+        "markers",
+    }
+)
 
 # Companion suffixes whose files are neither metadata nor recordings: in
 # `rules.files.raw` of the official BIDS 1.11.2 schema, the `photo` of a
@@ -311,51 +391,63 @@ DIRECTORY_EXTENSIONS = frozenset({".ds", ".mefd", ".ome.zarr"})
 OPTIONAL_FOLDERS = ("derivatives", "sourcedata", "code", "stimuli")
 
 # Dataset-level files.
-TOP_LEVEL_FILES = frozenset({
-    "dataset_description.json", "participants.tsv", "participants.json",
-    "samples.tsv", "samples.json", "genetic_info.json",
-    "README", "README.md", "README.txt", "README.rst",
-    "CHANGES", "LICENSE", "CITATION.cff", ".bidsignore",
-})
+TOP_LEVEL_FILES = frozenset(
+    {
+        "dataset_description.json",
+        "participants.tsv",
+        "participants.json",
+        "samples.tsv",
+        "samples.json",
+        "genetic_info.json",
+        "README",
+        "README.md",
+        "README.txt",
+        "README.rst",
+        "CHANGES",
+        "LICENSE",
+        "CITATION.cff",
+        ".bidsignore",
+    }
+)
 
 # Entity keys in the order BIDS 1.11.2 puts them in a file name
 # (`rules/entities.yaml` of the official schema).
 SORTED_ENTITIES = (
-    "sub",          # subject
-    "tpl",          # template
-    "ses",          # session
-    "cohort",       # cohort
-    "sample",       # sample
-    "task",         # task
-    "tracksys",     # tracking system
-    "acq",          # acquisition
-    "nuc",          # nucleus
-    "voi",          # volume of interest
-    "ce",           # contrast enhancement
-    "trc",          # tracer
-    "stain",        # stain
-    "rec",          # reconstruction
-    "dir",          # phase-encoding direction
-    "run",          # run
-    "mod",          # corresponding modality
-    "echo",         # echo
-    "flip",         # flip angle
-    "inv",          # inversion time
-    "mt",           # magnetization transfer
-    "part",         # magnitude/phase/real/imaginary
-    "proc",         # processed (on device)
-    "hemi",         # hemisphere
-    "space",        # coordinate space
-    "split",        # split file index
-    "recording",    # recording
-    "chunk",        # chunk index
-    "atlas",        # atlas
-    "seg",          # segmentation
-    "scale",        # scale
-    "res",          # resolution
-    "den",          # density
-    "label",        # label
-    "desc",         # description (kept last by convention)
+    "sub",  # subject
+    "tpl",  # template
+    "ses",  # session
+    "cohort",  # cohort
+    "sample",  # sample
+    "task",  # task
+    "tracksys",  # tracking system
+    "acq",  # acquisition
+    "nuc",  # nucleus
+    "voi",  # volume of interest
+    "ce",  # contrast enhancement
+    "trc",  # tracer
+    "stain",  # stain
+    "rec",  # reconstruction
+    "dir",  # phase-encoding direction
+    "run",  # run
+    "mod",  # corresponding modality
+    "echo",  # echo
+    "flip",  # flip angle
+    "inv",  # inversion time
+    "mt",  # magnetization transfer
+    "part",  # magnitude/phase/real/imaginary
+    "proc",  # processed (on device)
+    "hemi",  # hemisphere
+    "space",  # coordinate space
+    "split",  # split file index
+    "recording",  # recording
+    "chunk",  # chunk index
+    "atlas",  # atlas
+    "seg",  # segmentation
+    "scale",  # scale
+    "res",  # resolution
+    "den",  # density
+    "label",  # label
+    "desc",  # description (kept last by convention)
 )
 
 # The long name of each entity whose long name is not its key, from
@@ -386,9 +478,16 @@ ENTITY_LONG_NAMES = {
 # Index entities: their value is a non-negative integer, so `run-1` and
 # `run-01` are the same run. The entities whose `format` is `index` in
 # `objects.entities` of the official BIDS 1.11.2 schema.
-INDEX_ENTITIES = frozenset({
-    "chunk", "echo", "flip", "inv", "run", "split",
-})
+INDEX_ENTITIES = frozenset(
+    {
+        "chunk",
+        "echo",
+        "flip",
+        "inv",
+        "run",
+        "split",
+    }
+)
 
 # Characters that would change how a name splits back into its parts.
 _RESERVED = frozenset("_-./")
@@ -451,7 +550,7 @@ def parse_name(name: str) -> ParsedName:
     with an empty key or label, a repeated entity, a hidden name) is not a
     BIDS name: it has no entities and no suffix. Parsing never raises.
     """
-    if name[:1] == ".":     # hidden: never a BIDS name
+    if name[:1] == ".":  # hidden: never a BIDS name
         lead = len(name) - len(name.lstrip("."))
         stem, dot, ext = name[lead:].partition(".")
         return ParsedName(name[:lead] + stem, dot + ext, {}, None)
@@ -556,11 +655,12 @@ def role_of(name: str, parent_name: str) -> str | None:
     if ext == ".tsv":
         return "table"
     if (
-        parsed.suffix in DATA_ROLES and parsed.extension
+        parsed.suffix in DATA_ROLES
+        and parsed.extension
         and not is_metadata(parsed.suffix, ext)
         and ext not in DIRECTORY_EXTENSIONS
     ):
-        return parsed.suffix    # a data file: `sub-01_dwi.nii.gz`
+        return parsed.suffix  # a data file: `sub-01_dwi.nii.gz`
     return None
 
 
@@ -593,8 +693,10 @@ def data_directory(parts: Sequence[str]) -> int | None:
 def _label_folder(part: str, key: str) -> bool:
     """Whether `part` is a `<key>-<label>` folder name (`sub-01`, `ses-1`)."""
     return (
-        part.startswith(key) and len(part) > len(key)
-        and "_" not in part and "." not in part
+        part.startswith(key)
+        and len(part) > len(key)
+        and "_" not in part
+        and "." not in part
     )
 
 
@@ -623,7 +725,7 @@ def datatype_index(parts: Sequence[str]) -> int | None:
     `parts` are relative to the dataset root, or anchored (an absolute or
     store path), and then the root is guessed (see `guess_root`).
     """
-    n = len(parts) - 1          # the last part is the file
+    n = len(parts) - 1  # the last part is the file
     i = _root_offset(parts)
     while n - i > 2 and parts[i] == "derivatives":
         i += 2
@@ -727,14 +829,13 @@ def is_companion_recording(suffix: str | None, extension: str) -> bool:
     too, and a companion of the recordings it applies to.
     """
     return (
-        suffix in COMPANION_SUFFIXES and suffix not in COMPANION_FILES
+        suffix in COMPANION_SUFFIXES
+        and suffix not in COMPANION_FILES
         and not is_metadata(suffix, extension)
     )
 
 
-def meg_system_file(
-    entities: dict, suffix: str | None, extension: str
-) -> str | None:
+def meg_system_file(entities: dict, suffix: str | None, extension: str) -> str | None:
     """Return `"calibration"` or `"crosstalk"` for a MEG system file, else `None`.
 
     A name with the `meg` suffix, an `acq` label of `MEG_SYSTEM_FILES`
@@ -749,9 +850,7 @@ def meg_system_file(
     return None
 
 
-def is_companion_file(
-    suffix: str | None, extension: str, entities: dict
-) -> bool:
+def is_companion_file(suffix: str | None, extension: str, entities: dict) -> bool:
     """Whether a file that is not metadata describes recordings without being one.
 
     A `photo`, `headshape` or `markers` file that is not metadata (see
@@ -824,16 +923,23 @@ def parse_path(path: object) -> ParsedPath:
     p = PurePosixPath(path)
     parts = p.parts
     i = data_directory(parts)
-    item = p if i is None else PurePosixPath(*parts[:i + 1])
+    item = p if i is None else PurePosixPath(*parts[: i + 1])
     parsed = parse_name(item.name)
     return ParsedPath(
-        p.as_posix(), item.parent, parsed.entities, parsed.suffix,
-        parsed.extension, datatype_of(parts), item.as_posix(),
+        p.as_posix(),
+        item.parent,
+        parsed.entities,
+        parsed.suffix,
+        parsed.extension,
+        datatype_of(parts),
+        item.as_posix(),
     )
 
 
 def _parse_parts(
-    path: str, parts: list[str], boundary: object = False,
+    path: str,
+    parts: list[str],
+    boundary: object = False,
 ) -> ParsedPath:
     """`parse_path` of a normal `/`-separated string, split into `parts`.
 
@@ -843,11 +949,16 @@ def _parse_parts(
     if i is None:
         item, name, below = path, parts[-1], len(parts) - 1
     else:
-        item, name, below = "/".join(parts[:i + 1]), parts[i], i
+        item, name, below = "/".join(parts[: i + 1]), parts[i], i
     parsed = parse_name(name)
     return ParsedPath(
-        path, _directory("/".join(parts[:below])), parsed.entities,
-        parsed.suffix, parsed.extension, datatype_of(parts), item,
+        path,
+        _directory("/".join(parts[:below])),
+        parsed.entities,
+        parsed.suffix,
+        parsed.extension,
+        datatype_of(parts),
+        item,
     )
 
 
@@ -905,7 +1016,9 @@ def applies_to(
 
 
 def applies_by_name(
-    meta: ParsedPath, data: ParsedPath, companions: bool = True,
+    meta: ParsedPath,
+    data: ParsedPath,
+    companions: bool = True,
     acq: bool = True,
 ) -> bool:
     """`applies_to`, for a `meta` known to be in `data`'s directory or above.
@@ -915,16 +1028,16 @@ def applies_by_name(
     """
     system = meg_system_file(meta.entities, meta.suffix, meta.extension)
     if system is not None:
-        if not companions or data.suffix != meta.suffix or meg_system_file(
-            data.entities, data.suffix, data.extension
-        ) is not None:
+        if (
+            not companions
+            or data.suffix != meta.suffix
+            or meg_system_file(data.entities, data.suffix, data.extension) is not None
+        ):
             return False
         companion = True
     else:
         companion = meta.suffix != data.suffix
-        if companion and (
-            not companions or meta.suffix not in COMPANION_SUFFIXES
-        ):
+        if companion and (not companions or meta.suffix not in COMPANION_SUFFIXES):
             return False
     if meta.datatype and meta.datatype != data.datatype:
         return False
@@ -974,8 +1087,10 @@ def acq_required(
         data = parse_path(data)
         other = data.entities.get("acq")
         if (
-            other is not None and same_label("acq", label, other)
-            and data.has_companions and applies(meta, data, acq=False)
+            other is not None
+            and same_label("acq", label, other)
+            and data.has_companions
+            and applies(meta, data, acq=False)
         ):
             return True
     return False
@@ -986,9 +1101,14 @@ def acq_required(
 KINDS = ("data", "companion", "sidecar", "table", "dataset", "other")
 
 # Files at the root of a dataset that describe the dataset as a whole.
-DATASET_FILES = frozenset({
-    "dataset_description.json", "CHANGES", "LICENSE", "CITATION.cff",
-})
+DATASET_FILES = frozenset(
+    {
+        "dataset_description.json",
+        "CHANGES",
+        "LICENSE",
+        "CITATION.cff",
+    }
+)
 
 # Tables of the dataset (`participants.tsv`) and of its subjects and
 # sessions (`sub-01_sessions.tsv`, `sub-01_ses-1_scans.tsv`).
@@ -1057,9 +1177,7 @@ def path_kind(parts: Sequence[str]) -> str:
     if ext == ".tsv" and suffix in TABULAR_DATA_SUFFIXES:
         # a recording (`beh`, `motion`, `blood`), even if a companion too
         return "data" if len(parts) > 1 and entities else "other"
-    if is_companion(suffix, ext, entities) or is_companion_file(
-        suffix, ext, entities
-    ):
+    if is_companion(suffix, ext, entities) or is_companion_file(suffix, ext, entities):
         return "companion"
     if len(parts) > 1 and entities and not is_metadata(suffix, ext):
         return "data"

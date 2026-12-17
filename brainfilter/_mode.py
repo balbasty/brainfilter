@@ -12,6 +12,7 @@ transaction would lose: to a JSON or TSV file below its root, to a
 directory holding a file it holds, or a directory made where it holds a
 file (see `transaction.refuse_raw_write`).
 """
+
 from __future__ import annotations
 
 import functools
@@ -29,9 +30,17 @@ from brainfilter.transaction import (
     writing_file,
 )
 
-__all__ = ["MODES", "FilteredOutError", "ReadOnlyError", "arequire_listable",
-           "check_mode", "guard_members", "is_read_only", "require_listable",
-           "require_writable"]
+__all__ = [
+    "MODES",
+    "FilteredOutError",
+    "ReadOnlyError",
+    "arequire_listable",
+    "check_mode",
+    "guard_members",
+    "is_read_only",
+    "require_listable",
+    "require_writable",
+]
 
 MODES = ("r", "w")
 
@@ -68,14 +77,22 @@ _WRITING = frozenset("wax+")
 
 # The errors of a member that acted on nothing: it changed nothing.
 _NOTHING_DONE = (
-    FileNotFoundError, FileExistsError, NotADirectoryError, IsADirectoryError,
+    FileNotFoundError,
+    FileExistsError,
+    NotADirectoryError,
+    IsADirectoryError,
 )
 
 # What each member's own path is: a folder (`True`), a file (`False`), or
 # either (left out).
 _IS_DIR = {
-    "mkdir": True, "rmdir": True, "write_text": False, "write_bytes": False,
-    "open": False, "unlink": False, "hardlink_to": False,
+    "mkdir": True,
+    "rmdir": True,
+    "write_text": False,
+    "write_bytes": False,
+    "open": False,
+    "unlink": False,
+    "hardlink_to": False,
     "symlink_to": False,
 }
 
@@ -83,9 +100,16 @@ _IS_DIR = {
 _MOVES = frozenset({"rename", "replace", "move", "move_into"})
 
 # The members that may write a folder at their destination.
-_TREES = frozenset({
-    "rename", "replace", "move", "move_into", "copy", "copy_into",
-})
+_TREES = frozenset(
+    {
+        "rename",
+        "replace",
+        "move",
+        "move_into",
+        "copy",
+        "copy_into",
+    }
+)
 
 # What a member does to its destination, said in the error of a raw write
 # that a transaction refuses.
@@ -160,7 +184,9 @@ def require_writable(path: object, verb: str) -> None:
 
 
 def require_listable(
-    path: object, verb: str, is_dir: bool | None = None,
+    path: object,
+    verb: str,
+    is_dir: bool | None = None,
     filt: Any = None,  # noqa: ANN401
 ) -> None:
     """Raise `FilteredOutError` if a virtual path would not list `path`.
@@ -175,7 +201,7 @@ def require_listable(
     if filt is None:
         filt = getattr(path, "_filt", None)
     else:
-        filt.prepare()      # where its dataset's tree is
+        filt.prepare()  # where its dataset's tree is
         if filt.parts(path) is None:
             return
     if filt is not None and filt.virtual and not filt.would_list(path, is_dir):
@@ -183,7 +209,9 @@ def require_listable(
 
 
 async def arequire_listable(
-    path: object, verb: str, is_dir: bool | None = None,
+    path: object,
+    verb: str,
+    is_dir: bool | None = None,
     filt: Any = None,  # noqa: ANN401
 ) -> None:
     """Raise `FilteredOutError` if a virtual path would not list `path` (async)."""
@@ -193,9 +221,7 @@ async def arequire_listable(
         await filt.aprepare()
         if filt.parts(path) is None:
             return
-    if filt is not None and filt.virtual and not (
-        await filt.awould_list(path, is_dir)
-    ):
+    if filt is not None and filt.virtual and not (await filt.awould_list(path, is_dir)):
         raise _filtered_out(path, verb)
 
 
@@ -308,7 +334,9 @@ def _guard(owner: type, name: str, real: Callable) -> Callable:
     # (a string or a `pathlib` path is placed too), and not of a member
     # that raised for want of what it acts on, which changed nothing.
     def done(
-        self: Any, args: tuple, kwargs: dict,  # noqa: ANN401
+        self: Any,  # noqa: ANN401
+        args: tuple,
+        kwargs: dict,
         error: BaseException | None,
     ) -> None:
         if not writes(args, kwargs):
@@ -317,11 +345,9 @@ def _guard(owner: type, name: str, real: Callable) -> Callable:
             counted()
             return
         member = name if error is None else None
-        destination = None if target is None else (
-            argument(args, kwargs, target)
-        )
-        written = [] if destination is None else (
-            _destinations(name, self, destination)
+        destination = None if target is None else (argument(args, kwargs, target))
+        written = (
+            [] if destination is None else (_destinations(name, self, destination))
         )
         for each in written or [destination]:
             changed(self, member, each)
@@ -329,11 +355,11 @@ def _guard(owner: type, name: str, real: Callable) -> Callable:
     # A filtered copy checks and tells of each file itself (see `_COPIES`).
     def filtered_copy(self: Any, kwargs: dict) -> bool:  # noqa: ANN401
         return name in _COPIES and (
-            getattr(self, "_filt", None) is not None
-            or kwargs.get("filter") is not None
+            getattr(self, "_filt", None) is not None or kwargs.get("filter") is not None
         )
 
     if inspect.iscoroutinefunction(real):
+
         async def member(self: Any, *args, **kwargs) -> Any:  # noqa: ANN401
             check(self, args, kwargs)
             if filtered_copy(self, kwargs):
@@ -351,6 +377,7 @@ def _guard(owner: type, name: str, real: Callable) -> Callable:
             done(self, args, kwargs, None)
             return result
     else:
+
         def member(self: Any, *args, **kwargs) -> Any:  # noqa: ANN401
             check(self, args, kwargs)
             if filtered_copy(self, kwargs):
@@ -383,13 +410,15 @@ def _destinations(name: str, path: Any, destination: object) -> list:  # noqa: A
         written = in_family(destination, family)
         if name in _INTO:
             return [written / path.name]
-        if name == "download_to" and written.is_local() and os.path.isdir(
-            os.fspath(written)
+        if (
+            name == "download_to"
+            and written.is_local()
+            and os.path.isdir(os.fspath(written))
         ):
             # Into a directory (which is not changed), under the path's name.
             return [written / path.name]
         return [written]
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
 
 

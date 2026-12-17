@@ -170,6 +170,7 @@ neither is lost: through the sync family across the threads of the
 process, and through the async family across the tasks of one event loop.
 Writes from other processes are not coordinated: the last replace wins.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -214,9 +215,7 @@ _REGISTRY_LOCK = threading.Lock()
 _REGISTRY: list[_TransactionBase] = []
 
 
-def active_for(
-    path: object, *, write: bool = False
-) -> _TransactionBase | None:
+def active_for(path: object, *, write: bool = False) -> _TransactionBase | None:
     """Return the open transaction that covers `path`, or `None`.
 
     A transaction that has closed (or is committing) is not active, but a
@@ -307,9 +306,7 @@ def marking_through(path: object) -> Iterator[None]:
     """
     location = _location(path)
     with _REGISTRY_LOCK:
-        holder = next(
-            (tx for tx in _REGISTRY if location in tx._buffer.claimed), None
-        )
+        holder = next((tx for tx in _REGISTRY if location in tx._buffer.claimed), None)
         if holder is None:
             _THROUGH[location] = _THROUGH.get(location, 0) + 1
     if holder is not None:
@@ -341,9 +338,7 @@ def writing_through() -> Iterator[None]:
 
 # Whether this context is in `write_file`, which tells of the file it
 # writes once (see `writing_file`).
-_WRITING_FILE: ContextVar[bool] = ContextVar(
-    "brainfilter_writing_file", default=False
-)
+_WRITING_FILE: ContextVar[bool] = ContextVar("brainfilter_writing_file", default=False)
 
 
 def writing_file() -> bool:
@@ -472,14 +467,28 @@ _UNPLACED: weakref.WeakSet = weakref.WeakSet()
 # The members that may move, remove or replace a folder above the one a
 # listener watches (a stage or a copy of a whole tree included), which
 # every listener is told of.
-_MOVES = frozenset({
-    None, "rmdir", "rename", "replace", "move", "move_into", "symlink_to",
-    "staged", "upload_from", "copy", "copy_into", "download_to",
-})
+_MOVES = frozenset(
+    {
+        None,
+        "rmdir",
+        "rename",
+        "replace",
+        "move",
+        "move_into",
+        "symlink_to",
+        "staged",
+        "upload_from",
+        "copy",
+        "copy_into",
+        "download_to",
+    }
+)
 
 
 def changed(
-    path: object = None, member: str | None = None, target: object = None,
+    path: object = None,
+    member: str | None = None,
+    target: object = None,
 ) -> None:
     """Count one change of a store made through brainfilter, and tell of it.
 
@@ -503,12 +512,13 @@ def changed(
     with _CHANGES_LOCK:
         if member in _MOVES or places == (None, None):
             listeners = {
-                listener for watching in _LISTENERS.values()
-                for listener in watching
+                listener for watching in _LISTENERS.values() for listener in watching
             }
         else:
             listeners = {
-                listener for at in places if at is not None
+                listener
+                for at in places
+                if at is not None
                 for depth in range(len(at) + 1)
                 for listener in _LISTENERS.get(at[:depth], ())
             }
@@ -593,12 +603,11 @@ def entered(root: object) -> _TransactionBase:
     for tx in reversed(_ACTIVE.get()):
         if tx._root is root and tx._state == _OPEN:
             return tx
-    raise RuntimeError(
-        f"no transaction was opened by `with` on {str(root)!r} here"
-    )
+    raise RuntimeError(f"no transaction was opened by `with` on {str(root)!r} here")
 
 
 # -- locations (pure, apart from resolving local symbolic links) -------------------
+
 
 def _lexical(path: Any) -> Any:  # noqa: ANN401
     """Return `path` with its `.` and `..` parts collapsed, lexically.
@@ -658,6 +667,7 @@ def _write_path(path: Any, location: tuple[str, Any]) -> Any:  # noqa: ANN401
 
 # -- one write at a time per file ---------------------------------------------------
 
+
 class _Slot:
     """A lock, and how many writes hold it or wait for it."""
 
@@ -678,8 +688,9 @@ _LOCKS: dict[object, _Slot] = {}
 _ALOCKS: dict[asyncio.AbstractEventLoop, dict[object, _Slot]] = {}
 
 
-def _take(table: dict[object, _Slot], location: object,
-          new: Callable[[], object]) -> _Slot:
+def _take(
+    table: dict[object, _Slot], location: object, new: Callable[[], object]
+) -> _Slot:
     slot = table.get(location)
     if slot is None:
         slot = table[location] = _Slot(new())
@@ -737,6 +748,7 @@ async def afile_lock(path: object) -> AsyncIterator[None]:
 
 
 # -- the buffer (pure) ------------------------------------------------------------
+
 
 class _Entry:
     """One file held by a transaction."""
@@ -872,7 +884,10 @@ class _Buffer:
             entry = self._entries.get(location)
             if entry is None:
                 entry = self._entries[location] = _Entry(
-                    _write_path(path, location), kind, content, original,
+                    _write_path(path, location),
+                    kind,
+                    content,
+                    original,
                     missing=text is None,
                 )
                 self._index(location, entry)
@@ -897,13 +912,10 @@ class _Buffer:
         if self._below.get(location):
             return True
         return any(
-            not entry.absent()
-            for entry in list(self._missing_below.get(location, ()))
+            not entry.absent() for entry in list(self._missing_below.get(location, ()))
         )
 
-    def file_at_or_above(
-        self, location: tuple[str, Any], top: tuple[str, Any]
-    ) -> bool:
+    def file_at_or_above(self, location: tuple[str, Any], top: tuple[str, Any]) -> bool:
         """Whether a held file with content is at `location`, or above it.
 
         Only the places from `location` up to `top` are looked at.
@@ -985,9 +997,7 @@ def _key_path(content: object) -> str:
     value = content
     while isinstance(value, (dict, list, tuple)) and id(value) not in seen:
         seen.add(id(value))
-        items = (
-            value.items() if isinstance(value, dict) else enumerate(value)
-        )
+        items = value.items() if isinstance(value, dict) else enumerate(value)
         for key, item in items:
             if isinstance(value, dict) and isinstance(key, str):
                 part = f".{key}" if parts else key
@@ -1019,11 +1029,12 @@ def _content_error(entry: _Entry, error: Exception) -> Exception | None:
             where = f"{where}: {keys}"
     try:
         return type(error)(f"{where}: {error}")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
 # -- errors ---------------------------------------------------------------------
+
 
 class TransactionError(OSError):
     """Writing the files of a transaction failed partway.
@@ -1156,9 +1167,7 @@ class _TransactionBase:
 
     def _open(self) -> None:
         if self._state != _NEW:
-            raise RuntimeError(
-                "a transaction can be entered once; start a new one"
-            )
+            raise RuntimeError("a transaction can be entered once; start a new one")
         # A transaction that has closed is still listed in the tasks that
         # were started inside it; it no longer counts.
         active = tuple(t for t in _ACTIVE.get() if t._state == _OPEN)
@@ -1284,8 +1293,7 @@ class _TransactionBase:
 
     def _closed_error(self, path: object) -> RuntimeError:
         when = (
-            "is being committed" if self._state == _COMMITTING
-            else "has already closed"
+            "is being committed" if self._state == _COMMITTING else "has already closed"
         )
         return RuntimeError(
             f"cannot edit {str(path)!r}: the transaction on "
@@ -1307,7 +1315,10 @@ class _TransactionBase:
         )
 
     def _holds_at(
-        self, location: tuple[str, Any], path: Any, member: str  # noqa: ANN401
+        self,
+        location: tuple[str, Any],
+        path: Any,  # noqa: ANN401
+        member: str,
     ) -> str | None:
         """Say what this transaction covers at `location`, or `None`.
 
@@ -1345,9 +1356,9 @@ class _TransactionBase:
         self, path: object, member: str, verb: str, held: str
     ) -> RuntimeError:
         where = (
-            "open" if self._state == _OPEN and any(
-                tx is self for tx in _ACTIVE.get()
-            ) else f"{_doing(self)} in another thread or task"
+            "open"
+            if self._state == _OPEN and any(tx is self for tx in _ACTIVE.get())
+            else f"{_doing(self)} in another thread or task"
         )
         if held == "file":
             why = (
@@ -1390,9 +1401,7 @@ class _TransactionBase:
         """
         return in_family(path, self._family)._bare().with_mode("w")
 
-    def _failed(
-        self, plan: list, index: int, error: Exception
-    ) -> TransactionError:
+    def _failed(self, plan: list, index: int, error: Exception) -> TransactionError:
         return TransactionError(
             self._root,
             [path for path, _ in plan[:index]],
@@ -1403,15 +1412,18 @@ class _TransactionBase:
     def _interrupted(self, plan: list, index: int, error: BaseException) -> None:
         """Note on `error` which files were written before it interrupted."""
         current = str(plan[index][0])
-        _add_note(error, (
-            f"the transaction on {str(self._root)!r} was interrupted "
-            f"writing {current!r}; "
-            + _report(
-                [path for path, _ in plan[:index]],
-                [path for path, _ in plan[index:]],
-            )
-            + f" ({current!r} is either the old file or the new one)"
-        ))
+        _add_note(
+            error,
+            (
+                f"the transaction on {str(self._root)!r} was interrupted "
+                f"writing {current!r}; "
+                + _report(
+                    [path for path, _ in plan[:index]],
+                    [path for path, _ in plan[index:]],
+                )
+                + f" ({current!r} is either the old file or the new one)"
+            ),
+        )
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({str(self._root)!r})"

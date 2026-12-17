@@ -4,6 +4,7 @@ The operators combine what each filter says about a name, whatever its
 kind; with `associated`, the files that go with the kept ones follow once.
 Every walk is checked against `select` on the full listing.
 """
+
 import pickle
 import re
 
@@ -79,6 +80,7 @@ def _images(kept):
 
 # -- the examples of the issue -----------------------------------------------
 
+
 def test_any_of_acquisitions_and_a_run_or_a_session(store):
     f = F(acq={"a", "b"}) & (F(run=1) | F(ses=2))
     kept = _kept(f, store)
@@ -118,10 +120,10 @@ COMBINATIONS = [
 @pytest.mark.anyio
 async def test_awalk_keeps_what_walk_keeps(store, request):
     expected = [_kept(f, store) for f in COMBINATIONS]
-    root = AsyncBidsPath(ROOT)      # a synchronous store, in a thread
+    root = AsyncBidsPath(ROOT)  # a synchronous store, in a thread
     for f, kept in zip(COMBINATIONS, expected):
         assert _rel(await awalk(f, root), root) == kept
-    request.getfixturevalue("async_memory")     # now natively async
+    request.getfixturevalue("async_memory")  # now natively async
     root = AsyncBidsPath(ROOT)
     assert type(root.wrapped).__name__ == "AsyncFSPath"
     for f, kept in zip(COMBINATIONS, expected):
@@ -132,9 +134,16 @@ async def test_awalk_keeps_what_walk_keeps(store, request):
 # -- what the operators mean ---------------------------------------------------
 
 FILTERS = [
-    F(sub="01"), F(ses="2"), F(datatype="anat"), F(task="rest"),
-    F(acq={"a", Missing}), F(RepetitionTime=2), F(RepetitionTime=Missing),
-    F(participants={"group": "b"}), F(acq=Present), F(suffix="T2w"),
+    F(sub="01"),
+    F(ses="2"),
+    F(datatype="anat"),
+    F(task="rest"),
+    F(acq={"a", Missing}),
+    F(RepetitionTime=2),
+    F(RepetitionTime=Missing),
+    F(participants={"group": "b"}),
+    F(acq=Present),
+    F(suffix="T2w"),
 ]
 
 
@@ -146,9 +155,7 @@ def test_de_morgan(store):
 
 def test_or_keeps_what_either_keeps(store):
     for f, g in zip(FILTERS, FILTERS[1:]):
-        assert set(_kept(f | g, store)) == set(_kept(f, store)) | set(
-            _kept(g, store)
-        )
+        assert set(_kept(f | g, store)) == set(_kept(f, store)) | set(_kept(g, store))
 
 
 def test_and_of_different_keywords_is_one_filter(store):
@@ -166,15 +173,14 @@ def test_and_of_different_keywords_is_one_filter(store):
 def test_not_keeps_the_other_data_files(store):
     for f in FILTERS:
         images = set(_images(FILES))
-        assert set(_images(_kept(~f, store))) == images - set(
-            _images(_kept(f, store))
-        )
+        assert set(_images(_kept(~f, store))) == images - set(_images(_kept(f, store)))
 
 
 def test_the_metadata_follows_the_kept_data_once(store):
     # the rest sidecar describes images kept through either side
-    kept = _kept(F(sub="01", task="rest") | F(sub="03", task="rest"), store,
-                 associated=True)
+    kept = _kept(
+        F(sub="01", task="rest") | F(sub="03", task="rest"), store, associated=True
+    )
     assert kept.count("task-rest_bold.json") == 1
     assert len(kept) == len(set(kept))
     # and an image kept by both sides is kept once
@@ -193,14 +199,12 @@ def test_a_name_matches_a_combination_once(store):
     assert len(kept) == len(set(kept))
     # a sidecar is matched on its own name, as an image is
     assert "task-rest_bold.json" not in _kept(F(datatype="anat"), store)
-    assert "task-rest_bold.json" in _kept(
-        F(datatype="anat") | ~F(task="nback"), store
-    )
+    assert "task-rest_bold.json" in _kept(F(datatype="anat") | ~F(task="nback"), store)
 
 
 def test_a_sidecar_that_describes_nothing_is_matched_on_its_name(store):
     # T2w.json and acq-z_T1w.json describe no image, which does not matter
-    assert "T2w.json" not in _kept(F(acq="a"), store)        # no acq
+    assert "T2w.json" not in _kept(F(acq="a"), store)  # no acq
     assert "T2w.json" in _kept(~F(acq="a"), store)
     assert "T2w.json" not in _kept(F(acq=Present), store)
     assert "T2w.json" in _kept(~F(acq=Present), store)
@@ -260,6 +264,7 @@ async def test_each_sidecar_is_read_once_asynchronously(
 
 # -- exclude -----------------------------------------------------------------
 
+
 def test_exclude_is_a_condition_of_its_own_filter(store):
     f = F(sub="01", exclude="*.json") | F(sub="03")
     kept = _kept(f, store)
@@ -304,6 +309,7 @@ def test_exclude_can_be_turned_around(store):
 
 # -- options on the whole dataset ----------------------------------------------
 
+
 def test_folders_and_bidsignore_apply_to_the_whole_combination(store):
     root = BidsPath(ROOT, mode="w")
     (root / "derivatives/x/dataset_description.json").parent.mkdir(parents=True)
@@ -339,12 +345,15 @@ def test_disagreeing_options_are_refused():
     assert F().folders == frozenset() and F().bidsignore is True
 
 
-@pytest.mark.parametrize("f", [
-    F(sub=1, RepetitionTime=2, include="*.nii.gz"),
-    F(sub=1, folders="code") | ~F(ses=2, bidsignore=False),
-    F(entities={"acq": "a"}, sidecar={"EchoTime": 1}, participants={"g": "a"}),
-    F(suffix="T1w", associated={"sidecar"}) & F(task=Not("rest")),
-])
+@pytest.mark.parametrize(
+    "f",
+    [
+        F(sub=1, RepetitionTime=2, include="*.nii.gz"),
+        F(sub=1, folders="code") | ~F(ses=2, bidsignore=False),
+        F(entities={"acq": "a"}, sidecar={"EchoTime": 1}, participants={"g": "a"}),
+        F(suffix="T1w", associated={"sidecar"}) & F(task=Not("rest")),
+    ],
+)
 def test_options_replaced_on_every_filter_of_an_expression(f):
     g = f._with_options(associated=True, folders=["code"], bidsignore=False)
     assert g._settings() == bf._Settings(
@@ -356,8 +365,10 @@ def test_options_replaced_on_every_filter_of_an_expression(f):
         assert leaf._options == g._options
     assert len(g._leaves) == len(f._leaves) and g._node == f._node
     names = [
-        "sub-1/anat/sub-1_acq-a_T1w.nii.gz", "sub-1/ses-2/func/x_bold.json",
-        "sub-2/anat/sub-2_T1w.json", "code/a.py",
+        "sub-1/anat/sub-1_acq-a_T1w.nii.gz",
+        "sub-1/ses-2/func/x_bold.json",
+        "sub-2/anat/sub-2_T1w.json",
+        "code/a.py",
     ]
     assert [g.matches(n) for n in names] == [f.matches(n) for n in names]
     for shown in ("associated=True", "folders=['code']", "bidsignore=False"):
@@ -379,12 +390,13 @@ def test_options_replace_disagreeing_ones():
     # a filter shared in an expression stays one filter
     h = F(sub=1)
     shared = (h & F(ses=1)) | (h & F(ses=2))
-    assert len(shared._with_options(bidsignore=False)._leaves) == len(
-        shared._leaves
-    ) == 3
+    assert (
+        len(shared._with_options(bidsignore=False)._leaves) == len(shared._leaves) == 3
+    )
 
 
 # -- the combination as an object ----------------------------------------------
+
 
 def test_a_combination_is_a_filter():
     f, g, h = F(sub=1), F(ses=2), F(task="rest")
@@ -392,8 +404,10 @@ def test_a_combination_is_a_filter():
         assert isinstance(c, F)
     assert ~~f is f
     assert ~~(f | g) is not None and repr(~~(f | g)) == repr(f | g)
-    assert repr(f & g & h) == repr(f & (g & h)) == (
-        "BidsFilter(sub=1) & BidsFilter(ses=2) & BidsFilter(task='rest')"
+    assert (
+        repr(f & g & h)
+        == repr(f & (g & h))
+        == ("BidsFilter(sub=1) & BidsFilter(ses=2) & BidsFilter(task='rest')")
     )
     assert repr((f | g) & h) == (
         "(BidsFilter(sub=1) | BidsFilter(ses=2)) & BidsFilter(task='rest')"
@@ -442,6 +456,7 @@ def test_matches_and_could_match():
 
 # -- pruning -------------------------------------------------------------------
 
+
 def _subjects_listed(listed_dirs):
     return {d.split("/")[2] for d in listed_dirs if d.count("/") >= 2}
 
@@ -461,7 +476,8 @@ def _covered(listed_dirs):
     every directory below one it listed recursively."""
     folders = {"/combine"} | {
         "/combine/" + "/".join(rel.split("/")[:i])
-        for rel in FILES for i in range(1, rel.count("/") + 1)
+        for rel in FILES
+        for i in range(1, rel.count("/") + 1)
     }
     covered = set()
     for operation, directory in listed_dirs.calls:
@@ -473,7 +489,8 @@ def _covered(listed_dirs):
 
 def test_and_lists_no_more_than_its_best_side(store, listed_dirs):
     for f, g in [
-        (F(sub="01"), F(ses="1")), (F(datatype="anat"), F(sub=Not("02"))),
+        (F(sub="01"), F(ses="1")),
+        (F(datatype="anat"), F(sub=Not("02"))),
         (F(participants={"group": "a"}), F(ses="2")),
         (F(sub="02") | F(sub="03"), ~F(sub="03")),
     ]:
@@ -508,9 +525,11 @@ def test_not_prunes_only_what_its_filter_keeps_whole(store, listed_dirs):
 def test_pruned_folders_are_never_listed(store, listed_dirs):
     # acq-c_T1w.json describes an image of sub-01 only: it is matched on
     # its own name, whatever is below, so sub-01 is not listed
-    for f in (F(sub="02") & F(suffix="T1w"),
-              F(sub="02", suffix="T1w") | F(sub="03", suffix="T1w"),
-              F(sub="02") & F(datatype="anat")):
+    for f in (
+        F(sub="02") & F(suffix="T1w"),
+        F(sub="02", suffix="T1w") | F(sub="03", suffix="T1w"),
+        F(sub="02") & F(datatype="anat"),
+    ):
         listed_dirs.clear()
         assert "acq-c_T1w.json" not in _kept(f, store)
         assert not any(d.startswith("/combine/sub-01") for d in listed_dirs)

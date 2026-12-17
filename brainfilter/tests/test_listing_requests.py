@@ -7,6 +7,7 @@ and asynchronously (natively, and in a worker thread). A walk prunes with
 `could_match` at every level, and lists a folder in one `find` once
 nothing below it can be ruled out.
 """
+
 from __future__ import annotations
 
 import sys
@@ -39,7 +40,7 @@ class CountingMemory(MemoryFileSystem):
     @classmethod
     def _strip_protocol(cls, path):
         if isinstance(path, str) and path.startswith(PROTOCOL + "://"):
-            path = path[len(PROTOCOL) + 3:]
+            path = path[len(PROTOCOL) + 3 :]
         return super()._strip_protocol(path)
 
     def ls(self, path, detail=True, **kwargs):
@@ -66,13 +67,17 @@ class AsyncCountingMemory(AsyncFileSystemWrapper):
 
 
 N = 8
-FILES = ["dataset_description.json", "participants.tsv", "README",
-         "task-rest_bold.json"]
+FILES = [
+    "dataset_description.json",
+    "participants.tsv",
+    "README",
+    "task-rest_bold.json",
+]
 for _s in range(1, N + 1):
     _sub = f"sub-{_s:02d}"
-    _sessions = [("", _sub)] if _s <= 6 else [
-        (f"ses-{t}/", f"{_sub}_ses-{t}") for t in (1, 2)
-    ]
+    _sessions = (
+        [("", _sub)] if _s <= 6 else [(f"ses-{t}/", f"{_sub}_ses-{t}") for t in (1, 2)]
+    )
     for _ses, _pre in _sessions:
         FILES += [
             f"{_sub}/{_ses}anat/{_pre}_T1w.nii.gz",
@@ -109,9 +114,9 @@ def store(monkeypatch):
     for rel in FILES:
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(
-            "participant_id\n" + "\n".join(
-                f"sub-{s:02d}" for s in range(1, N + 1)
-            ) if rel == "participants.tsv" else "{}"
+            "participant_id\n" + "\n".join(f"sub-{s:02d}" for s in range(1, N + 1))
+            if rel == "participants.tsv"
+            else "{}"
         )
     CountingMemory.calls.clear()
     yield CountingMemory.calls
@@ -161,23 +166,33 @@ def _run(coroutine):
 def _under(calls, folder):
     """The requests that list `folder` or something in it."""
     return [
-        (op, d) for op, d in calls
+        (op, d)
+        for op, d in calls
         if d == f"{ROOT}/{folder}" or d.startswith(f"{ROOT}/{folder}/")
     ]
 
 
-@pytest.mark.parametrize("subjects", [
-    ["99"], ["01"], ["03", "05"], ["02", "07", "08"],
-    [f"{s:02d}" for s in range(1, N + 1)],
-])
+@pytest.mark.parametrize(
+    "subjects",
+    [
+        ["99"],
+        ["01"],
+        ["03", "05"],
+        ["02", "07", "08"],
+        [f"{s:02d}" for s in range(1, N + 1)],
+    ],
+)
 def test_subjects_cost_one_request_each(listed, subjects):
     # the root, then one recursive listing per kept subject (with sessions
     # or without), whatever it holds
     kept, calls = listed(BidsFilter(sub=subjects))
     found = [s for s in subjects if s != "99"]
-    assert sorted(calls) == sorted([
-        ("ls", ROOT), *(("find", f"{ROOT}/sub-{s}") for s in found),
-    ])
+    assert sorted(calls) == sorted(
+        [
+            ("ls", ROOT),
+            *(("find", f"{ROOT}/sub-{s}") for s in found),
+        ]
+    )
     assert len(calls) == 1 + len(found)
     assert bool(kept) is bool(found)
 
@@ -186,7 +201,9 @@ def test_a_combination_of_subjects_costs_the_same(listed):
     f = BidsFilter(sub="02") | (BidsFilter(sub=Not("01")) & BidsFilter(sub="08"))
     _, calls = listed(f)
     assert sorted(calls) == [
-        ("find", f"{ROOT}/sub-02"), ("find", f"{ROOT}/sub-08"), ("ls", ROOT),
+        ("find", f"{ROOT}/sub-02"),
+        ("find", f"{ROOT}/sub-08"),
+        ("ls", ROOT),
     ]
 
 
@@ -196,9 +213,9 @@ def test_a_datatype_never_lists_the_others(listed):
     # the subjects (and sessions) a level at a time; anat in one request
     assert not [d for op, d in calls if op == "find" and "anat" not in d]
     anat = {d for op, d in calls if op == "find"}
-    assert anat == {
-        f"{ROOT}/sub-{s:02d}/anat" for s in range(1, 7)
-    } | {f"{ROOT}/sub-{s:02d}/ses-{t}/anat" for s in (7, 8) for t in (1, 2)}
+    assert anat == {f"{ROOT}/sub-{s:02d}/anat" for s in range(1, 7)} | {
+        f"{ROOT}/sub-{s:02d}/ses-{t}/anat" for s in (7, 8) for t in (1, 2)
+    }
     # sub-07/ses-2 and sub-08/ses-2 hold no anat folder, which a listing
     # of the session tells
     assert len(calls) == 1 + N + 4 + len(anat)
@@ -206,21 +223,34 @@ def test_a_datatype_never_lists_the_others(listed):
 
 def test_a_datatype_and_subjects(listed):
     _, calls = listed(BidsFilter(sub=["01", "08"], datatype="func"))
-    assert sorted(calls) == sorted([
-        ("ls", ROOT), ("ls", f"{ROOT}/sub-01"), ("ls", f"{ROOT}/sub-08"),
-        ("ls", f"{ROOT}/sub-08/ses-1"), ("ls", f"{ROOT}/sub-08/ses-2"),
-        ("find", f"{ROOT}/sub-01/func"), ("find", f"{ROOT}/sub-08/ses-1/func"),
-        ("find", f"{ROOT}/sub-08/ses-2/func"),
-    ])
+    assert sorted(calls) == sorted(
+        [
+            ("ls", ROOT),
+            ("ls", f"{ROOT}/sub-01"),
+            ("ls", f"{ROOT}/sub-08"),
+            ("ls", f"{ROOT}/sub-08/ses-1"),
+            ("ls", f"{ROOT}/sub-08/ses-2"),
+            ("find", f"{ROOT}/sub-01/func"),
+            ("find", f"{ROOT}/sub-08/ses-1/func"),
+            ("find", f"{ROOT}/sub-08/ses-2/func"),
+        ]
+    )
 
 
-@pytest.mark.parametrize("f", [
-    BidsFilter(sub="08", suffix="meg"), BidsFilter(sub="08", suffix="bold"),
-    BidsFilter(sub="08", extension=".json"), BidsFilter(sub="08", task="rest"),
-    BidsFilter(sub="08", kind="data"), BidsFilter(sub="08", kind="sidecar"),
-    BidsFilter(sub="08", include="*.tsv"), BidsFilter(sub="08", exclude="*.ds"),
-    BidsFilter(sub="08") & ~BidsFilter(suffix="T1w"),
-])
+@pytest.mark.parametrize(
+    "f",
+    [
+        BidsFilter(sub="08", suffix="meg"),
+        BidsFilter(sub="08", suffix="bold"),
+        BidsFilter(sub="08", extension=".json"),
+        BidsFilter(sub="08", task="rest"),
+        BidsFilter(sub="08", kind="data"),
+        BidsFilter(sub="08", kind="sidecar"),
+        BidsFilter(sub="08", include="*.tsv"),
+        BidsFilter(sub="08", exclude="*.ds"),
+        BidsFilter(sub="08") & ~BidsFilter(suffix="T1w"),
+    ],
+)
 def test_a_condition_on_file_names_lists_a_subject_whole(listed, f):
     # no listing is saved by a condition on the names of files (a directory
     # recording, which one could rule out, comes with the recursive listing)
@@ -230,19 +260,26 @@ def test_a_condition_on_file_names_lists_a_subject_whole(listed, f):
 
 def test_a_suffix_costs_one_request_per_subject(listed):
     _, calls = listed(BidsFilter(suffix="T1w"))
-    assert sorted(calls) == sorted([
-        ("ls", ROOT), *(("find", f"{ROOT}/sub-{s:02d}") for s in range(1, N + 1)),
-    ])
+    assert sorted(calls) == sorted(
+        [
+            ("ls", ROOT),
+            *(("find", f"{ROOT}/sub-{s:02d}") for s in range(1, N + 1)),
+        ]
+    )
 
 
 def test_a_session_lists_the_subjects_a_level_at_a_time(listed):
     # the session folders that fail are pruned, and so are the datatype
     # folders of the subjects without sessions, whose names have none
     _, calls = listed(BidsFilter(ses="2", suffix="bold"))
-    assert sorted(calls) == sorted([
-        ("ls", ROOT), *(("ls", f"{ROOT}/sub-{s:02d}") for s in range(1, N + 1)),
-        ("find", f"{ROOT}/sub-07/ses-2"), ("find", f"{ROOT}/sub-08/ses-2"),
-    ])
+    assert sorted(calls) == sorted(
+        [
+            ("ls", ROOT),
+            *(("ls", f"{ROOT}/sub-{s:02d}") for s in range(1, N + 1)),
+            ("find", f"{ROOT}/sub-07/ses-2"),
+            ("find", f"{ROOT}/sub-08/ses-2"),
+        ]
+    )
     assert len(calls) == 11
 
 
@@ -264,10 +301,16 @@ def test_sidecar_values_do_not_stop_a_recursive_listing(listed):
     assert sorted(calls) == [("find", f"{ROOT}/sub-03"), ("ls", ROOT)]
 
 
-@pytest.mark.parametrize("f", [
-    BidsFilter(), BidsFilter(sub="01"), BidsFilter(suffix="T1w"),
-    BidsFilter(datatype="anat"), BidsFilter(kind="other"),
-])
+@pytest.mark.parametrize(
+    "f",
+    [
+        BidsFilter(),
+        BidsFilter(sub="01"),
+        BidsFilter(suffix="T1w"),
+        BidsFilter(datatype="anat"),
+        BidsFilter(kind="other"),
+    ],
+)
 def test_an_optional_folder_not_asked_for_is_never_listed(listed, f):
     _, calls = listed(f)
     for folder in ("derivatives", "sourcedata", "code", ".git"):
@@ -294,11 +337,11 @@ def test_without_a_recursive_listing_the_walk_goes_a_level_at_a_time(
     monkeypatch.setattr(filter_module, "_lists_whole", lambda *args: False)
     f = BidsFilter(sub="01")
     kept = walk(f, BidsPath(URL))
-    assert [p.relative_to(BidsPath(URL)).as_posix() for p in kept] == (
-        f.select(FILES)
-    )
+    assert [p.relative_to(BidsPath(URL)).as_posix() for p in kept] == (f.select(FILES))
     assert sorted(store) == [
-        ("ls", ROOT), ("ls", f"{ROOT}/sub-01"), ("ls", f"{ROOT}/sub-01/anat"),
+        ("ls", ROOT),
+        ("ls", f"{ROOT}/sub-01"),
+        ("ls", f"{ROOT}/sub-01/anat"),
         ("ls", f"{ROOT}/sub-01/func"),
     ]
 
@@ -322,6 +365,7 @@ def test_a_local_store_is_listed_a_level_at_a_time(tmp_path, monkeypatch):
 
 # -- filtered paths (#87) -----------------------------------------------------------
 
+
 @pytest.fixture(params=["sync", "async", "async-native"])
 def filtered(request, store, monkeypatch):
     """List with a filtered path; return what a call gives, and the requests.
@@ -339,10 +383,12 @@ def filtered(request, store, monkeypatch):
         root = cls(URL).with_filter(f)
         result = call(root)
         if hasattr(result, "__aiter__") or hasattr(result, "__await__"):
+
             async def collect():
                 if hasattr(result, "__aiter__"):
                     return [item async for item in result]
                 return await result
+
             result = _run(collect())
         elif hasattr(result, "__next__"):
             result = list(result)
@@ -351,10 +397,14 @@ def filtered(request, store, monkeypatch):
     return run
 
 
-@pytest.mark.parametrize("call", [
-    lambda root: root.iterdir(), lambda root: root.subjects(),
-    lambda root: root.keys(),
-])
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda root: root.iterdir(),
+        lambda root: root.subjects(),
+        lambda root: root.keys(),
+    ],
+)
 def test_a_filtered_listing_of_the_root_costs_one_request(filtered, call):
     # the root is found by its own listing, which the listing uses
     _, calls = filtered(BidsFilter(sub=["01", "07"]), call)
@@ -370,37 +420,49 @@ def test_a_filtered_iterdir_lists_only_the_folder(filtered):
     assert sorted(calls) == [("ls", ROOT), ("ls", f"{ROOT}/sub-07")]
 
 
-@pytest.mark.parametrize("subjects", [["99"], ["01"], ["03", "05"],
-                                      ["02", "07", "08"]])
+@pytest.mark.parametrize("subjects", [["99"], ["01"], ["03", "05"], ["02", "07", "08"]])
 def test_rglob_costs_what_a_walk_costs(filtered, subjects):
-    kept, calls = filtered(BidsFilter(sub=subjects),
-                           lambda root: root.rglob("*"))
+    kept, calls = filtered(BidsFilter(sub=subjects), lambda root: root.rglob("*"))
     found = [s for s in subjects if s != "99"]
-    assert sorted(calls) == sorted([
-        ("ls", ROOT), *(("find", f"{ROOT}/sub-{s}") for s in found),
-    ])
+    assert sorted(calls) == sorted(
+        [
+            ("ls", ROOT),
+            *(("find", f"{ROOT}/sub-{s}") for s in found),
+        ]
+    )
     files = {p.relative_to(BidsPath(URL)).as_posix() for p in kept} & set(FILES)
     assert sorted(files) == BidsFilter(sub=subjects).select(FILES)
 
 
 def test_rglob_of_a_datatype_costs_what_a_walk_costs(filtered):
-    _, calls = filtered(BidsFilter(sub=["01", "08"], datatype="func"),
-                        lambda root: root.rglob("*"))
-    assert sorted(calls) == sorted([
-        ("ls", ROOT), ("ls", f"{ROOT}/sub-01"), ("ls", f"{ROOT}/sub-08"),
-        ("ls", f"{ROOT}/sub-08/ses-1"), ("ls", f"{ROOT}/sub-08/ses-2"),
-        ("find", f"{ROOT}/sub-01/func"), ("find", f"{ROOT}/sub-08/ses-1/func"),
-        ("find", f"{ROOT}/sub-08/ses-2/func"),
-    ])
+    _, calls = filtered(
+        BidsFilter(sub=["01", "08"], datatype="func"), lambda root: root.rglob("*")
+    )
+    assert sorted(calls) == sorted(
+        [
+            ("ls", ROOT),
+            ("ls", f"{ROOT}/sub-01"),
+            ("ls", f"{ROOT}/sub-08"),
+            ("ls", f"{ROOT}/sub-08/ses-1"),
+            ("ls", f"{ROOT}/sub-08/ses-2"),
+            ("find", f"{ROOT}/sub-01/func"),
+            ("find", f"{ROOT}/sub-08/ses-1/func"),
+            ("find", f"{ROOT}/sub-08/ses-2/func"),
+        ]
+    )
 
 
 def test_a_bounded_glob_lists_no_folder_whole(filtered):
     # `*/anat/*` goes no deeper than a subject's anat folder
-    kept, calls = filtered(BidsFilter(sub=["01", "02"]),
-                           lambda root: root.glob("*/anat/*"))
+    kept, calls = filtered(
+        BidsFilter(sub=["01", "02"]), lambda root: root.glob("*/anat/*")
+    )
     assert sorted(calls) == [
-        ("ls", ROOT), ("ls", f"{ROOT}/sub-01"), ("ls", f"{ROOT}/sub-01/anat"),
-        ("ls", f"{ROOT}/sub-02"), ("ls", f"{ROOT}/sub-02/anat"),
+        ("ls", ROOT),
+        ("ls", f"{ROOT}/sub-01"),
+        ("ls", f"{ROOT}/sub-01/anat"),
+        ("ls", f"{ROOT}/sub-02"),
+        ("ls", f"{ROOT}/sub-02/anat"),
     ]
     assert len(kept) == 4
 
@@ -418,10 +480,12 @@ def kept_root(request, store, monkeypatch):
 
     def run(result):
         if hasattr(result, "__aiter__") or hasattr(result, "__await__"):
+
             async def collect():
                 if hasattr(result, "__aiter__"):
                     return [item async for item in result]
                 return await result
+
             return loop.run_until_complete(collect())
         if hasattr(result, "__next__"):
             return list(result)
@@ -506,9 +570,11 @@ def test_m6_a_file_renamed_or_copied_keeps_the_cache(store, kept_root):
     run(root.rglob("*"))
     old = root / "sub-01/anat/sub-01_T1w.json"
     run(old.rename(root / "sub-01/anat/sub-01_acq-r_T1w.json"))
-    run((root / "sub-01/anat/sub-01_acq-r_T1w.json").copy(
-        str(BidsPath(URL) / "sub-01/anat/sub-01_acq-c_T1w.json")
-    ))
+    run(
+        (root / "sub-01/anat/sub-01_acq-r_T1w.json").copy(
+            str(BidsPath(URL) / "sub-01/anat/sub-01_acq-c_T1w.json")
+        )
+    )
     store.clear()
     kept = [p.relative_to(BidsPath(URL)).as_posix() for p in run(root.rglob("*"))]
     assert store == []
@@ -518,9 +584,7 @@ def test_m6_a_file_renamed_or_copied_keeps_the_cache(store, kept_root):
 
 
 def test_the_files_of_rglob_hold_a_block_with_no_request(store):
-    root = BidsPath(URL, mode="w").with_filter(
-        BidsFilter(sub="01", associated=True)
-    )
+    root = BidsPath(URL, mode="w").with_filter(BidsFilter(sub="01", associated=True))
     list(root.rglob("*", type="file"))
     new = "sub-01/anat/sub-01_acq-n_T1w.json"
     with root:
@@ -547,15 +611,18 @@ def test_the_files_of_rglob_hold_a_block_with_no_request(store):
 
 # -- type= and filter= of the listings ------------------------------------------
 
+
 @pytest.fixture
 def asked(store, monkeypatch):
     """Count the requests a path asked what it is makes too (`info`, `isfile`)."""
+
     def counted(name):
         real = getattr(CountingMemory, name)
 
         def member(self, path, **kwargs):
             self.calls.append((name, self._strip_protocol(path).rstrip("/")))
             return real(self, path, **kwargs)
+
         return member
 
     for name in ("info", "isfile"):
@@ -579,7 +646,7 @@ def test_type_costs_what_the_listing_costs(asked, kept_root, f):
 
     asked.clear()
     everything = run(fresh().rglob("*"))
-    plain = sorted(asked)       # a level's listings run at once, async
+    plain = sorted(asked)  # a level's listings run at once, async
     for kind in ("file", "dir"):
         asked.clear()
         root = fresh()

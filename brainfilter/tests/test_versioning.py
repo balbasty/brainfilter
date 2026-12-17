@@ -65,8 +65,14 @@ def test_ordering():
     assert Version("1.10.0-dev") != Version("1.10.0")  # ordering keeps semver
     # semver pre-release precedence
     chain = [
-        "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta",
-        "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0",
+        "1.0.0-alpha",
+        "1.0.0-alpha.1",
+        "1.0.0-alpha.beta",
+        "1.0.0-beta",
+        "1.0.0-beta.2",
+        "1.0.0-beta.11",
+        "1.0.0-rc.1",
+        "1.0.0",
     ]
     versions = list(map(Version, chain))
     assert versions == sorted(versions)
@@ -186,8 +192,7 @@ def test_split_specifiers():
     assert SS(">=1.8, <2") == [(">=", "1.8"), ("<", "2")]
     assert SS("1.9.0") == [("==", "1.9.0")]
     assert SS("  != 1.9.* ") == [("!=", "1.9.*")]
-    for bad in ("", "  ", " , ", ">=1.8,,", ",<2", ">=1.8,", ">=1.8,,<2",
-                ">=1.8, ,<2"):
+    for bad in ("", "  ", " , ", ">=1.8,,", ",<2", ">=1.8,", ">=1.8,,<2", ">=1.8, ,<2"):
         with pytest.raises(ValueError, match="[Ee]mpty"):
             SS(bad)
         with pytest.raises(ValueError, match="[Ee]mpty"):

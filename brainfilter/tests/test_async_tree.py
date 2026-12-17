@@ -1,4 +1,5 @@
 """The async family: the sync tree tests, mirrored with coroutines."""
+
 import json
 from collections import ChainMap
 
@@ -25,6 +26,7 @@ def _family_class(name):
     """A class of a path family: its root (`bidspath`) or a file type."""
     return getattr(T, name, None) or getattr(B, name)
 
+
 pytestmark = pytest.mark.anyio
 
 
@@ -37,7 +39,7 @@ def local_ds(tmp_path):
 @pytest.fixture
 def memory_ds(memory_store, async_memory):
     ds = AsyncBidsPath("memory://ds")
-    assert type(ds.wrapped).__name__ == "AsyncFSPath"   # the native driver
+    assert type(ds.wrapped).__name__ == "AsyncFSPath"  # the native driver
     return ds
 
 
@@ -48,7 +50,7 @@ def memory_store():
 
     MemoryFileSystem.store.clear()
     MemoryFileSystem.pseudo_dirs[:] = [""]
-    _populate(BidsPath("memory://ds"))   # before memory:// turns async
+    _populate(BidsPath("memory://ds"))  # before memory:// turns async
     yield
     MemoryFileSystem.store.clear()
     MemoryFileSystem.pseudo_dirs[:] = [""]
@@ -60,6 +62,7 @@ def ds(request):
 
 
 # -- the family ----------------------------------------------------------------
+
 
 @pytest.mark.parametrize("rel,kind", DISPATCH.items())
 def test_dispatch(rel, kind):
@@ -92,13 +95,12 @@ def test_lexical_surface_is_shared():
     moved = p.with_subject("02")
     assert type(moved) is AsyncBidsPath
     assert (moved).as_posix() == "ds/sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz"
-    assert type(p.with_suffix("scans").with_extension(".tsv")) is (
-        T.AsyncBidsScansFile
-    )
+    assert type(p.with_suffix("scans").with_extension(".tsv")) is (T.AsyncBidsScansFile)
     assert p == BidsPath(str(p))
 
 
 # -- tree navigation -----------------------------------------------------------
+
 
 async def test_navigation(ds):
     anat = await (await (await ds.child("sub-01")).child("ses-1")).child("anat")
@@ -133,7 +135,7 @@ async def test_missing_child(ds):
     with pytest.raises(KeyError):
         await ds.child("sub-03")
     with pytest.raises(KeyError):
-        await ds.child("sub-01/ses-1")   # one level at a time
+        await ds.child("sub-01/ses-1")  # one level at a time
     assert await ds.get("sub-03") is None
 
 
@@ -158,6 +160,7 @@ async def test_read_only(ds):
 
 
 # -- contents ------------------------------------------------------------------
+
 
 async def test_json_reads_as_mapping(ds):
     sidecar = await ds.child("T1w.json")
@@ -240,15 +243,16 @@ async def test_tsv_dataframe_without_pandas(ds, monkeypatch):
 
 # -- sidecar inheritance -------------------------------------------------------
 
+
 async def test_sidecars_nearest_first(ds):
     sidecars = await (ds / T1W).sidecars
     assert isinstance(sidecars, tuple)
     names = [s.name for s in sidecars]
     assert names == [
-        "sub-01_ses-1_acq-mp_T1w.json",   # datatype
-        "sub-01_ses-1_T1w.json",          # session
-        "sub-01_T1w.json",                # subject
-        "T1w.json",                       # dataset root
+        "sub-01_ses-1_acq-mp_T1w.json",  # datatype
+        "sub-01_ses-1_T1w.json",  # session
+        "sub-01_T1w.json",  # subject
+        "T1w.json",  # dataset root
     ]
     assert all(isinstance(s, T.AsyncBidsSidecarFile) for s in sidecars)
 
@@ -256,9 +260,9 @@ async def test_sidecars_nearest_first(ds):
 async def test_sidecar_chainmap(ds):
     meta = await (ds / T1W).sidecar
     assert isinstance(meta, ChainMap)
-    assert meta["Level"] == "datatype"        # nearest wins
-    assert meta["SubjectOnly"] == 1           # inherited from subject level
-    assert meta["RootOnly"] == 1              # inherited from the root
+    assert meta["Level"] == "datatype"  # nearest wins
+    assert meta["SubjectOnly"] == 1  # inherited from subject level
+    assert meta["RootOnly"] == 1  # inherited from the root
     assert meta.maps[-1] == FILES["T1w.json"]
     assert meta.sidecars == await (ds / T1W).sidecars
     assert "TaskName" not in meta
@@ -274,7 +278,7 @@ async def test_sidecar_properties_start_when_awaited(ds):
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        hasattr(ds / T1W, "sidecars")         # read, never awaited
+        hasattr(ds / T1W, "sidecars")  # read, never awaited
         (ds / T1W).sidecar
         gc.collect()
 
@@ -291,9 +295,7 @@ async def test_metadata_entity_subset_and_suffix(ds):
 
 
 async def test_sidecar_of_table_and_unsuffixed(ds):
-    assert (await (ds / "participants.tsv").sidecar)["age"] == {
-        "Units": "year"
-    }
+    assert (await (ds / "participants.tsv").sidecar)["age"] == {"Units": "year"}
     assert await (ds / "dataset_description.json").sidecar == ChainMap()
     assert await ds.sidecars == ()
     sidecar = ds / "sub-01/sub-01_T1w.json"
@@ -301,8 +303,7 @@ async def test_sidecar_of_table_and_unsuffixed(ds):
 
 
 async def test_removed_api(ds):
-    for gone in ("read", "read_dataframe", "read_metadata", "metadata",
-                 "edit"):
+    for gone in ("read", "read_dataframe", "read_metadata", "metadata", "edit"):
         assert not hasattr(ds / "participants.tsv", gone)
         assert not hasattr(ds / "T1w.json", gone)
         assert not hasattr(ds / T1W, gone)
@@ -327,7 +328,8 @@ async def test_no_dataset_root_sidecar_write(tmp_path):
         await (await data.sidecar).set("EchoTime", 0.03)
     assert tx.written == [top / "loose/sub-01_T1w.json"]
     assert json.loads(await (top / "loose/sub-01_T1w.json").read_text()) == {
-        "Level": "own", "EchoTime": 0.03,
+        "Level": "own",
+        "EchoTime": 0.03,
     }
 
 
@@ -341,11 +343,11 @@ async def test_each_directory_listed_once(ds, monkeypatch):
 
     monkeypatch.setattr(AsyncBidsPath, "iterdir", iterdir)
     await (ds / T1W).sidecars
-    assert len(calls) == len(set(calls)) == 4   # anat, ses-1, sub-01, ds
-
+    assert len(calls) == len(set(calls)) == 4  # anat, ses-1, sub-01, ds
 
 
 # -- child names -------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("name", [".", "..", "", "a/b"])
 async def test_dot_and_dot_dot_are_not_children(ds, name):
@@ -358,7 +360,7 @@ async def test_dot_dot_is_not_covered_by_the_transaction(tmp_path):
     _populate(BidsPath(str(tmp_path / "ds")))
     ds = AsyncBidsPath(str(tmp_path / "ds"), mode="w")
     async with ds.transaction() as tx:
-        await (ds / ".." / "outside.json").write({"Out": 1})   # written now
+        await (ds / ".." / "outside.json").write({"Out": 1})  # written now
         assert (tmp_path / "outside.json").exists()
         await (ds / "sub-01" / ".." / ".." / "out2.json").set("Out", 2)
         assert json.loads((tmp_path / "out2.json").read_text()) == {"Out": 2}
@@ -366,6 +368,7 @@ async def test_dot_dot_is_not_covered_by_the_transaction(tmp_path):
 
 
 # -- sidecar read errors -----------------------------------------------------------
+
 
 async def test_metadata_raises_the_nearest_unreadable_sidecar(ds, monkeypatch):
     import asyncio
@@ -377,7 +380,7 @@ async def test_metadata_raises_the_nearest_unreadable_sidecar(ds, monkeypatch):
 
     async def read_text(self, *args, **kwargs):
         if self.name == near.name:
-            await asyncio.sleep(0.05)      # the nearest fails last
+            await asyncio.sleep(0.05)  # the nearest fails last
         return await real(self, *args, **kwargs)
 
     monkeypatch.setattr(type(near), "read_text", read_text)
@@ -387,6 +390,7 @@ async def test_metadata_raises_the_nearest_unreadable_sidecar(ds, monkeypatch):
 
 
 # -- typed reads ------------------------------------------------------------------
+
 
 async def test_typed_read_finds_the_root_itself(tmp_path):
     from brainfilter.tests.test_tree import _loose_table

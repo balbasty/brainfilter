@@ -4,6 +4,7 @@ Pruning changes what is listed, never what is kept: every walk below is
 checked against `select` on the full listing, and against a walk that
 prunes nothing.
 """
+
 import re
 import time
 import typing
@@ -97,8 +98,10 @@ def _rel(paths, root):
 @pytest.fixture
 def no_pruning(monkeypatch):
     """Call to make every walk list every subject and session folder."""
+
     def disable():
         monkeypatch.setattr(BidsFilter, "_could_match", lambda self, *args: True)
+
     return disable
 
 
@@ -130,12 +133,8 @@ def test_a_file_takes_the_labels_of_its_folders():
     # a name without the subject (session) has its folder's, in select as in
     # a walk, which prunes by folder
     assert BidsFilter(sub=Not("02")).select(["sub-02/notes.txt"]) == []
-    assert BidsFilter(sub="02").select(["sub-02/notes.txt"]) == [
-        "sub-02/notes.txt"
-    ]
-    assert BidsFilter(sub=typing_extensions.Never).select(
-        ["sub-02/notes.txt"]
-    ) == []
+    assert BidsFilter(sub="02").select(["sub-02/notes.txt"]) == ["sub-02/notes.txt"]
+    assert BidsFilter(sub=typing_extensions.Never).select(["sub-02/notes.txt"]) == []
     t1w = ["sub-01/ses-2/anat/sub-01_T1w.nii.gz"]
     assert BidsFilter(ses=typing_extensions.Never).select(t1w) == []
     assert BidsFilter(ses="2").select(t1w) == t1w
@@ -161,16 +160,18 @@ def test_a_name_that_contradicts_its_folder_is_judged_on_the_name(store):
 def test_pruned_folders_are_not_listed(store, listed_dirs):
     walk(BidsFilter(sub="02", datatype="anat"), ROOT)
     assert "/pruned/sub-02/ses-1/anat" in listed_dirs
-    assert not any(d.startswith(("/pruned/sub-01", "/pruned/sub-10"))
-                   for d in listed_dirs)
+    assert not any(
+        d.startswith(("/pruned/sub-01", "/pruned/sub-10")) for d in listed_dirs
+    )
     listed_dirs.clear()
     walk(BidsFilter(ses="1", datatype="anat"), ROOT)
     assert "/pruned/sub-10/ses-1" in listed_dirs
     assert not any("ses-2" in d for d in listed_dirs)
     listed_dirs.clear()
     walk(BidsFilter(participants={"group": "b"}, datatype="anat"), ROOT)
-    assert not any(d.startswith(("/pruned/sub-01", "/pruned/sub-001"))
-                   for d in listed_dirs)
+    assert not any(
+        d.startswith(("/pruned/sub-01", "/pruned/sub-001")) for d in listed_dirs
+    )
 
 
 def test_a_pruned_folder_is_never_listed(store, listed_dirs):
@@ -179,12 +180,16 @@ def test_a_pruned_folder_is_never_listed(store, listed_dirs):
     kept = _rel(walk(BidsFilter(sub="02"), ROOT), BidsPath(ROOT))
     assert "T2w.json" not in kept
     assert "T2w.json" in _rel(walk(BidsFilter(suffix="T2w"), ROOT), BidsPath(ROOT))
-    for f in (BidsFilter(sub="02"), BidsFilter(sub="02", suffix="T1w"),
-              BidsFilter(sub="02") | BidsFilter(sub=Not(Glob("*")))):
+    for f in (
+        BidsFilter(sub="02"),
+        BidsFilter(sub="02", suffix="T1w"),
+        BidsFilter(sub="02") | BidsFilter(sub=Not(Glob("*"))),
+    ):
         listed_dirs.clear()
         walk(f, ROOT)
-        assert not any(d.startswith(("/pruned/sub-01", "/pruned/sub-10"))
-                       for d in listed_dirs)
+        assert not any(
+            d.startswith(("/pruned/sub-01", "/pruned/sub-10")) for d in listed_dirs
+        )
 
 
 @pytest.mark.anyio
@@ -236,8 +241,7 @@ def test_a_pruned_folder_is_listed_when_an_acq_tag_depends_on_it(
     store, listed_dirs, acq
 ):
     root = BidsPath("memory://tagged", mode="w")
-    files = {k.replace("acq-a_meg", f"acq-{acq}_meg"): v
-             for k, v in TAGGED.items()}
+    files = {k.replace("acq-a_meg", f"acq-{acq}_meg"): v for k, v in TAGGED.items()}
     for rel, content in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(content)
@@ -257,8 +261,7 @@ async def test_an_async_walk_lists_a_pruned_folder_an_acq_tag_depends_on(
     store, listed_dirs, acq
 ):
     root = BidsPath("memory://tagged", mode="w")
-    files = {k.replace("acq-a_meg", f"acq-{acq}_meg"): v
-             for k, v in TAGGED.items()}
+    files = {k.replace("acq-a_meg", f"acq-{acq}_meg"): v for k, v in TAGGED.items()}
     for rel, content in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(content)
@@ -268,14 +271,13 @@ async def test_an_async_walk_lists_a_pruned_folder_an_acq_tag_depends_on(
     assert kept == [
         p.as_posix() for p in f.select([root / r for r in files], root=root)
     ]
-    assert ("memory://tagged/sub-01/sub-01_acq-a_headshape.pos" in kept) is (
-        acq == "b"
-    )
+    assert ("memory://tagged/sub-01/sub-01_acq-a_headshape.pos" in kept) is (acq == "b")
     assert "/tagged/sub-01/ses-1/meg" in listed_dirs
 
 
 def test_a_walk_with_association_lists_no_more_without_an_acq_tag(
-    store, listed_dirs,
+    store,
+    listed_dirs,
 ):
     # nothing that comes along depends on a pruned folder: the walk lists
     # what it lists without association
@@ -297,8 +299,10 @@ def test_a_settled_acq_tag_stops_the_listing(store, listed_dirs):
     files = {
         "dataset_description.json": "{}",
         "sub-01/sub-01_acq-a_headshape.pos": "x",
-        **{f"sub-01/ses-{i}/meg/sub-01_ses-{i}_task-x_acq-a_meg.fif": "x"
-           for i in range(1, 5)},
+        **{
+            f"sub-01/ses-{i}/meg/sub-01_ses-{i}_task-x_acq-a_meg.fif": "x"
+            for i in range(1, 5)
+        },
         "sub-01/ses-9/meg/sub-01_ses-9_task-x_meg.fif": "x",
     }
     for rel, content in files.items():
@@ -317,9 +321,10 @@ def _photographed(top, n):
     """`n` subjects of 4 MEG sessions, each with a photo of the nasion."""
     for i in range(n):
         sub = f"sub-{i:04d}"
-        files = [f"{sub}/{sub}_acq-NAS_photo.jpg", *(
-            f"{sub}/ses-{k}/meg/{sub}_ses-{k}_task-x_meg.fif" for k in range(1, 5)
-        )]
+        files = [
+            f"{sub}/{sub}_acq-NAS_photo.jpg",
+            *(f"{sub}/ses-{k}/meg/{sub}_ses-{k}_task-x_meg.fif" for k in range(1, 5)),
+        ]
         for rel in files:
             (top / rel).parent.mkdir(parents=True, exist_ok=True)
             (top / rel).write_text("x")
@@ -352,12 +357,15 @@ def _relisting(n):
     pruned = []
     for i in range(n):
         sub = f"sub-{i:05d}"
-        listing += [f"{sub}/{sub}_acq-NAS_photo.jpg",
-                    f"{sub}/ses-1/meg/{sub}_ses-1_task-x_meg.fif"]
+        listing += [
+            f"{sub}/{sub}_acq-NAS_photo.jpg",
+            f"{sub}/ses-1/meg/{sub}_ses-1_task-x_meg.fif",
+        ]
         pruned += [f"{sub}/ses-{k}" for k in range(2, 5)]
     f = BidsFilter(ses="1", associated=True)
-    selection = bf._Selection(f, listing, frozenset(),
-                              associated=f._settings().associated)
+    selection = bf._Selection(
+        f, listing, frozenset(), associated=f._settings().associated
+    )
     selection.finish({})
     assert len(selection.unsure) == n
     state = bf._Walk()
@@ -366,8 +374,7 @@ def _relisting(n):
     folders = bf._relisted(selection, state)
     unsure = bf._Unsure(selection)
     unsure.settle(
-        f"{folder}/meg/{folder.replace('/', '_')}_task-x_meg.fif"
-        for folder in folders
+        f"{folder}/meg/{folder.replace('/', '_')}_task-x_meg.fif" for folder in folders
     )
     assert len(folders) == 3 * n and len(unsure.left) == n
     return (time.perf_counter() - start) / n

@@ -1,4 +1,5 @@
 """`path.groupby(*entities)`: the selection, grouped by labels."""
+
 from __future__ import annotations
 
 import pytest
@@ -19,7 +20,10 @@ def groups(path, *entities):
 def test_groupby_subject_and_session(family):
     got = groups(family(URL), "sub", "ses")
     assert list(got) == [
-        ("01", None), ("02", "1"), ("02", "2"), ("03", None),
+        ("01", None),
+        ("02", "1"),
+        ("02", "2"),
+        ("03", None),
     ]
     assert got[("01", None)] == [
         "sub-01/anat/sub-01_T1w.nii.gz",
@@ -55,10 +59,14 @@ def test_groupby_an_entity_of_names_only(family):
 
 def test_groupby_datatype_and_suffix(family):
     assert list(groups(family(URL), "datatype")) == [
-        ("anat",), ("func",), ("meg",),
+        ("anat",),
+        ("func",),
+        ("meg",),
     ]
     assert list(groups(family(URL), "suffix")) == [
-        ("T1w",), ("bold",), ("meg",),
+        ("T1w",),
+        ("bold",),
+        ("meg",),
     ]
 
 
@@ -77,13 +85,22 @@ def test_groupby_gives_mappings_and_lists(filtered_store):
     path = BidsPath(URL)
     as_dict = dict(path.groupby("sub"))
     assert list(as_dict) == [("01",), ("02",), ("03",)]
-    assert [str(p) for _, p in path.groupby("sub")] == \
-        [str(p) for p in as_dict.values()]
+    assert [str(p) for _, p in path.groupby("sub")] == [
+        str(p) for p in as_dict.values()
+    ]
 
 
-@pytest.mark.parametrize("entities", [
-    ("Sub",), ("kind",), ("sub", "sub"), (1,), ("sub-01",), ("",),
-])
+@pytest.mark.parametrize(
+    "entities",
+    [
+        ("Sub",),
+        ("kind",),
+        ("sub", "sub"),
+        (1,),
+        ("sub-01",),
+        ("",),
+    ],
+)
 def test_groupby_refuses(entities):
     with pytest.raises(ValueError):
         BidsPath("memory://none").groupby(*entities)

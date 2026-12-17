@@ -13,6 +13,7 @@ what Python sees at run time in two ways that this extension corrects:
 
 It is listed in `zensical.toml` (`extensions` of the python handler).
 """
+
 from __future__ import annotations
 
 import inspect
@@ -33,7 +34,10 @@ class BrainfilterDocs(griffe.Extension):
                 cls.del_member(name)
 
     def on_function_instance(
-        self, *, func: griffe.Function, **kwargs: Any,  # noqa: ANN401
+        self,
+        *,
+        func: griffe.Function,
+        **kwargs: Any,  # noqa: ANN401
     ) -> None:
         """Give a function without a docstring the one set at run time."""
         if func.docstring is not None or not func.path.startswith("brainfilter."):
@@ -47,5 +51,7 @@ class BrainfilterDocs(griffe.Extension):
         doc = getattr(owner.__dict__.get(func.name), "__doc__", None)
         if doc:
             func.docstring = griffe.Docstring(
-                inspect.cleandoc(doc), parent=func, lineno=func.lineno,
+                inspect.cleandoc(doc),
+                parent=func,
+                lineno=func.lineno,
             )

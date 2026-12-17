@@ -26,6 +26,7 @@ requests).
 - `search_fieldmaps`: the fieldmaps of the subject that name a data file,
   through `IntendedFor` or `B0FieldIdentifier`/`B0FieldSource`.
 """
+
 from __future__ import annotations
 
 import posixpath
@@ -54,9 +55,16 @@ from brainfilter._names import (
     same_label,
 )
 
-__all__ = ["DATASET_DESCRIPTION", "check_companion", "companion_names",
-           "search_companion", "search_companions", "search_fieldmaps",
-           "search_paired", "search_sidecars"]
+__all__ = [
+    "DATASET_DESCRIPTION",
+    "check_companion",
+    "companion_names",
+    "search_companion",
+    "search_companions",
+    "search_fieldmaps",
+    "search_paired",
+    "search_sidecars",
+]
 
 DATASET_DESCRIPTION = "dataset_description.json"
 
@@ -134,18 +142,18 @@ def _levels(path: _P, kind: str = "list") -> _Search:
     guess = _root_guess(parents)
     listed: list[tuple[Any, set[str]]] = []
     rooted = False
-    for directory in parents[:guess + 1]:
+    for directory in parents[: guess + 1]:
         names = yield from _list(directory, kind)
         listed.append((directory, names))
         if DATASET_DESCRIPTION in names or _is_pipeline(directory):
             rooted = True
             break
     else:
-        above = parents[guess + 1:]
+        above = parents[guess + 1 :]
         for index, directory in enumerate(above):
             if _is_pipeline(directory) or (yield from _probe(directory)):
                 rooted = True
-                for level in above[:index + 1]:
+                for level in above[: index + 1]:
                     listed.append((level, (yield from _list(level, kind))))
                 break
     if not rooted:
@@ -238,22 +246,29 @@ def _companion_levels(path: _P) -> _Search:
                 continue
             if is_metadata(parsed.suffix, parsed.extension):
                 if parsed.extension == ".json" and parsed.suffix == path.suffix:
-                    continue        # a sidecar, which `sidecars` finds
+                    continue  # a sidecar, which `sidecars` finds
             elif not (
                 is_companion_recording(parsed.suffix, parsed.extension)
-                or is_companion_file(
-                    parsed.suffix, parsed.extension, parsed.entities
-                )
+                or is_companion_file(parsed.suffix, parsed.extension, parsed.entities)
             ):
                 continue
             meta_rel = f"{rel_dir}/{name}".lstrip("/")
             if applies_to(meta_rel, data_rel) or (
                 is_acq_tagged(meta_rel)
                 and applies_to(meta_rel, data_rel, acq=False)
-                and not acq_required(meta_rel, (yield from _recordings(
-                    directory, names, rel_dir, top,
-                    rooted and parse_path(meta_rel).datatype is None, cache,
-                )))
+                and not acq_required(
+                    meta_rel,
+                    (
+                        yield from _recordings(
+                            directory,
+                            names,
+                            rel_dir,
+                            top,
+                            rooted and parse_path(meta_rel).datatype is None,
+                            cache,
+                        )
+                    ),
+                )
             ):
                 level.append(name)
         if level:
@@ -262,7 +277,11 @@ def _companion_levels(path: _P) -> _Search:
 
 
 def _recordings(
-    directory: _P, names: set[str], rel_dir: str, top: bool, below: bool,
+    directory: _P,
+    names: set[str],
+    rel_dir: str,
+    top: bool,
+    below: bool,
     cache: dict[str, set[str]],
 ) -> _Search:
     """Return the recordings a file of `directory` may apply to.
@@ -291,7 +310,9 @@ def _recordings(
             ):
                 found.append(child_rel)
             if (
-                not below or name.startswith(".") or parsed.extension
+                not below
+                or name.startswith(".")
+                or parsed.extension
                 or (at_top and not name.startswith("sub-"))
                 or data_directory((*child_rel.split("/"), "")) is not None
             ):
@@ -304,12 +325,12 @@ def _recordings(
 
 # -- one companion -------------------------------------------------------------
 
+
 def companion_names() -> list[str]:
     """Return every name `companion` takes, sorted."""
     extensions = {e[1:] for e in METADATA_EXTENSIONS} - {"json", "tsv"}
     return sorted(
-        COMPANION_SUFFIXES | extensions | set(PAIRED_IMAGES)
-        | set(MEG_SYSTEM_FILES)
+        COMPANION_SUFFIXES | extensions | set(PAIRED_IMAGES) | set(MEG_SYSTEM_FILES)
     )
 
 
@@ -321,9 +342,7 @@ def check_companion(name: object, entities: dict) -> dict[str, str | None]:
     """
     names = companion_names()
     if name not in names:
-        raise ValueError(
-            f"unknown companion {name!r}: name one of {', '.join(names)}"
-        )
+        raise ValueError(f"unknown companion {name!r}: name one of {', '.join(names)}")
     checked: dict[str, str | None] = {}
     for key, label in entities.items():
         if label is None:
@@ -341,9 +360,7 @@ def _wanted(name: str, path: Any, entities: dict) -> Any:  # noqa: ANN401
     def test(file: str) -> bool:
         parsed = parse_name(file)
         if name in MEG_SYSTEM_FILES:
-            system = meg_system_file(
-                parsed.entities, parsed.suffix, parsed.extension
-            )
+            system = meg_system_file(parsed.entities, parsed.suffix, parsed.extension)
             if system != name:
                 return False
         elif name in COMPANION_SUFFIXES:
@@ -428,7 +445,8 @@ def search_paired(path: _P, name: str, entities: dict) -> _Search:
     for file in sorted((yield from _list(path.parent))):
         parsed = parse_name(file)
         if (
-            parsed.suffix == name and parsed.extension in IMAGE_EXTENSIONS
+            parsed.suffix == name
+            and parsed.extension in IMAGE_EXTENSIONS
             and set(parsed.entities) == set(own)
             and _has_entities(parsed.entities, own)
             and _has_entities(parsed.entities, entities)
@@ -438,6 +456,7 @@ def search_paired(path: _P, name: str, entities: dict) -> _Search:
 
 
 # -- fieldmaps ---------------------------------------------------------------------
+
 
 def _listing(directory: _P, cache: dict[str, set[str]]) -> _Search:
     """Ask for the child names of `directory`, once per search."""
@@ -459,7 +478,8 @@ def _cached(search: _Search, cache: dict[str, set[str]]) -> _Search:
             if kind == "probe":
                 key = str(target)
                 answer = (
-                    DATASET_DESCRIPTION in cache[key] if key in cache
+                    DATASET_DESCRIPTION in cache[key]
+                    if key in cache
                     else (yield (kind, target))
                 )
             else:
@@ -501,7 +521,8 @@ def _is_entity_directory(name: str, key: str) -> bool:
     """Whether `name` is a `<key>-<label>` directory (`sub-01`, `ses-1`)."""
     parsed = parse_name(name)
     return (
-        parsed.suffix is None and not parsed.extension
+        parsed.suffix is None
+        and not parsed.extension
         and list(parsed.entities) == [key]
     )
 
@@ -528,7 +549,7 @@ def _intended(
     """
     for entry in entries:
         if entry.startswith("bids:"):
-            name, colon, target = entry[len("bids:"):].partition(":")
+            name, colon, target = entry[len("bids:") :].partition(":")
             if not colon or name or dataset_rel is None:
                 continue
             if _relative(target) == dataset_rel:
@@ -593,9 +614,7 @@ def search_fieldmaps(path: _P) -> _Search:
             if not _is_data_file(candidate):
                 continue
             meta = yield from _merged_sidecar(candidate, listings, contents)
-            if _intended(
-                _strings(meta.get("IntendedFor")), subject_rel, dataset_rel
-            ):
+            if _intended(_strings(meta.get("IntendedFor")), subject_rel, dataset_rel):
                 found.append(candidate)
                 continue
             identifiers = _strings(meta.get("B0FieldIdentifier"))

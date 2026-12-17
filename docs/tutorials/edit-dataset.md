@@ -27,14 +27,18 @@ pass `mode="w"` when you create it.
 >>> ds.mode
 'w'
 >>> (ds / "dataset_description.json").write({"Name": "Demo", "BIDSVersion": "1.10.0"})
->>> (ds / "participants.tsv").write([
-...     {"participant_id": "sub-01", "age": "30", "sex": "F"},
-...     {"participant_id": "sub-02", "age": "n/a", "sex": "M"},
-...     {"participant_id": "sub-03", "age": "1.50", "sex": "F"},
-... ])
+>>> (ds / "participants.tsv").write(
+...     [
+...         {"participant_id": "sub-01", "age": "30", "sex": "F"},
+...         {"participant_id": "sub-02", "age": "n/a", "sex": "M"},
+...         {"participant_id": "sub-03", "age": "1.50", "sex": "F"},
+...     ]
+... )
 >>> for sub in ("sub-01", "sub-02"):
 ...     func = ds / sub / "func"
-...     (func / f"{sub}_task-rest_bold.json").write({"RepetitionTime": 20.0, "TaskName": "rest"})
+...     (func / f"{sub}_task-rest_bold.json").write(
+...         {"RepetitionTime": 20.0, "TaskName": "rest"}
+...     )
 ...     (func / f"{sub}_task-rest_bold.nii.gz").touch()
 >>> (ds / "sub-01" / "anat" / "sub-01_T1w.nii.gz").touch()
 ```
@@ -165,12 +169,12 @@ value you have already read does not reach the file.
 
     ```pycon
     >>> bold["Extra"] = {"Coil": "head"}
-    >>> bold["Extra"]["Coil"] = "neck"        # changes a copy: nothing is saved
+    >>> bold["Extra"]["Coil"] = "neck"  # changes a copy: nothing is saved
     >>> bold["Extra"]
     {'Coil': 'head'}
     >>> extra = bold["Extra"]
     >>> extra["Coil"] = "neck"
-    >>> bold["Extra"] = extra                  # this one is saved
+    >>> bold["Extra"] = extra  # this one is saved
     >>> bold["Extra"]
     {'Coil': 'neck'}
     ```
@@ -220,7 +224,7 @@ list or a dictionary it holds is saved when the block ends, like an assignment.
 >>> sub2["Extra"] = {"Coils": ["head"]}
 >>> with ds:
 ...     sub2["Extra"]["Coils"].append("neck")
-...     sub2.as_dict()["Extra"]["Coils"].append("spine")   # a copy: not saved
+...     sub2.as_dict()["Extra"]["Coils"].append("spine")  # a copy: not saved
 >>> sub2["Extra"]
 {'Coils': ['head', 'neck']}
 ```
@@ -346,8 +350,10 @@ try:
             sidecar["RepetitionTime"] = 2.0
         ds["participants.tsv"]["handedness"] = ["R", "L", "R"]
 except TransactionError as error:
-    print(error.written)      # [BidsSidecarFile('memory://ds/sub-01/func/sub-01_task-rest_bold.json', mode='w')]
-    print(error.failed)       # memory://ds/sub-02/func/sub-02_task-rest_bold.json
+    print(
+        error.written
+    )  # [BidsSidecarFile('memory://ds/sub-01/func/sub-01_task-rest_bold.json', mode='w')]
+    print(error.failed)  # memory://ds/sub-02/func/sub-02_task-rest_bold.json
     print(error.not_written)  # the failed file, then every file after it
     print(repr(error.__cause__))
     # CommitError(13, "could not commit the staged version of

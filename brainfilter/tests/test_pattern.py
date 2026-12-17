@@ -1,4 +1,5 @@
 """`BidsFilter` is a pattern on names: `matches`, `could_match`, `select` (#85)."""
+
 import copy
 import json
 import pickle
@@ -52,62 +53,119 @@ DS = "sub-02/meg/sub-02_task-rest_meg.ds"
 
 # -- the table of the spec ----------------------------------------------------------
 
-@pytest.mark.parametrize("kwargs, expected", [
-    # the sidecars, whatever they describe; and dataset_description.json
-    ({"extension": ".json"}, [
-        "T1w.json", "dataset_description.json", "participants.json",
-        "sub-01/ses-1/anat/sub-01_ses-1_T1w.json",
-        f"{FUNC}bold.json", f"{FUNC}events.json",
-        "sub-01/ses-1/sub-01_ses-1_scans.json",
-        "sub-02/meg/sub-02_task-rest_meg.json", "task-rest_bold.json",
-    ]),
-    # the image and the sidecars with its suffix, at every level
-    ({"suffix": "bold"}, [
-        f"{FUNC}bold.json", f"{FUNC}bold.nii.gz", "task-rest_bold.json",
-    ]),
-    ({"suffix": "bold", "extension": ".json"}, [
-        f"{FUNC}bold.json", "task-rest_bold.json",
-    ]),
-    # an entity the name lacks fails
-    ({"task": "rest", "datatype": "func"}, [
-        f"{FUNC}bold.json", f"{FUNC}bold.nii.gz", f"{FUNC}events.json",
-        f"{FUNC}events.tsv", f"{FUNC}sbref.nii.gz",
-    ]),
-    ({"ses": "1", "datatype": Missing}, [
-        "sub-01/ses-1/sub-01_ses-1_scans.json",
-        "sub-01/ses-1/sub-01_ses-1_scans.tsv",
-    ]),
-    # kind alone
-    ({"kind": "data"}, [
-        "sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz",
-        "sub-01/ses-1/dwi/sub-01_ses-1_dwi.nii.gz",
-        f"{FUNC}bold.nii.gz", f"{FUNC}sbref.nii.gz",
-        f"{DS}/sub-02_task-rest_meg.meg4", f"{DS}/sub-02_task-rest_meg.res4",
-    ]),
-    ({"kind": "companion"}, [
-        "sub-01/ses-1/dwi/sub-01_ses-1_dwi.bval",
-        "sub-01/ses-1/dwi/sub-01_ses-1_dwi.bvec",
-        f"{FUNC}events.tsv", "sub-02/meg/sub-02_task-rest_channels.tsv",
-    ]),
-    ({"kind": {"table", "dataset"}}, [
-        "CHANGES", "README", "dataset_description.json",
-        "participants.tsv", "phenotype/NEO_FFI.tsv",
-        "sub-01/ses-1/sub-01_ses-1_scans.tsv", "sub-01/sub-01_sessions.tsv",
-    ]),
-    # kind combined with other conditions
-    ({"kind": "sidecar", "sub": "01"}, [
-        "sub-01/ses-1/anat/sub-01_ses-1_T1w.json", f"{FUNC}bold.json",
-        f"{FUNC}events.json", "sub-01/ses-1/sub-01_ses-1_scans.json",
-    ]),
-    ({"kind": Not({"data", "sidecar", "companion"}), "sub": Present}, [
-        "sub-01/ses-1/sub-01_ses-1_scans.tsv", "sub-01/sub-01_sessions.tsv",
-    ]),
-    ({"kind": {"data", "companion"}, "datatype": "dwi"}, [
-        "sub-01/ses-1/dwi/sub-01_ses-1_dwi.bval",
-        "sub-01/ses-1/dwi/sub-01_ses-1_dwi.bvec",
-        "sub-01/ses-1/dwi/sub-01_ses-1_dwi.nii.gz",
-    ]),
-])
+
+@pytest.mark.parametrize(
+    "kwargs, expected",
+    [
+        # the sidecars, whatever they describe; and dataset_description.json
+        (
+            {"extension": ".json"},
+            [
+                "T1w.json",
+                "dataset_description.json",
+                "participants.json",
+                "sub-01/ses-1/anat/sub-01_ses-1_T1w.json",
+                f"{FUNC}bold.json",
+                f"{FUNC}events.json",
+                "sub-01/ses-1/sub-01_ses-1_scans.json",
+                "sub-02/meg/sub-02_task-rest_meg.json",
+                "task-rest_bold.json",
+            ],
+        ),
+        # the image and the sidecars with its suffix, at every level
+        (
+            {"suffix": "bold"},
+            [
+                f"{FUNC}bold.json",
+                f"{FUNC}bold.nii.gz",
+                "task-rest_bold.json",
+            ],
+        ),
+        (
+            {"suffix": "bold", "extension": ".json"},
+            [
+                f"{FUNC}bold.json",
+                "task-rest_bold.json",
+            ],
+        ),
+        # an entity the name lacks fails
+        (
+            {"task": "rest", "datatype": "func"},
+            [
+                f"{FUNC}bold.json",
+                f"{FUNC}bold.nii.gz",
+                f"{FUNC}events.json",
+                f"{FUNC}events.tsv",
+                f"{FUNC}sbref.nii.gz",
+            ],
+        ),
+        (
+            {"ses": "1", "datatype": Missing},
+            [
+                "sub-01/ses-1/sub-01_ses-1_scans.json",
+                "sub-01/ses-1/sub-01_ses-1_scans.tsv",
+            ],
+        ),
+        # kind alone
+        (
+            {"kind": "data"},
+            [
+                "sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz",
+                "sub-01/ses-1/dwi/sub-01_ses-1_dwi.nii.gz",
+                f"{FUNC}bold.nii.gz",
+                f"{FUNC}sbref.nii.gz",
+                f"{DS}/sub-02_task-rest_meg.meg4",
+                f"{DS}/sub-02_task-rest_meg.res4",
+            ],
+        ),
+        (
+            {"kind": "companion"},
+            [
+                "sub-01/ses-1/dwi/sub-01_ses-1_dwi.bval",
+                "sub-01/ses-1/dwi/sub-01_ses-1_dwi.bvec",
+                f"{FUNC}events.tsv",
+                "sub-02/meg/sub-02_task-rest_channels.tsv",
+            ],
+        ),
+        (
+            {"kind": {"table", "dataset"}},
+            [
+                "CHANGES",
+                "README",
+                "dataset_description.json",
+                "participants.tsv",
+                "phenotype/NEO_FFI.tsv",
+                "sub-01/ses-1/sub-01_ses-1_scans.tsv",
+                "sub-01/sub-01_sessions.tsv",
+            ],
+        ),
+        # kind combined with other conditions
+        (
+            {"kind": "sidecar", "sub": "01"},
+            [
+                "sub-01/ses-1/anat/sub-01_ses-1_T1w.json",
+                f"{FUNC}bold.json",
+                f"{FUNC}events.json",
+                "sub-01/ses-1/sub-01_ses-1_scans.json",
+            ],
+        ),
+        (
+            {"kind": Not({"data", "sidecar", "companion"}), "sub": Present},
+            [
+                "sub-01/ses-1/sub-01_ses-1_scans.tsv",
+                "sub-01/sub-01_sessions.tsv",
+            ],
+        ),
+        (
+            {"kind": {"data", "companion"}, "datatype": "dwi"},
+            [
+                "sub-01/ses-1/dwi/sub-01_ses-1_dwi.bval",
+                "sub-01/ses-1/dwi/sub-01_ses-1_dwi.bvec",
+                "sub-01/ses-1/dwi/sub-01_ses-1_dwi.nii.gz",
+            ],
+        ),
+    ],
+)
 def test_select_returns_exactly_the_matches(kwargs, expected):
     f = BidsFilter(**kwargs)
     assert f.select(LISTING) == sorted(expected)
@@ -125,12 +183,13 @@ def test_kind_in_combinations():
     both = (data | sidecars).select(LISTING)
     assert both == BidsFilter(kind={"data", "sidecar"}).select(LISTING)
     assert (data & BidsFilter(sub="02")).select(LISTING) == [
-        f"{DS}/sub-02_task-rest_meg.meg4", f"{DS}/sub-02_task-rest_meg.res4",
+        f"{DS}/sub-02_task-rest_meg.meg4",
+        f"{DS}/sub-02_task-rest_meg.res4",
     ]
     assert (~sidecars).select(LISTING) == (
         BidsFilter(kind=Not("sidecar")).select(LISTING)
     )
-    assert BidsFilter(kind=Missing).select(LISTING) == []   # every file has one
+    assert BidsFilter(kind=Missing).select(LISTING) == []  # every file has one
 
 
 def test_kind_is_checked():
@@ -138,7 +197,7 @@ def test_kind_is_checked():
         BidsFilter(kind="datum")
     with pytest.raises(ValueError, match="kind='x'"):
         BidsFilter(kind=Not({"data", "x"}))
-    BidsFilter(kind=Glob("d*"))     # a pattern is not checked
+    BidsFilter(kind=Glob("d*"))  # a pattern is not checked
     with pytest.raises(TypeError, match="kind="):
         BidsFilter(Kind="data")
 
@@ -152,6 +211,7 @@ def test_kind_agrees_with_pure_paths(seed):
 
 
 # -- matches --------------------------------------------------------------------------
+
 
 def test_matches_takes_strings_and_paths():
     f = BidsFilter(suffix="bold", sub="01")
@@ -190,98 +250,102 @@ def test_the_derivatives_folders_are_dataset_roots():
 
 # -- could_match ----------------------------------------------------------------------
 
-@pytest.mark.parametrize("f, prefix, could", [
-    (BidsFilter(sub="01"), "sub-01", True),
-    (BidsFilter(sub="01"), "sub-02", False),
-    (BidsFilter(sub="01"), "sub-02/ses-1/anat", False),
-    (BidsFilter(sub="01"), "sub-02/ses-1/anat/sub-02_ses-1_acq-x", False),
-    (BidsFilter(ses="1"), "sub-02/ses-2", False),
-    (BidsFilter(ses="1"), "sub-02", True),
-    (BidsFilter(ses=Missing), "sub-02/ses-2", False),
-    (BidsFilter(ses=Missing), "sub-02/anat", True),
-    # a datatype folder of a subject without sessions: no name has a session
-    (BidsFilter(ses="1"), "sub-02/anat", False),
-    (BidsFilter(ses="1"), "sub-02/anat/sub-02_ses-1_", False),
-    (BidsFilter(ses=Present), "derivatives/x/sub-02/func", False),
-    (BidsFilter(ses=Not("1")), "sub-02/anat", True),
-    (BidsFilter(ses="1"), "sub-02/extra", True),
-    # every file below a datatype folder has its datatype, in a folder of
-    # another datatype name nested in it too (`anat/func/...`)
-    (BidsFilter(datatype="anat"), "sub-01/ses-1/func", False),
-    (BidsFilter(datatype="func"), "sub-01/anat", False),
-    (BidsFilter(datatype="func"), "sub-01/anat/func", False),
-    (BidsFilter(datatype="anat"), "sub-01/anat/func", True),
-    (BidsFilter(datatype="anat"), "sub-01/ses-1/func/sub-01_ses-1_", False),
-    (BidsFilter(datatype="anat"), "sub-01/ses-1/anat", True),
-    (BidsFilter(datatype=Missing), "sub-01/ses-1/anat", False),
-    (BidsFilter(datatype=Missing), "sub-01/ses-1/anat/sub-01_ses-1", False),
-    (BidsFilter(datatype="anat"), "derivatives/x/sub-01/func", False),
-    (BidsFilter(datatype="anat"), "derivatives/x/sub-01/ses-1", True),
-    # a datatype folder is at the subject or session depth only
-    (BidsFilter(datatype=Missing), "sub-01/extra/anat", True),
-    (BidsFilter(datatype="anat"), "sub-01/extra", False),
-    (BidsFilter(datatype="anat"), "code/sub-01/anat", False),
-    (BidsFilter(datatype="anat"), "sub-01/ses-1", True),
-    (BidsFilter(datatype="anat"), "derivatives", True),
-    # a partial name: whole key-label pairs
-    (BidsFilter(acq="b"), "sub-01/anat/sub-01_acq-a", False),
-    (BidsFilter(acq="b"), "sub-01/anat/sub-01_acq-b", True),
-    (BidsFilter(acq="b"), "sub-01/anat/sub-01_acq-b_", True),
-    (BidsFilter(run=1), "sub-01/func/sub-01_task-x_run-01", True),
-    # a name that is not BIDS (`sub-01_task-x_run-01_notes.txt`) has no run
-    (BidsFilter(run=Missing), "sub-01/func/sub-01_task-x_run-01", True),
-    (BidsFilter(acq=Missing), "sub-01/anat/sub-01_acq-x", True),
-    (~BidsFilter(acq="x"), "sub-01/anat/sub-01_acq-x", True),
-    (BidsFilter(acq=Present), "sub-01/anat/sub-01_acq-x", True),
-    (BidsFilter(sub="02"), "sub-01/anat/sub-01_acq-x", False),
-    # a name ending in a suffix is a folder, not a known recording
-    (BidsFilter(extension=".nii.gz"), "sub-01/anat/sub-01_T1w", True),
-    (BidsFilter(suffix="bold"), "sub-01/anat/sub-01_T1w", True),
-    # several pairs outside a datatype folder are a folder, unless `_` follows
-    (BidsFilter(ses="2"), "sourcedata/sub-01_ses-1", True),
-    (BidsFilter(datatype=Present), "sub-01/sub-01_ses-1_", False),
-    (BidsFilter(task="x"), "sub-01/func/sub-01", True),
-    # optional folders hold files of kind "other" (and dataset files)
-    (BidsFilter(kind="sidecar"), "code", False),
-    (BidsFilter(kind="other"), "code", True),
-    (BidsFilter(kind="sidecar"), "derivatives", True),
-    (BidsFilter(sub="02"), "derivatives/prep/sub-01", False),
-    (BidsFilter(sub="01"), "derivatives/prep/sub-01/anat", True),
-    # a directory recording: every file inside is judged as the recording
-    (BidsFilter(extension=".ds"), DS, True),
-    (BidsFilter(extension=".meg4"), DS, False),
-    (BidsFilter(exclude="*_meg.ds"), DS, False),
-    (BidsFilter(include="*_meg.ds"), DS, True),
-    (BidsFilter(kind="data"), DS, True),
-    # what the name alone cannot say
-    (BidsFilter(RepetitionTime=2), "sub-01", True),
-    (BidsFilter(participants={"age": 3}), "sub-01", True),
-    (BidsFilter(include="sub-02/*"), "sub-01", True),
-    # combinations: three-valued, folded at the end
-    (~BidsFilter(sub="01"), "sub-01", False),
-    (~BidsFilter(sub="01"), "sub-01/ses-1/anat", False),
-    (~BidsFilter(sub="01", datatype="anat"), "sub-01", True),
-    (~BidsFilter(sub="01", datatype="anat"), "sub-01/ses-1/anat", False),
-    (~BidsFilter(sub="01", datatype="anat"), "sub-01/ses-1/anat/sub-01_", False),
-    (~BidsFilter(sub="01", datatype="anat"), "sub-01/ses-1/func", True),
-    # a single pair is a folder, whatever its place
-    (BidsFilter(sub=Missing), "sourcedata/sub-01", True),
-    (BidsFilter(sub=Missing), "sourcedata/sub-01_", True),
-    (BidsFilter(sub="02"), "sourcedata/sub-01_", False),
-    (BidsFilter(sub="02"), "sub-01_", False),
-    # other top-level folders hold files of kind "other" (and dataset files)
-    (BidsFilter(kind="sidecar"), "models", False),
-    (BidsFilter(kind="other"), "models", True),
-    (BidsFilter(acq="b"), "sub-01/anat/acq-a", True),
-    (~BidsFilter(sub=Not("01")), "sub-02", False),
-    (~BidsFilter(RepetitionTime=2), "sub-01", True),
-    (~(BidsFilter(sub="01") | BidsFilter(sub="02")), "sub-02", False),
-    (BidsFilter(sub="01") | BidsFilter(ses="1"), "sub-02/ses-1", True),
-    (BidsFilter(sub="01") | BidsFilter(ses="1"), "sub-02/ses-2", False),
-    (BidsFilter(sub="01") & ~BidsFilter(ses="1"), "sub-01/ses-1", False),
-    (BidsFilter(sub=Not(set())), "sub-01", False),
-    (BidsFilter(sub=set()), "sub-01", True),
-])
+
+@pytest.mark.parametrize(
+    "f, prefix, could",
+    [
+        (BidsFilter(sub="01"), "sub-01", True),
+        (BidsFilter(sub="01"), "sub-02", False),
+        (BidsFilter(sub="01"), "sub-02/ses-1/anat", False),
+        (BidsFilter(sub="01"), "sub-02/ses-1/anat/sub-02_ses-1_acq-x", False),
+        (BidsFilter(ses="1"), "sub-02/ses-2", False),
+        (BidsFilter(ses="1"), "sub-02", True),
+        (BidsFilter(ses=Missing), "sub-02/ses-2", False),
+        (BidsFilter(ses=Missing), "sub-02/anat", True),
+        # a datatype folder of a subject without sessions: no name has a session
+        (BidsFilter(ses="1"), "sub-02/anat", False),
+        (BidsFilter(ses="1"), "sub-02/anat/sub-02_ses-1_", False),
+        (BidsFilter(ses=Present), "derivatives/x/sub-02/func", False),
+        (BidsFilter(ses=Not("1")), "sub-02/anat", True),
+        (BidsFilter(ses="1"), "sub-02/extra", True),
+        # every file below a datatype folder has its datatype, in a folder of
+        # another datatype name nested in it too (`anat/func/...`)
+        (BidsFilter(datatype="anat"), "sub-01/ses-1/func", False),
+        (BidsFilter(datatype="func"), "sub-01/anat", False),
+        (BidsFilter(datatype="func"), "sub-01/anat/func", False),
+        (BidsFilter(datatype="anat"), "sub-01/anat/func", True),
+        (BidsFilter(datatype="anat"), "sub-01/ses-1/func/sub-01_ses-1_", False),
+        (BidsFilter(datatype="anat"), "sub-01/ses-1/anat", True),
+        (BidsFilter(datatype=Missing), "sub-01/ses-1/anat", False),
+        (BidsFilter(datatype=Missing), "sub-01/ses-1/anat/sub-01_ses-1", False),
+        (BidsFilter(datatype="anat"), "derivatives/x/sub-01/func", False),
+        (BidsFilter(datatype="anat"), "derivatives/x/sub-01/ses-1", True),
+        # a datatype folder is at the subject or session depth only
+        (BidsFilter(datatype=Missing), "sub-01/extra/anat", True),
+        (BidsFilter(datatype="anat"), "sub-01/extra", False),
+        (BidsFilter(datatype="anat"), "code/sub-01/anat", False),
+        (BidsFilter(datatype="anat"), "sub-01/ses-1", True),
+        (BidsFilter(datatype="anat"), "derivatives", True),
+        # a partial name: whole key-label pairs
+        (BidsFilter(acq="b"), "sub-01/anat/sub-01_acq-a", False),
+        (BidsFilter(acq="b"), "sub-01/anat/sub-01_acq-b", True),
+        (BidsFilter(acq="b"), "sub-01/anat/sub-01_acq-b_", True),
+        (BidsFilter(run=1), "sub-01/func/sub-01_task-x_run-01", True),
+        # a name that is not BIDS (`sub-01_task-x_run-01_notes.txt`) has no run
+        (BidsFilter(run=Missing), "sub-01/func/sub-01_task-x_run-01", True),
+        (BidsFilter(acq=Missing), "sub-01/anat/sub-01_acq-x", True),
+        (~BidsFilter(acq="x"), "sub-01/anat/sub-01_acq-x", True),
+        (BidsFilter(acq=Present), "sub-01/anat/sub-01_acq-x", True),
+        (BidsFilter(sub="02"), "sub-01/anat/sub-01_acq-x", False),
+        # a name ending in a suffix is a folder, not a known recording
+        (BidsFilter(extension=".nii.gz"), "sub-01/anat/sub-01_T1w", True),
+        (BidsFilter(suffix="bold"), "sub-01/anat/sub-01_T1w", True),
+        # several pairs outside a datatype folder are a folder, unless `_` follows
+        (BidsFilter(ses="2"), "sourcedata/sub-01_ses-1", True),
+        (BidsFilter(datatype=Present), "sub-01/sub-01_ses-1_", False),
+        (BidsFilter(task="x"), "sub-01/func/sub-01", True),
+        # optional folders hold files of kind "other" (and dataset files)
+        (BidsFilter(kind="sidecar"), "code", False),
+        (BidsFilter(kind="other"), "code", True),
+        (BidsFilter(kind="sidecar"), "derivatives", True),
+        (BidsFilter(sub="02"), "derivatives/prep/sub-01", False),
+        (BidsFilter(sub="01"), "derivatives/prep/sub-01/anat", True),
+        # a directory recording: every file inside is judged as the recording
+        (BidsFilter(extension=".ds"), DS, True),
+        (BidsFilter(extension=".meg4"), DS, False),
+        (BidsFilter(exclude="*_meg.ds"), DS, False),
+        (BidsFilter(include="*_meg.ds"), DS, True),
+        (BidsFilter(kind="data"), DS, True),
+        # what the name alone cannot say
+        (BidsFilter(RepetitionTime=2), "sub-01", True),
+        (BidsFilter(participants={"age": 3}), "sub-01", True),
+        (BidsFilter(include="sub-02/*"), "sub-01", True),
+        # combinations: three-valued, folded at the end
+        (~BidsFilter(sub="01"), "sub-01", False),
+        (~BidsFilter(sub="01"), "sub-01/ses-1/anat", False),
+        (~BidsFilter(sub="01", datatype="anat"), "sub-01", True),
+        (~BidsFilter(sub="01", datatype="anat"), "sub-01/ses-1/anat", False),
+        (~BidsFilter(sub="01", datatype="anat"), "sub-01/ses-1/anat/sub-01_", False),
+        (~BidsFilter(sub="01", datatype="anat"), "sub-01/ses-1/func", True),
+        # a single pair is a folder, whatever its place
+        (BidsFilter(sub=Missing), "sourcedata/sub-01", True),
+        (BidsFilter(sub=Missing), "sourcedata/sub-01_", True),
+        (BidsFilter(sub="02"), "sourcedata/sub-01_", False),
+        (BidsFilter(sub="02"), "sub-01_", False),
+        # other top-level folders hold files of kind "other" (and dataset files)
+        (BidsFilter(kind="sidecar"), "models", False),
+        (BidsFilter(kind="other"), "models", True),
+        (BidsFilter(acq="b"), "sub-01/anat/acq-a", True),
+        (~BidsFilter(sub=Not("01")), "sub-02", False),
+        (~BidsFilter(RepetitionTime=2), "sub-01", True),
+        (~(BidsFilter(sub="01") | BidsFilter(sub="02")), "sub-02", False),
+        (BidsFilter(sub="01") | BidsFilter(ses="1"), "sub-02/ses-1", True),
+        (BidsFilter(sub="01") | BidsFilter(ses="1"), "sub-02/ses-2", False),
+        (BidsFilter(sub="01") & ~BidsFilter(ses="1"), "sub-01/ses-1", False),
+        (BidsFilter(sub=Not(set())), "sub-01", False),
+        (BidsFilter(sub=set()), "sub-01", True),
+    ],
+)
 def test_could_match(f, prefix, could):
     assert f.could_match(prefix) is could
 
@@ -324,39 +388,105 @@ EXTRA = [
 ]
 
 VALUES = {
-    "sub": ["01", "02", "1", 1, Not("02"), {"01", "1"}, Missing, Present,
-            Glob("0*"), Not(set()), "0*", "?1", Not("0*"), {"1*", "02"}],
+    "sub": [
+        "01",
+        "02",
+        "1",
+        1,
+        Not("02"),
+        {"01", "1"},
+        Missing,
+        Present,
+        Glob("0*"),
+        Not(set()),
+        "0*",
+        "?1",
+        Not("0*"),
+        {"1*", "02"},
+    ],
     "ses": ["1", "2", Missing, Not("1"), {"2", Missing}, "[12]", Not("1*")],
     "task": ["rest", "x", Missing, Not("rest")],
     "run": [1, 2, Missing, Not(1), "1*", "0?", {"2*", 1}],
-    "acq": ["a", "b", "x", Missing, Present, "calibration", Not({"a", Missing}),
-            "[ab]", "cal*", {"x*", Missing}],
+    "acq": [
+        "a",
+        "b",
+        "x",
+        Missing,
+        Present,
+        "calibration",
+        Not({"a", Missing}),
+        "[ab]",
+        "cal*",
+        {"x*", Missing},
+    ],
     "space": ["CapTrak", Missing],
-    "datatype": ["func", "anat", "meg", Missing, {"dwi", "perf"}, Not("func"),
-                 "[af]*", Not("*n*")],
-    "suffix": ["bold", "events", "meg", "physio", Not("bold"), {"T1w", "dwi"},
-               "BF", "T*w", Not("*s"), {"bo?d", "events"}],
-    "extension": [".json", ".tsv", "nii.gz", Not(".json"), ".ds", ".ome.zarr",
-                  ".nii*", "*.json", Not(".t*")],
-    "kind": [*KINDS, {"data", "companion"}, Not("sidecar"), Not({"data"}),
-             "d*", {"s*", "table"}],
-    "include": ["sub-01/*", "*.json", re.compile("ses-1"), "*_meg.ds",
-                Not("*.tsv")],
-    "exclude": ["sub-02/*", "*.tsv", re.compile(r"\.zarr$"), "*.meg4",
-                Not(["sub-*"])],
+    "datatype": [
+        "func",
+        "anat",
+        "meg",
+        Missing,
+        {"dwi", "perf"},
+        Not("func"),
+        "[af]*",
+        Not("*n*"),
+    ],
+    "suffix": [
+        "bold",
+        "events",
+        "meg",
+        "physio",
+        Not("bold"),
+        {"T1w", "dwi"},
+        "BF",
+        "T*w",
+        Not("*s"),
+        {"bo?d", "events"},
+    ],
+    "extension": [
+        ".json",
+        ".tsv",
+        "nii.gz",
+        Not(".json"),
+        ".ds",
+        ".ome.zarr",
+        ".nii*",
+        "*.json",
+        Not(".t*"),
+    ],
+    "kind": [
+        *KINDS,
+        {"data", "companion"},
+        Not("sidecar"),
+        Not({"data"}),
+        "d*",
+        {"s*", "table"},
+    ],
+    "include": ["sub-01/*", "*.json", re.compile("ses-1"), "*_meg.ds", Not("*.tsv")],
+    "exclude": ["sub-02/*", "*.tsv", re.compile(r"\.zarr$"), "*.meg4", Not(["sub-*"])],
 }
 # Conditions on content: sidecar values and participants.tsv.
 CONTENT = {
-    "RepetitionTime": [2, 1.5, {2, Missing}, Not(2), Present,
-                       lambda t: t > 1.7, Not(set())],
+    "RepetitionTime": [
+        2,
+        1.5,
+        {2, Missing},
+        Not(2),
+        Present,
+        lambda t: t > 1.7,
+        Not(set()),
+    ],
     "EchoTime": [Present, Missing, 0.03],
-    "participants": [{"group": "a"}, {"group": Missing}, {"age": Not({None})},
-                     {"group": Not("a"), "age": lambda a: a > 20}],
+    "participants": [
+        {"group": "a"},
+        {"group": Missing},
+        {"age": Not({None})},
+        {"group": Not("a"), "age": lambda a: a > 20},
+    ],
 }
 
 
 def _random_filter(rng, depth=0, content=False):
-    if depth < 2 and rng.random() < .4:
+    if depth < 2 and rng.random() < 0.4:
         op = rng.choice("&|~")
         if op == "~":
             return ~_random_filter(rng, depth + 1, content)
@@ -364,14 +494,16 @@ def _random_filter(rng, depth=0, content=False):
         b = _random_filter(rng, depth + 1, content)
         return a & b if op == "&" else a | b
     kwargs = {
-        key: rng.choice(values) for key, values in VALUES.items()
-        if rng.random() < .25
+        key: rng.choice(values) for key, values in VALUES.items() if rng.random() < 0.25
     }
     if content:
-        kwargs.update({
-            key: rng.choice(values) for key, values in CONTENT.items()
-            if rng.random() < .3
-        })
+        kwargs.update(
+            {
+                key: rng.choice(values)
+                for key, values in CONTENT.items()
+                if rng.random() < 0.3
+            }
+        )
     return BidsFilter(**kwargs)
 
 
@@ -419,7 +551,7 @@ def _below_start(path, folder, start):
     head = folder + "/" if folder else ""
     if not path.startswith(head):
         return False
-    rest = path[len(head):]
+    rest = path[len(head) :]
     if not rest.startswith(start.rstrip("_") + "_"):
         return False
     first, _, more = rest.partition("/")
@@ -434,8 +566,9 @@ def test_select_is_matches_on_random_listings(seed):
     for _ in range(25):
         f = _random_filter(rng)
         folders = _random_folders(rng)
-        expected = [p for p in listing
-                    if not f._ignores(p, folders=folders) and f.matches(p)]
+        expected = [
+            p for p in listing if not f._ignores(p, folders=folders) and f.matches(p)
+        ]
         assert f.select(listing, folders=folders) == expected, (f, folders)
         # path objects, as strings
         pure = [PureBidsPath(p) for p in listing]
@@ -452,7 +585,7 @@ def test_could_match_false_means_no_match_below(seed):
     listing = _random_listing(seed)
     folders, starts = _prefixes(listing)
     for _ in range(25):
-        f = _random_filter(rng, content=rng.random() < .5)
+        f = _random_filter(rng, content=rng.random() < 0.5)
         # what may match: content conditions answer None from the name
         maybe = [p for p in listing if f.matches(p) is not False]
         for prefix in folders:
@@ -478,8 +611,14 @@ def memory_store():
     MemoryFileSystem.pseudo_dirs[:] = [""]
 
 
-IGNORES = ["", "tools/\n", "*_events.tsv\n", "sub-02/\n", "extra/\n",
-           "models/\n*.json\n!sub-01/**\n"]
+IGNORES = [
+    "",
+    "tools/\n",
+    "*_events.tsv\n",
+    "sub-02/\n",
+    "extra/\n",
+    "models/\n*.json\n!sub-01/**\n",
+]
 
 
 def _write_dataset(root, listing, rng):
@@ -498,15 +637,15 @@ def _write_dataset(root, listing, rng):
             kind = PureBidsPath(rel).kind
             if kind in ("sidecar", "companion") and not rel.startswith("."):
                 value = {}
-                if rng.random() < .6:
+                if rng.random() < 0.6:
                     value["RepetitionTime"] = rng.choice([1.5, 2])
-                if rng.random() < .3:
+                if rng.random() < 0.3:
                     value["EchoTime"] = 0.03
                 text = json.dumps(value)
             elif kind == "dataset":
                 text = "{}"
             else:
-                text = "[1, 2]"      # read as a sidecar, this would raise
+                text = "[1, 2]"  # read as a sidecar, this would raise
         else:
             text = "x"
         path.write_text(text)
@@ -516,13 +655,15 @@ def _write_dataset(root, listing, rng):
 def test_a_walk_is_select_of_the_listing(memory_store, seed):
     rng = random.Random(seed)
     listing = _random_listing(seed)
-    if rng.random() < .7:
+    if rng.random() < 0.7:
         listing = sorted({*listing, ".bidsignore"})
     root = BidsPath(f"memory://walk{seed}")
     _write_dataset(root, listing, rng)
     files = [p for p in root.rglob("*") if p.is_file()]
-    everything = {o: set(BidsFilter().select(files, root=root, folders=o))
-                  for o in (None, OPTIONAL_FOLDERS)}
+    everything = {
+        o: set(BidsFilter().select(files, root=root, folders=o))
+        for o in (None, OPTIONAL_FOLDERS)
+    }
     for _ in range(3):
         f = _random_filter(rng, content=True)
         for folders in (None, OPTIONAL_FOLDERS):
@@ -531,11 +672,12 @@ def test_a_walk_is_select_of_the_listing(memory_store, seed):
             selected = f.select(files, root=root, **options)
             assert walked == selected, f
             # between what the names alone keep and what they may keep
-            names = {p: f.matches(p.relative_to(root).as_posix())
-                     for p in everything[folders]}
+            names = {
+                p: f.matches(p.relative_to(root).as_posix())
+                for p in everything[folders]
+            }
             assert {p for p, v in names.items() if v} <= set(selected)
-            assert set(selected) <= {p for p, v in names.items()
-                                     if v is not False}
+            assert set(selected) <= {p for p, v in names.items() if v is not False}
 
 
 @pytest.mark.anyio
@@ -561,23 +703,21 @@ def no_pruning(monkeypatch):
     def disable():
         monkeypatch.setattr(BidsFilter, "_could_match", lambda self, *a: True)
         monkeypatch.setattr(filter_module, "_lists_whole", lambda *a: False)
+
     return disable
 
 
 @pytest.mark.parametrize("store", ["memory", "local"])
 @pytest.mark.parametrize("seed", range(40))
-def test_pruning_changes_no_result(memory_store, tmp_path, no_pruning,
-                                   store, seed):
+def test_pruning_changes_no_result(memory_store, tmp_path, no_pruning, store, seed):
     # The walk that prunes at every level, and lists a folder recursively
     # once nothing below it can be ruled out, keeps what a walk of every
     # folder keeps, folders nested in a datatype folder included.
     rng = random.Random(seed)
     listing = _random_listing(seed)
-    if rng.random() < .7:
+    if rng.random() < 0.7:
         listing = sorted({*listing, ".bidsignore"})
-    root = BidsPath(
-        f"memory://pruned{seed}" if store == "memory" else str(tmp_path)
-    )
+    root = BidsPath(f"memory://pruned{seed}" if store == "memory" else str(tmp_path))
     _write_dataset(root, listing, rng)
     cases = [
         (_random_filter(rng, content=True), rng.choice([None, OPTIONAL_FOLDERS]))
@@ -613,24 +753,30 @@ TAGGED = [
 
 
 def _random_associated(rng):
-    return rng.choice([
-        True, True, {"companion"}, {"sidecar", "table"}, {"data", "dataset"},
-    ])
+    return rng.choice(
+        [
+            True,
+            True,
+            {"companion"},
+            {"sidecar", "table"},
+            {"data", "dataset"},
+        ]
+    )
 
 
 @pytest.mark.parametrize("seed", range(40))
 def test_a_walk_with_association_is_select_of_the_listing(memory_store, seed):
     rng = random.Random(seed)
     listing = sorted({*_random_listing(seed), *rng.sample(TAGGED, 8)})
-    if rng.random() < .7:
+    if rng.random() < 0.7:
         listing = sorted({*listing, ".bidsignore"})
     root = BidsPath(f"memory://assoc{seed}")
     _write_dataset(root, listing, rng)
     files = [p for p in root.rglob("*") if p.is_file()]
     for _ in range(4):
-        f = _random_filter(rng, content=rng.random() < .5)
+        f = _random_filter(rng, content=rng.random() < 0.5)
         options = {"associated": _random_associated(rng)}
-        if rng.random() < .5:
+        if rng.random() < 0.5:
             options["folders"] = OPTIONAL_FOLDERS
         walked = walk(f, root, **options)
         assert walked == f.select(files, root=root, **options), (f, options)
@@ -641,7 +787,8 @@ def test_a_walk_with_association_is_select_of_the_listing(memory_store, seed):
 @pytest.mark.anyio
 @pytest.mark.parametrize("seed", range(3))
 async def test_an_async_walk_with_association_is_select_of_the_listing(
-    memory_store, seed,
+    memory_store,
+    seed,
 ):
     rng = random.Random(seed)
     listing = sorted({*_random_listing(seed), *TAGGED, ".bidsignore"})
@@ -674,18 +821,24 @@ def _members(kept, item):
     return {p for p in kept if p.startswith(item + "/")}
 
 
-@pytest.mark.parametrize("pattern", ["*.meg4", "*.res4", "*/0/*",
-                                     re.compile(r"\.zattrs$")])
+@pytest.mark.parametrize(
+    "pattern", ["*.meg4", "*.res4", "*/0/*", re.compile(r"\.zattrs$")]
+)
 def test_exclude_does_not_cut_into_a_directory_recording(pattern):
     kept = BidsFilter(exclude=pattern).select(DIRECTORIES)
     assert len(_members(kept, MEG_DS)) == 2
     assert len(_members(kept, ZARR)) == 2
 
 
-@pytest.mark.parametrize("pattern, removed", [
-    ("*_meg.ds", MEG_DS), ("*.ome.zarr", ZARR), (re.compile(r"_meg\.ds$"), MEG_DS),
-    ("sub-01/micr/*", ZARR),
-])
+@pytest.mark.parametrize(
+    "pattern, removed",
+    [
+        ("*_meg.ds", MEG_DS),
+        ("*.ome.zarr", ZARR),
+        (re.compile(r"_meg\.ds$"), MEG_DS),
+        ("sub-01/micr/*", ZARR),
+    ],
+)
 def test_exclude_removes_a_directory_recording_whole(pattern, removed):
     kept = BidsFilter(exclude=pattern).select(DIRECTORIES)
     assert _members(kept, removed) == set()
@@ -707,9 +860,7 @@ def test_exclude_on_a_directory_recording_keeps_its_sidecar():
 def test_include_and_exclude_agree_on_a_directory_recording():
     included = BidsFilter(include="*_meg.ds").select(DIRECTORIES)
     assert included == sorted(_members(DIRECTORIES, MEG_DS))
-    assert BidsFilter(include="*_meg.ds", exclude="*_meg.ds").select(
-        DIRECTORIES
-    ) == []
+    assert BidsFilter(include="*_meg.ds", exclude="*_meg.ds").select(DIRECTORIES) == []
     # include is matched on the recording, not on a file inside it
     assert BidsFilter(include="*.meg4").select(DIRECTORIES) == []
 
@@ -726,20 +877,28 @@ def test_a_walk_excludes_a_directory_recording_as_select_does(tmp_path):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text("x")
     root = BidsPath(str(tmp_path))
-    for f in (BidsFilter(exclude="*.meg4"), BidsFilter(exclude="*_meg.ds"),
-              BidsFilter(exclude="*/.zattrs"), ~BidsFilter(exclude="*_meg.ds")):
+    for f in (
+        BidsFilter(exclude="*.meg4"),
+        BidsFilter(exclude="*_meg.ds"),
+        BidsFilter(exclude="*/.zattrs"),
+        ~BidsFilter(exclude="*_meg.ds"),
+    ):
         kept = [p.relative_to(root).as_posix() for p in walk(f, root)]
         assert kept == f.select(DIRECTORIES)
 
 
 # -- options ------------------------------------------------------------------------
 
+
 def test_associated_takes_kinds():
     f = BidsFilter(sub="01", associated=False)
     assert repr(f) == "BidsFilter(sub='01', associated=False)"
-    assert f.select(LISTING) == f.select(LISTING, associated=None) == (
-        BidsFilter(sub="01").select(LISTING, associated=False)
-    ) == BidsFilter(sub="01").select(LISTING, associated=set())
+    assert (
+        f.select(LISTING)
+        == f.select(LISTING, associated=None)
+        == (BidsFilter(sub="01").select(LISTING, associated=False))
+        == BidsFilter(sub="01").select(LISTING, associated=set())
+    )
     every = BidsFilter(sub="01").select(LISTING, associated=True)
     assert every == BidsFilter(sub="01").select(
         LISTING, associated=["data", "companion", "sidecar", "table", "dataset"]
@@ -783,17 +942,19 @@ def test_relative_strings_take_any_root(tmp_path):
     pytest.importorskip("upath")
     for root in (BidsPath("memory://anywhere"), BidsPath(str(tmp_path))):
         assert BidsFilter().select(["README"], root=root) == ["README"]
-        assert BidsFilter().select(["sub-01/anat/sub-01_T1w.nii.gz"],
-                                   root=root, associated=True) == [
-            "sub-01/anat/sub-01_T1w.nii.gz"
-        ]
+        assert BidsFilter().select(
+            ["sub-01/anat/sub-01_T1w.nii.gz"], root=root, associated=True
+        ) == ["sub-01/anat/sub-01_T1w.nii.gz"]
     with pytest.raises(ValueError, match="root"):
         BidsFilter().select(["/data/README"], root=BidsPath("memory://anywhere"))
 
 
 def test_select_overrides_the_options():
-    listing = [*LISTING, "derivatives/prep/sub-01/anat/sub-01_T1w.nii.gz",
-               "code/run.py"]
+    listing = [
+        *LISTING,
+        "derivatives/prep/sub-01/anat/sub-01_T1w.nii.gz",
+        "code/run.py",
+    ]
     f = BidsFilter(folders="code")
     assert "code/run.py" in f.select(listing)
     assert "code/run.py" not in f.select(listing, folders=[])
@@ -809,8 +970,11 @@ def test_select_overrides_the_options():
 
 
 def test_select_overrides_bidsignore(tmp_path):
-    files = {".bidsignore": "*.tsv\n", "dataset_description.json": "{}",
-             "sub-01/func/sub-01_task-x_events.tsv": "onset\n"}
+    files = {
+        ".bidsignore": "*.tsv\n",
+        "dataset_description.json": "{}",
+        "sub-01/func/sub-01_task-x_events.tsv": "onset\n",
+    }
     for rel, text in files.items():
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text)
@@ -833,6 +997,7 @@ def test_the_removed_methods_are_gone():
 
 # -- sidecar values through inheritance ----------------------------------------------
 
+
 def test_a_sidecar_does_not_apply_across_a_derivative_root(tmp_path):
     files = {
         "dataset_description.json": {},
@@ -851,7 +1016,8 @@ def test_a_sidecar_does_not_apply_across_a_derivative_root(tmp_path):
         [root / rel for rel in files], root=root, folders="derivatives"
     )
     assert [p.relative_to(root).as_posix() for p in kept] == [
-        "T1w.json", "sub-01/anat/sub-01_T1w.nii.gz",
+        "T1w.json",
+        "sub-01/anat/sub-01_T1w.nii.gz",
     ]
 
 
@@ -861,8 +1027,10 @@ def test_select_reads_sidecars_of_strings_under_a_root(tmp_path):
         '{"RepetitionTime": 2}'
     )
     (tmp_path / "sub-01/func/sub-01_task-x_bold.nii.gz").write_text("x")
-    listing = ["sub-01/func/sub-01_task-x_bold.json",
-               "sub-01/func/sub-01_task-x_bold.nii.gz"]
+    listing = [
+        "sub-01/func/sub-01_task-x_bold.json",
+        "sub-01/func/sub-01_task-x_bold.nii.gz",
+    ]
     f = BidsFilter(RepetitionTime=2)
     assert f.select(listing, root=str(tmp_path)) == listing
     assert BidsFilter(RepetitionTime=3).select(listing, root=str(tmp_path)) == []
@@ -889,9 +1057,15 @@ FILTERS = [
 
 
 @pytest.mark.parametrize("f", FILTERS, ids=repr)
-@pytest.mark.parametrize("clone", [
-    lambda f: pickle.loads(pickle.dumps(f)), copy.deepcopy, copy.copy,
-], ids=["pickle", "deepcopy", "copy"])
+@pytest.mark.parametrize(
+    "clone",
+    [
+        lambda f: pickle.loads(pickle.dumps(f)),
+        copy.deepcopy,
+        copy.copy,
+    ],
+    ids=["pickle", "deepcopy", "copy"],
+)
 def test_filters_pickle_and_copy(f, clone):
     g = clone(f)
     assert repr(g) == repr(f)
@@ -906,24 +1080,29 @@ def test_filters_pickle_and_copy(f, clone):
 def test_typing_markers_are_presence():
     assert BidsFilter(acq=typing.Any).select(LISTING) == []
     assert BidsFilter(sub=typing.Any, kind="table").select(LISTING) == [
-        "sub-01/ses-1/sub-01_ses-1_scans.tsv", "sub-01/sub-01_sessions.tsv",
+        "sub-01/ses-1/sub-01_ses-1_scans.tsv",
+        "sub-01/sub-01_sessions.tsv",
     ]
 
 
 # -- what a listing ignores, and edge cases --------------------------------------------
 
-@pytest.mark.parametrize("name, ignored", [
-    (".git/config", True),
-    (".bidsignore", False),
-    ("sub-01/.cache/x.json", True),
-    ("sub-01/micr/sub-01_BF.ome.zarr/.zattrs", False),   # part of a recording
-    ("code/run.py", True),
-    ("derivatives/prep/sub-01/anat/sub-01_T1w.nii.gz", True),
-    ("models/x.json", False),                            # unknown: considered
-    ("phenotype/scores.tsv", False),
-    ("sub-01/anat", True),                               # a BIDS directory
-    ("README", False),
-])
+
+@pytest.mark.parametrize(
+    "name, ignored",
+    [
+        (".git/config", True),
+        (".bidsignore", False),
+        ("sub-01/.cache/x.json", True),
+        ("sub-01/micr/sub-01_BF.ome.zarr/.zattrs", False),  # part of a recording
+        ("code/run.py", True),
+        ("derivatives/prep/sub-01/anat/sub-01_T1w.nii.gz", True),
+        ("models/x.json", False),  # unknown: considered
+        ("phenotype/scores.tsv", False),
+        ("sub-01/anat", True),  # a BIDS directory
+        ("README", False),
+    ],
+)
 def test_ignores(name, ignored):
     assert BidsFilter()._ignores(name) is ignored
     # a listing applies it first, whatever the filter matches
@@ -940,8 +1119,12 @@ def test_ignores_follows_folders():
 
 def test_absolute_paths_need_a_root(tmp_path):
     f = BidsFilter()
-    for item in ("/data/ds/README", "s3://bucket/ds/README", "C:/ds/README",
-                 BidsPath(str(tmp_path / "README"))):
+    for item in (
+        "/data/ds/README",
+        "s3://bucket/ds/README",
+        "C:/ds/README",
+        BidsPath(str(tmp_path / "README")),
+    ):
         with pytest.raises(ValueError, match="root="):
             f.select([item])
         with pytest.raises(ValueError, match="relative"):
@@ -969,7 +1152,8 @@ def test_a_json_that_is_no_sidecar_is_never_read(tmp_path):
     for options in ({}, {"folders": ["stimuli", "code"]}):
         kept = BidsFilter(RepetitionTime=2).select(listing, root, **options)
         assert [p.name for p in kept] == [
-            "sub-01_task-x_bold.json", "sub-01_task-x_bold.nii.gz",
+            "sub-01_task-x_bold.json",
+            "sub-01_task-x_bold.nii.gz",
         ]
         kept = BidsFilter(RepetitionTime=Missing).select(listing, root, **options)
         assert "x.json" in [p.name for p in kept]
@@ -978,9 +1162,13 @@ def test_a_json_that_is_no_sidecar_is_never_read(tmp_path):
 
 
 def test_a_walk_and_select_agree_on_an_ignored_folder_in_phenotype(tmp_path):
-    files = {".bidsignore": "tools/\n", "dataset_description.json": "{}",
-             "phenotype/tools/a.tsv": "x", "sub-01/tools/b.txt": "x",
-             "sub-01/anat/sub-01_T1w.nii.gz": "x"}
+    files = {
+        ".bidsignore": "tools/\n",
+        "dataset_description.json": "{}",
+        "phenotype/tools/a.tsv": "x",
+        "sub-01/tools/b.txt": "x",
+        "sub-01/anat/sub-01_T1w.nii.gz": "x",
+    }
     for rel, text in files.items():
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text)
@@ -991,14 +1179,19 @@ def test_a_walk_and_select_agree_on_an_ignored_folder_in_phenotype(tmp_path):
     assert walk(BidsFilter(), root) == selected
 
 
-@pytest.mark.parametrize("kwargs, expected", [
-    ({"include": Not("*.json")}, ["sub-01/anat/sub-01_T1w.nii.gz"]),
-    ({"include": Not(["*.json", "*.tsv"])}, ["sub-01/anat/sub-01_T1w.nii.gz"]),
-    ({"exclude": Not("*.json")}, ["sub-01/anat/sub-01_T1w.json"]),
-    ({"include": Not([])}, []),
-    ({"exclude": Not(set())}, ["sub-01/anat/sub-01_T1w.json",
-                               "sub-01/anat/sub-01_T1w.nii.gz"]),
-])
+@pytest.mark.parametrize(
+    "kwargs, expected",
+    [
+        ({"include": Not("*.json")}, ["sub-01/anat/sub-01_T1w.nii.gz"]),
+        ({"include": Not(["*.json", "*.tsv"])}, ["sub-01/anat/sub-01_T1w.nii.gz"]),
+        ({"exclude": Not("*.json")}, ["sub-01/anat/sub-01_T1w.json"]),
+        ({"include": Not([])}, []),
+        (
+            {"exclude": Not(set())},
+            ["sub-01/anat/sub-01_T1w.json", "sub-01/anat/sub-01_T1w.nii.gz"],
+        ),
+    ],
+)
 def test_include_and_exclude_take_not(kwargs, expected):
     listing = ["sub-01/anat/sub-01_T1w.json", "sub-01/anat/sub-01_T1w.nii.gz"]
     f = BidsFilter(**kwargs)
@@ -1020,8 +1213,10 @@ def test_include_and_exclude_refuse_markers(value):
 
 
 def test_not_of_an_empty_collection_on_content_matches_no_name():
-    for f in (BidsFilter(RepetitionTime=Not(set())),
-              BidsFilter(participants={"group": Not(set())})):
+    for f in (
+        BidsFilter(RepetitionTime=Not(set())),
+        BidsFilter(participants={"group": Not(set())}),
+    ):
         assert f.matches("sub-01/anat/sub-01_T1w.nii.gz") is False
         assert f.matches("README") is False
         assert f.could_match("sub-01") is False

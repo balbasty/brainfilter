@@ -1,4 +1,5 @@
 """Filters on sidecar values, on participants.tsv and on entity presence."""
+
 import json
 import re
 import typing
@@ -27,11 +28,15 @@ DATASET = {
     ),
     "participants.json": {"age": {"Units": "year"}},
     "task-rest_bold.json": {
-        "RepetitionTime": 2, "TaskName": "rest", "SliceTiming": [0.0, 0.5],
+        "RepetitionTime": 2,
+        "TaskName": "rest",
+        "SliceTiming": [0.0, 0.5],
     },
     "sub-01/func/sub-01_task-rest_bold.nii.gz": b"",
     "sub-01/func/sub-01_task-rest_bold.json": {
-        "EchoTime": 0.03, "PhaseEncodingDirection": "j", "IntendedFor": None,
+        "EchoTime": 0.03,
+        "PhaseEncodingDirection": "j",
+        "IntendedFor": None,
         "Flag": True,
     },
     "sub-01/func/sub-01_task-rest_events.tsv": "onset\tduration\n0\t1\n",
@@ -39,8 +44,11 @@ DATASET = {
     "sub-01/anat/sub-01_T1w.nii.gz": b"",
     "sub-02/func/sub-02_task-rest_bold.nii.gz": b"",
     "sub-02/func/sub-02_task-rest_bold.json": {
-        "RepetitionTime": 1.5, "EchoTime": 0.025,
-        "PhaseEncodingDirection": "j-", "B0FieldIdentifier": "fm", "Flag": 1,
+        "RepetitionTime": 1.5,
+        "EchoTime": 0.025,
+        "PhaseEncodingDirection": "j-",
+        "B0FieldIdentifier": "fm",
+        "Flag": 1,
     },
     "sub-03/func/sub-03_task-rest_bold.nii.gz": b"",
     "sub-04/anat/sub-04_T1w.nii.gz": b"",
@@ -92,8 +100,7 @@ def ds(request, tmp_path):
 
 def _data(paths, root):
     """The image files among `paths`, relative to `root`."""
-    return {p.relative_to(root).as_posix() for p in paths
-            if p.name.endswith(".nii.gz")}
+    return {p.relative_to(root).as_posix() for p in paths if p.name.endswith(".nii.gz")}
 
 
 def _all(paths, root):
@@ -102,47 +109,49 @@ def _all(paths, root):
 
 # -- sidecar values -----------------------------------------------------------
 
-@pytest.mark.parametrize("kwargs, expected", [
-    # a plain value is compared with ==, and the nearest sidecar wins
-    ({"RepetitionTime": 2.0}, {BOLD["01"], BOLD["03"]}),
-    ({"RepetitionTime": 2}, {BOLD["01"], BOLD["03"]}),
-    ({"RepetitionTime": 1.5}, {BOLD["02"]}),
-    ({"RepetitionTime": "2"}, set()),               # a string is not a number
-    ({"TaskName": "rest"}, set(BOLD.values())),
-    ({"TaskName": "Rest"}, set()),                  # strings are exact
-    # a test
-    ({"EchoTime": lambda t: t < 0.028}, {BOLD["02"]}),
-    # a set is any of; a list is one value, compared whole
-    ({"PhaseEncodingDirection": {"j", "j-"}}, {BOLD["01"], BOLD["02"]}),
-    ({"SliceTiming": [0.0, 0.5]}, set(BOLD.values())),
-    ({"SliceTiming": [0, 0.5]}, set(BOLD.values())),
-    ({"SliceTiming": (0.0, 0.5)}, set(BOLD.values())),
-    ({"SliceTiming": [0.5]}, set()),
-    ({"SliceTiming": {0.0, 0.5}}, set()),           # neither is the list
-    # presence
-    ({"B0FieldIdentifier": Any}, {BOLD["02"]}),
-    ({"B0FieldIdentifier": Required}, {BOLD["02"]}),
-    ({"B0FieldIdentifier": Never},
-     {BOLD["01"], BOLD["03"], *T1W.values()}),
-    ({"B0FieldIdentifier": {Never, "fm"}},
-     set(BOLD.values()) | set(T1W.values())),
-    # None in a set is the JSON null, and null is there; alone, no filter
-    ({"IntendedFor": {None}}, {BOLD["01"]}),
-    ({"IntendedFor": {None, "x"}}, {BOLD["01"]}),
-    ({"IntendedFor": lambda v: v is None}, {BOLD["01"]}),
-    ({"IntendedFor": None}, set(BOLD.values()) | set(T1W.values())),
-    ({"IntendedFor": Any}, {BOLD["01"]}),
-    # a bool is not a number
-    ({"Flag": True}, {BOLD["01"]}),
-    ({"Flag": 1}, {BOLD["02"]}),
-    # a glob or a regex matches text only
-    ({"TaskName": Glob("re*")}, set(BOLD.values())),
-    ({"TaskName": re.compile("res")}, set()),       # the whole value
-    ({"RepetitionTime": Glob("2*")}, set()),
-    # several fields: all of them
-    ({"RepetitionTime": 2, "EchoTime": Any}, {BOLD["01"]}),
-    ({"sidecar": {"RepetitionTime": 2}, "EchoTime": Any}, {BOLD["01"]}),
-])
+
+@pytest.mark.parametrize(
+    "kwargs, expected",
+    [
+        # a plain value is compared with ==, and the nearest sidecar wins
+        ({"RepetitionTime": 2.0}, {BOLD["01"], BOLD["03"]}),
+        ({"RepetitionTime": 2}, {BOLD["01"], BOLD["03"]}),
+        ({"RepetitionTime": 1.5}, {BOLD["02"]}),
+        ({"RepetitionTime": "2"}, set()),  # a string is not a number
+        ({"TaskName": "rest"}, set(BOLD.values())),
+        ({"TaskName": "Rest"}, set()),  # strings are exact
+        # a test
+        ({"EchoTime": lambda t: t < 0.028}, {BOLD["02"]}),
+        # a set is any of; a list is one value, compared whole
+        ({"PhaseEncodingDirection": {"j", "j-"}}, {BOLD["01"], BOLD["02"]}),
+        ({"SliceTiming": [0.0, 0.5]}, set(BOLD.values())),
+        ({"SliceTiming": [0, 0.5]}, set(BOLD.values())),
+        ({"SliceTiming": (0.0, 0.5)}, set(BOLD.values())),
+        ({"SliceTiming": [0.5]}, set()),
+        ({"SliceTiming": {0.0, 0.5}}, set()),  # neither is the list
+        # presence
+        ({"B0FieldIdentifier": Any}, {BOLD["02"]}),
+        ({"B0FieldIdentifier": Required}, {BOLD["02"]}),
+        ({"B0FieldIdentifier": Never}, {BOLD["01"], BOLD["03"], *T1W.values()}),
+        ({"B0FieldIdentifier": {Never, "fm"}}, set(BOLD.values()) | set(T1W.values())),
+        # None in a set is the JSON null, and null is there; alone, no filter
+        ({"IntendedFor": {None}}, {BOLD["01"]}),
+        ({"IntendedFor": {None, "x"}}, {BOLD["01"]}),
+        ({"IntendedFor": lambda v: v is None}, {BOLD["01"]}),
+        ({"IntendedFor": None}, set(BOLD.values()) | set(T1W.values())),
+        ({"IntendedFor": Any}, {BOLD["01"]}),
+        # a bool is not a number
+        ({"Flag": True}, {BOLD["01"]}),
+        ({"Flag": 1}, {BOLD["02"]}),
+        # a glob or a regex matches text only
+        ({"TaskName": Glob("re*")}, set(BOLD.values())),
+        ({"TaskName": re.compile("res")}, set()),  # the whole value
+        ({"RepetitionTime": Glob("2*")}, set()),
+        # several fields: all of them
+        ({"RepetitionTime": 2, "EchoTime": Any}, {BOLD["01"]}),
+        ({"sidecar": {"RepetitionTime": 2}, "EchoTime": Any}, {BOLD["01"]}),
+    ],
+)
 def test_sidecar_values(ds, kwargs, expected):
     assert _data(walk(BidsFilter(**kwargs), ds), ds) == expected
 
@@ -163,30 +172,45 @@ def test_sidecar_filters_match_every_kind_of_file(ds):
 def test_sidecar_filters_keep_the_metadata_of_the_kept_data(ds):
     kept = _all(walk(BidsFilter(RepetitionTime=1.5), ds, associated=True), ds)
     assert kept == [
-        "dataset_description.json", "participants.json", "participants.tsv",
-        "sub-02/func/sub-02_task-rest_bold.json", BOLD["02"],
+        "dataset_description.json",
+        "participants.json",
+        "participants.tsv",
+        "sub-02/func/sub-02_task-rest_bold.json",
+        BOLD["02"],
         "task-rest_bold.json",
     ]
 
 
 def test_a_test_that_raises_on_a_wrong_value_fails(ds):
     for field, test in [
-        ("RepetitionTime", lambda v: v.lower() == "2"),   # AttributeError
-        ("TaskName", lambda v: v < 3),                    # TypeError
-        ("TaskName", lambda v: int(v) == 0),              # ValueError
+        ("RepetitionTime", lambda v: v.lower() == "2"),  # AttributeError
+        ("TaskName", lambda v: v < 3),  # TypeError
+        ("TaskName", lambda v: int(v) == 0),  # ValueError
     ]:
         assert _data(walk(BidsFilter(**{field: test}), ds), ds) == set()
     with pytest.raises(KeyError):
         walk(BidsFilter(TaskName=lambda v: {}[v]), ds)
 
 
-@pytest.mark.parametrize("keyword, meant", [
-    ("Subjects", "sub"), ("Subject", "sub"), ("Sessions", "ses"),
-    ("Datatypes", "datatype"), ("Suffix", "suffix"), ("Suffixes", "suffix"),
-    ("Tasks", "task"), ("Extension", "extension"), ("Acquisition", "acq"),
-    ("Participants", "participants"),
-    ("Acq", "acq"), ("Run", "run"), ("Runs", "run"), ("Sub", "sub"),
-])
+@pytest.mark.parametrize(
+    "keyword, meant",
+    [
+        ("Subjects", "sub"),
+        ("Subject", "sub"),
+        ("Sessions", "ses"),
+        ("Datatypes", "datatype"),
+        ("Suffix", "suffix"),
+        ("Suffixes", "suffix"),
+        ("Tasks", "task"),
+        ("Extension", "extension"),
+        ("Acquisition", "acq"),
+        ("Participants", "participants"),
+        ("Acq", "acq"),
+        ("Run", "run"),
+        ("Runs", "run"),
+        ("Sub", "sub"),
+    ],
+)
 def test_a_capitalised_keyword_is_a_misspelling(keyword, meant):
     with pytest.raises(TypeError, match=f"write {meant}=.*sidecar="):
         BidsFilter(**{keyword: "01"})
@@ -214,10 +238,14 @@ def test_sidecars_are_read_once_and_only_for_passing_data(ds, monkeypatch):
     monkeypatch.setattr(filter_module, "_read_json", counting)
     walk(BidsFilter(EchoTime=Any), ds)
     # each sidecar once, `participants.json` as its own sidecar
-    assert sorted(read) == sorted({
-        "task-rest_bold.json", "sub-01_task-rest_bold.json",
-        "sub-02_task-rest_bold.json", "participants.json",
-    })
+    assert sorted(read) == sorted(
+        {
+            "task-rest_bold.json",
+            "sub-01_task-rest_bold.json",
+            "sub-02_task-rest_bold.json",
+            "participants.json",
+        }
+    )
     read.clear()
     walk(BidsFilter(sub="02", EchoTime=Any), ds)
     assert sorted(read) == ["sub-02_task-rest_bold.json", "task-rest_bold.json"]
@@ -239,24 +267,30 @@ def test_select_reads_sidecars_from_path_objects(ds):
 
 # -- participants.tsv ---------------------------------------------------------
 
-@pytest.mark.parametrize("kwargs, expected", [
-    ({"participants": {"age": lambda a: a >= 18}}, {"01"}),
-    ({"participants": {"group": {"control", "sham"}}}, {"01", "03"}),
-    ({"participants": {"group": "patient", "age": {None}}}, {"02"}),
-    ({"participants": {"age": 30}}, {"01"}),
-    # a list or a tuple is one value, compared whole; a set is any of
-    ({"participants": {"group": ["control", "sham"]}}, set()),
-    ({"participants": {"group": ("control",)}}, set()),          # 30.0 in the table
-    ({"participants": {"age": Any}}, {"01", "02", "03"}),
-    ({"participants": {"weight": Never}}, {"01", "02", "03"}),
-    ({"participants": {"weight": Any}}, set()),
-    ({"participants": {"weight": 3}}, set()),
-    ({"participants": {"group": Glob("c*")}}, {"01"}),
-    # with sub=: both
-    ({"participants": {"group": {"control", "patient"}},
-      "sub": ["02", "03"]}, {"02"}),
-    ({"participants": {}}, {"01", "02", "03", "04"}),   # no filter
-])
+
+@pytest.mark.parametrize(
+    "kwargs, expected",
+    [
+        ({"participants": {"age": lambda a: a >= 18}}, {"01"}),
+        ({"participants": {"group": {"control", "sham"}}}, {"01", "03"}),
+        ({"participants": {"group": "patient", "age": {None}}}, {"02"}),
+        ({"participants": {"age": 30}}, {"01"}),
+        # a list or a tuple is one value, compared whole; a set is any of
+        ({"participants": {"group": ["control", "sham"]}}, set()),
+        ({"participants": {"group": ("control",)}}, set()),  # 30.0 in the table
+        ({"participants": {"age": Any}}, {"01", "02", "03"}),
+        ({"participants": {"weight": Never}}, {"01", "02", "03"}),
+        ({"participants": {"weight": Any}}, set()),
+        ({"participants": {"weight": 3}}, set()),
+        ({"participants": {"group": Glob("c*")}}, {"01"}),
+        # with sub=: both
+        (
+            {"participants": {"group": {"control", "patient"}}, "sub": ["02", "03"]},
+            {"02"},
+        ),
+        ({"participants": {}}, {"01", "02", "03", "04"}),  # no filter
+    ],
+)
 def test_participants(ds, kwargs, expected):
     kept = walk(BidsFilter(**kwargs), ds)
     subjects = {p.subject for p in kept if p.name.endswith(".nii.gz")}
@@ -266,24 +300,32 @@ def test_participants(ds, kwargs, expected):
 def test_participants_match_the_files_of_the_subjects(ds):
     kept = _all(walk(BidsFilter(participants={"group": "control"}), ds), ds)
     assert kept == [
-        T1W["01"], T1W["01mp"],
-        "sub-01/func/sub-01_task-rest_bold.json", BOLD["01"],
+        T1W["01"],
+        T1W["01mp"],
+        "sub-01/func/sub-01_task-rest_bold.json",
+        BOLD["01"],
         "sub-01/func/sub-01_task-rest_events.tsv",
     ]
     # a file without a subject has no row: each column is missing
     kept = _all(walk(BidsFilter(participants={"weight": Never}), ds), ds)
     assert "participants.tsv" in kept and "task-rest_bold.json" in kept
-    assert T1W["04"] not in kept        # sub-04 has no row
+    assert T1W["04"] not in kept  # sub-04 has no row
 
 
 def test_participants_keep_the_metadata_of_the_kept_data(ds):
-    kept = _all(walk(BidsFilter(participants={"group": "control"}), ds,
-                     associated=True), ds)
+    kept = _all(
+        walk(BidsFilter(participants={"group": "control"}), ds, associated=True), ds
+    )
     assert kept == [
-        "dataset_description.json", "participants.json", "participants.tsv",
-        T1W["01"], T1W["01mp"],
-        "sub-01/func/sub-01_task-rest_bold.json", BOLD["01"],
-        "sub-01/func/sub-01_task-rest_events.tsv", "task-rest_bold.json",
+        "dataset_description.json",
+        "participants.json",
+        "participants.tsv",
+        T1W["01"],
+        T1W["01mp"],
+        "sub-01/func/sub-01_task-rest_bold.json",
+        BOLD["01"],
+        "sub-01/func/sub-01_task-rest_events.tsv",
+        "task-rest_bold.json",
     ]
 
 
@@ -311,7 +353,7 @@ def test_participants_need_a_table(tmp_path):
         f.select(listing, root=root)
     with pytest.raises(FileNotFoundError, match="participants.tsv"):
         walk(f, str(tmp_path / "missing"))
-    assert walk(BidsFilter(), root)                      # no filter, no need
+    assert walk(BidsFilter(), root)  # no filter, no need
 
 
 def test_participants_need_an_id_column(tmp_path):
@@ -323,8 +365,7 @@ def test_participants_need_an_id_column(tmp_path):
 
 def test_select_with_participants_needs_a_root(ds):
     f = BidsFilter(participants={"group": "control"})
-    listing = [p.relative_to(ds).as_posix()
-               for p in ds.rglob("*") if p.is_file()]
+    listing = [p.relative_to(ds).as_posix() for p in ds.rglob("*") if p.is_file()]
     with pytest.raises(TypeError, match="root"):
         f.select(listing)
     # path strings under a root that can be read
@@ -338,19 +379,22 @@ def test_select_with_participants_needs_a_root(ds):
 def test_participants_with_orphan_metadata(suffix):
     # a metadata file that applies to no data file is judged on its subject,
     # and so is a companion with no recording, as any file
-    listing = ["dataset_description.json", "participants.tsv",
-               f"sub-01/beh/sub-01_task-x_{suffix}",
-               f"sub-02/beh/sub-02_task-x_{suffix}"]
+    listing = [
+        "dataset_description.json",
+        "participants.tsv",
+        f"sub-01/beh/sub-01_task-x_{suffix}",
+        f"sub-02/beh/sub-02_task-x_{suffix}",
+    ]
     f = BidsFilter(participants={"age": Any})
-    selection = filter_module._Selection(f, listing, frozenset(),
-                                         subjects=[{"01"}])
+    selection = filter_module._Selection(f, listing, frozenset(), subjects=[{"01"}])
     assert selection.finish({}) == [f"sub-01/beh/sub-01_task-x_{suffix}"]
     # with the dataset's files, by association
-    selection = filter_module._Selection(f, listing, frozenset(),
-                                         subjects=[{"01"}],
-                                         associated=frozenset({"dataset"}))
+    selection = filter_module._Selection(
+        f, listing, frozenset(), subjects=[{"01"}], associated=frozenset({"dataset"})
+    )
     assert selection.finish({}) == [
-        "dataset_description.json", f"sub-01/beh/sub-01_task-x_{suffix}",
+        "dataset_description.json",
+        f"sub-01/beh/sub-01_task-x_{suffix}",
     ]
 
 
@@ -371,10 +415,18 @@ def _images(f, listing=PRESENCE):
 
 
 # typing and typing_extensions give distinct objects on older Pythons
-ABSENT_MARKERS = [typing.NoReturn, typing_extensions.Never, typing_extensions.NoReturn,
-          *filter(None, [getattr(typing, "Never", None)])]
-PRESENT_MARKERS = [typing.Any, typing_extensions.Any, typing_extensions.Required,
-        *filter(None, [getattr(typing, "Required", None)])]
+ABSENT_MARKERS = [
+    typing.NoReturn,
+    typing_extensions.Never,
+    typing_extensions.NoReturn,
+    *filter(None, [getattr(typing, "Never", None)]),
+]
+PRESENT_MARKERS = [
+    typing.Any,
+    typing_extensions.Any,
+    typing_extensions.Required,
+    *filter(None, [getattr(typing, "Required", None)]),
+]
 
 
 @pytest.mark.parametrize("never", ABSENT_MARKERS)
@@ -389,16 +441,20 @@ def test_never_keeps_files_without_the_entity(never):
 
 
 REMOVED_KEYWORDS = [
-    ("subjects", "sub="), ("exclude_subjects", r"sub=Not\(\.\.\.\)"),
-    ("sessions", "ses="), ("datatypes", "datatype="), ("suffixes", "suffix="),
+    ("subjects", "sub="),
+    ("exclude_subjects", r"sub=Not\(\.\.\.\)"),
+    ("sessions", "ses="),
+    ("datatypes", "datatype="),
+    ("suffixes", "suffix="),
     ("tasks", "task="),
 ]
 
 
 @pytest.mark.parametrize("keyword, hint", REMOVED_KEYWORDS)
 def test_a_plural_keyword_names_the_singular(keyword, hint):
-    with pytest.raises(TypeError, match=f"unknown keywords {keyword}; use {hint} "
-                       f"instead of {keyword}="):
+    with pytest.raises(
+        TypeError, match=f"unknown keywords {keyword}; use {hint} instead of {keyword}="
+    ):
         BidsFilter(**{keyword: "01"})
 
 
@@ -423,20 +479,32 @@ def test_none_is_no_filter_on_an_entity_keyword():
     assert _images(BidsFilter(task=[Never, "rest"])) == everything
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"acq": {None, "x"}}, {"task": [None]}, {"entities": {"acq": (None,)}},
-    {"datatype": {None, "anat"}}, {"suffix": [None]}, {"extension": {None}},
-    {"acq": Not({None, "x"})},
-])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"acq": {None, "x"}},
+        {"task": [None]},
+        {"entities": {"acq": (None,)}},
+        {"datatype": {None, "anat"}},
+        {"suffix": [None]},
+        {"extension": {None}},
+        {"acq": Not({None, "x"})},
+    ],
+)
 def test_none_among_values_is_refused(kwargs):
     with pytest.raises(TypeError, match=r"use Missing \(typing.Never\)"):
         BidsFilter(**kwargs)
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"acq": Not(None)}, {"datatype": Not(None)}, {"RepetitionTime": Not(None)},
-    {"participants": {"age": Not(None)}},
-])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"acq": Not(None)},
+        {"datatype": Not(None)},
+        {"RepetitionTime": Not(None)},
+        {"participants": {"age": Not(None)}},
+    ],
+)
 def test_not_none_is_refused(kwargs):
     with pytest.raises(TypeError, match=r"Not\(None\)"):
         BidsFilter(**kwargs)
@@ -467,18 +535,24 @@ def test_an_empty_filter_still_keeps_everything():
     assert _images(BidsFilter(acq=[])) == set(range(len(PRESENCE)))
 
 
-@pytest.mark.parametrize("empty", [set(), [], (), frozenset(), {}.keys(),
-                                   iter([])])
+@pytest.mark.parametrize("empty", [set(), [], (), frozenset(), {}.keys(), iter([])])
 def test_an_empty_collection_is_no_filter(empty):
     listing = ["dataset_description.json", *PRESENCE]
     assert BidsFilter(sub=empty).select(listing) == BidsFilter().select(listing)
 
 
 def test_not_of_an_empty_collection_keeps_nothing():
-    listing = ["dataset_description.json", "participants.tsv", *PRESENCE,
-               "sub-01/anat/sub-01_T1w.json"]
-    for f in (BidsFilter(sub=Not(set())), BidsFilter(acq=Not([])),
-              BidsFilter(kind=Not(set()))):
+    listing = [
+        "dataset_description.json",
+        "participants.tsv",
+        *PRESENCE,
+        "sub-01/anat/sub-01_T1w.json",
+    ]
+    for f in (
+        BidsFilter(sub=Not(set())),
+        BidsFilter(acq=Not([])),
+        BidsFilter(kind=Not(set())),
+    ):
         assert f.select(listing) == []
         assert all(f.matches(p) is False for p in listing)
 
@@ -507,45 +581,58 @@ LONE_EVENTS = ["dataset_description.json", "sub-01/beh/sub-01_task-x_events.tsv"
 
 
 @pytest.mark.parametrize("listing", [ORPHAN_LISTING, LONE_EVENTS])
-@pytest.mark.parametrize("value, kept", [
-    ("x", False),            # a filter on an entity a name lacks fails
-    (Never, True),           # ... unless it admits a name without it
-    ({Never, "x"}, True),
-    (Any, False),
-    (Required, False),
-    ({Any, "x"}, False),
-    ({Any, Never}, True),
-])
+@pytest.mark.parametrize(
+    "value, kept",
+    [
+        ("x", False),  # a filter on an entity a name lacks fails
+        (Never, True),  # ... unless it admits a name without it
+        ({Never, "x"}, True),
+        (Any, False),
+        (Required, False),
+        ({Any, "x"}, False),
+        ({Any, Never}, True),
+    ],
+)
 def test_presence_on_a_name_without_the_entity(listing, value, kept):
     # every kind of file is judged the same way, the dataset's files too
     assert BidsFilter(acq=value).select(listing) == (listing if kept else [])
-    assert BidsFilter(acq=value).select(listing[1:]) == (
-        listing[1:] if kept else []
-    )
+    assert BidsFilter(acq=value).select(listing[1:]) == (listing[1:] if kept else [])
 
 
-@pytest.mark.parametrize("value, content, kept", [
-    (2, {"RepetitionTime": 2}, ORPHAN), (2, {}, []),
-    ({2, None}, {"RepetitionTime": None}, ORPHAN),
-    (Never, {}, ORPHAN_LISTING), (Never, {"RepetitionTime": 2}, ORPHAN_LISTING[:1]),
-    (Any, {"RepetitionTime": 2}, ORPHAN), (Any, {}, []),
-    ({Any, Never}, {}, ORPHAN_LISTING),
-])
+@pytest.mark.parametrize(
+    "value, content, kept",
+    [
+        (2, {"RepetitionTime": 2}, ORPHAN),
+        (2, {}, []),
+        ({2, None}, {"RepetitionTime": None}, ORPHAN),
+        (Never, {}, ORPHAN_LISTING),
+        (Never, {"RepetitionTime": 2}, ORPHAN_LISTING[:1]),
+        (Any, {"RepetitionTime": 2}, ORPHAN),
+        (Any, {}, []),
+        ({Any, Never}, {}, ORPHAN_LISTING),
+    ],
+)
 def test_sidecar_filters_on_an_orphan_sidecar_read_its_own_values(
-    value, content, kept,
+    value,
+    content,
+    kept,
 ):
     # a sidecar that describes no file is its own nearest sidecar; the
     # dataset's description is no sidecar, and has no value
-    selection = filter_module._Selection(BidsFilter(RepetitionTime=value),
-                                         ORPHAN_LISTING, frozenset())
+    selection = filter_module._Selection(
+        BidsFilter(RepetitionTime=value), ORPHAN_LISTING, frozenset()
+    )
     assert selection.reads == set(ORPHAN)
     assert selection.finish({ORPHAN[0]: content}) == kept
 
 
-@pytest.mark.parametrize("content, error, message", [
-    ("{bad", json.JSONDecodeError, "sub-01_task-rest_bold.json.*not valid JSON"),
-    ("[1, 2]", TypeError, "sub-01_task-rest_bold.json.*not hold a JSON object"),
-])
+@pytest.mark.parametrize(
+    "content, error, message",
+    [
+        ("{bad", json.JSONDecodeError, "sub-01_task-rest_bold.json.*not valid JSON"),
+        ("[1, 2]", TypeError, "sub-01_task-rest_bold.json.*not hold a JSON object"),
+    ],
+)
 def test_a_sidecar_that_cannot_be_read(tmp_path, content, error, message):
     root = BidsPath(str(tmp_path))
     _write(root, DATASET)
@@ -558,13 +645,16 @@ def test_a_sidecar_that_cannot_be_read(tmp_path, content, error, message):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("content, error", [
-    ("{bad", json.JSONDecodeError), ("[1, 2]", TypeError),
-])
+@pytest.mark.parametrize(
+    "content, error",
+    [
+        ("{bad", json.JSONDecodeError),
+        ("[1, 2]", TypeError),
+    ],
+)
 async def test_awalk_a_sidecar_that_cannot_be_read(tmp_path, content, error):
     _write(BidsPath(str(tmp_path)), DATASET)
-    _write(BidsPath(str(tmp_path)),
-           {"sub-01/func/sub-01_task-rest_bold.json": content})
+    _write(BidsPath(str(tmp_path)), {"sub-01/func/sub-01_task-rest_bold.json": content})
     with pytest.raises(error, match="sub-01_task-rest_bold.json"):
         await awalk(BidsFilter(EchoTime=Any), str(tmp_path))
 
@@ -598,23 +688,24 @@ def test_the_listing_root_is_a_dataset_root(tmp_path):
     _write(root, ROOTLESS)
     bold = "sub-01/func/sub-01_task-rest_bold.nii.gz"
     # (a path alone, without a description, finds the sidecars beside it)
-    assert [s.name for s in (root / bold).sidecars] == [
-        "sub-01_task-rest_bold.json"
-    ]
+    assert [s.name for s in (root / bold).sidecars] == ["sub-01_task-rest_bold.json"]
     # a selection inherits from its listing root: every sidecar applies
     assert _data(walk(BidsFilter(Flag=True), root), root) == {bold}
     assert _data(walk(BidsFilter(RepetitionTime=2), root), root) == {
-        bold, "sub-02/func/sub-02_task-rest_bold.nii.gz",
+        bold,
+        "sub-02/func/sub-02_task-rest_bold.nii.gz",
     }
     assert _selects(BidsFilter(EchoTime=Any), root) == [
-        "sub-01/func/sub-01_task-rest_bold.json", bold,
+        "sub-01/func/sub-01_task-rest_bold.json",
+        bold,
         "sub-01/sub-01_task-rest_bold.json",
     ]
     assert "task-rest_bold.json" in _selects(BidsFilter(RepetitionTime=2), root)
     # the sidecars match on their own names
     kept = _selects(BidsFilter(datatype="func"), root)
     assert kept == [
-        "sub-01/func/sub-01_task-rest_bold.json", bold,
+        "sub-01/func/sub-01_task-rest_bold.json",
+        bold,
         "sub-02/func/sub-02_task-rest_bold.nii.gz",
     ]
     # and on their subject
@@ -628,54 +719,67 @@ def test_with_a_description_sidecars_are_inherited(tmp_path):
     _write(root, {**ROOTLESS, **DESCRIPTION})
     bold = "sub-01/func/sub-01_task-rest_bold.nii.gz"
     assert _data(walk(BidsFilter(RepetitionTime=2), root), root) == {
-        bold, "sub-02/func/sub-02_task-rest_bold.nii.gz",
+        bold,
+        "sub-02/func/sub-02_task-rest_bold.nii.gz",
     }
     assert _selects(BidsFilter(EchoTime=Any), root) == [
-        "sub-01/func/sub-01_task-rest_bold.json", bold,
+        "sub-01/func/sub-01_task-rest_bold.json",
+        bold,
         "sub-01/sub-01_task-rest_bold.json",
     ]
     assert _selects(BidsFilter(RepetitionTime=2), root) == [
-        "sub-01/func/sub-01_task-rest_bold.json", bold,
+        "sub-01/func/sub-01_task-rest_bold.json",
+        bold,
         "sub-01/sub-01_task-rest_bold.json",
-        "sub-02/func/sub-02_task-rest_bold.nii.gz", "task-rest_bold.json",
+        "sub-02/func/sub-02_task-rest_bold.nii.gz",
+        "task-rest_bold.json",
     ]
-    assert "task-rest_bold.json" not in _selects(
-        BidsFilter(datatype="func"), root
-    )
+    assert "task-rest_bold.json" not in _selects(BidsFilter(datatype="func"), root)
 
 
 def test_a_nested_description_is_the_root_of_what_is_below_it(tmp_path):
     root = BidsPath(str(tmp_path / "nested"))
-    _write(root, {
-        **ROOTLESS, **DESCRIPTION, "sub-01/dataset_description.json": {},
-    })
+    _write(
+        root,
+        {
+            **ROOTLESS,
+            **DESCRIPTION,
+            "sub-01/dataset_description.json": {},
+        },
+    )
     bold = "sub-01/func/sub-01_task-rest_bold.nii.gz"
     assert [s.name for s in (root / bold).sidecars] == [
-        "sub-01_task-rest_bold.json", "sub-01_task-rest_bold.json",
+        "sub-01_task-rest_bold.json",
+        "sub-01_task-rest_bold.json",
     ]
     assert _data(walk(BidsFilter(RepetitionTime=2), root), root) == {
         "sub-02/func/sub-02_task-rest_bold.nii.gz",
     }
     assert _data(walk(BidsFilter(EchoTime=0.03), root), root) == {bold}
     assert _selects(BidsFilter(RepetitionTime=2), root) == [
-        "sub-02/func/sub-02_task-rest_bold.nii.gz", "task-rest_bold.json",
+        "sub-02/func/sub-02_task-rest_bold.nii.gz",
+        "task-rest_bold.json",
     ]
     # the names below it are judged as before: it roots inheritance only
     assert _selects(BidsFilter(sub="01", datatype="func"), root) == [
-        "sub-01/func/sub-01_task-rest_bold.json", bold,
+        "sub-01/func/sub-01_task-rest_bold.json",
+        bold,
     ]
 
 
 SHAPES = {
     "rooted": {**DATASET},
-    "rootless": {k: v for k, v in DATASET.items()
-                 if k != "dataset_description.json"},
-    "nested": {**DATASET, "sub-01/dataset_description.json": {},
-               "sub-01/sub-01_task-rest_bold.json": {"X": 1},
-               "sub-02/sub-02_task-rest_bold.json": {"X": 2}},
+    "rootless": {k: v for k, v in DATASET.items() if k != "dataset_description.json"},
+    "nested": {
+        **DATASET,
+        "sub-01/dataset_description.json": {},
+        "sub-01/sub-01_task-rest_bold.json": {"X": 1},
+        "sub-02/sub-02_task-rest_bold.json": {"X": 2},
+    },
     "in a session": {
         **DESCRIPTION,
-        "T1w.json": {}, "ses-1_T1w.json": {},
+        "T1w.json": {},
+        "ses-1_T1w.json": {},
         "sub-01/sub-01_T1w.json": {},
         "sub-01/ses-1/dataset_description.json": {},
         "sub-01/ses-1/sub-01_ses-1_T1w.json": {},
@@ -691,8 +795,9 @@ SHAPES = {
 def test_the_sidecars_a_filter_reads_are_path_sidecars(tmp_path, shape):
     root = BidsPath(str(tmp_path / "shape"))
     _write(root, SHAPES[shape])
-    listing = sorted(p.relative_to(root).as_posix()
-                     for p in root.rglob("*") if p.is_file())
+    listing = sorted(
+        p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
+    )
     # whatever `.bidsignore` names: the scopes are those of the listing
     scopes = filter_module._Scopes()
     for rel in listing:
@@ -702,12 +807,12 @@ def test_the_sidecars_a_filter_reads_are_path_sidecars(tmp_path, shape):
     chains = filter_module._sidecar_chains(data, parsed, scopes)
     assert chains
     for item, chain in chains.items():
-        expected = tuple(s.relative_to(root).as_posix()
-                         for s in (root / item).sidecars)
+        expected = tuple(s.relative_to(root).as_posix() for s in (root / item).sidecars)
         assert chain == expected, item
 
 
 # -- async ----------------------------------------------------------------------
+
 
 @pytest.fixture(params=["local", "memory"])
 def ads(request, tmp_path):
@@ -721,8 +826,10 @@ def ads(request, tmp_path):
 
 
 ASYNC_FILTERS = [
-    BidsFilter(RepetitionTime=2), BidsFilter(EchoTime=lambda t: t < 0.028),
-    BidsFilter(B0FieldIdentifier=Never), BidsFilter(IntendedFor={None}),
+    BidsFilter(RepetitionTime=2),
+    BidsFilter(EchoTime=lambda t: t < 0.028),
+    BidsFilter(B0FieldIdentifier=Never),
+    BidsFilter(IntendedFor={None}),
     BidsFilter(participants={"group": {"control", "sham"}}),
     BidsFilter(participants={"age": Any}, PhaseEncodingDirection=Any),
     BidsFilter(acq={Never, "mprage"}, run=Never),
@@ -731,7 +838,7 @@ ASYNC_FILTERS = [
 
 @pytest.mark.anyio
 async def test_awalk_values(ads, tmp_path, monkeypatch):
-    local = BidsPath(str(tmp_path / "expected"))   # what walk keeps
+    local = BidsPath(str(tmp_path / "expected"))  # what walk keeps
     _write(local, DATASET)
     for f in ASYNC_FILTERS:
         kept = await awalk(f, ads)
@@ -746,10 +853,14 @@ async def test_awalk_values(ads, tmp_path, monkeypatch):
 
     monkeypatch.setattr(filter_module, "_aread_json", counting)
     await awalk(BidsFilter(EchoTime=Any), ads)
-    assert sorted(read) == sorted({
-        "task-rest_bold.json", "sub-01_task-rest_bold.json",
-        "sub-02_task-rest_bold.json", "participants.json",
-    })
+    assert sorted(read) == sorted(
+        {
+            "task-rest_bold.json",
+            "sub-01_task-rest_bold.json",
+            "sub-02_task-rest_bold.json",
+            "participants.json",
+        }
+    )
 
 
 @pytest.mark.anyio
@@ -774,11 +885,13 @@ async def test_awalk_reads_and_lists_a_few_at_a_time(tmp_path, monkeypatch):
                 return await real(path, *args)
             finally:
                 running -= 1
+
         return call
 
     for name in ("_aread_json", "_alist"):
-        monkeypatch.setattr(filter_module, name,
-                            counting(name, getattr(filter_module, name)))
+        monkeypatch.setattr(
+            filter_module, name, counting(name, getattr(filter_module, name))
+        )
     kept = await awalk(BidsFilter(EchoTime=Any), str(tmp_path))
     assert len(_data(kept, AsyncBidsPath(str(tmp_path)))) == 12
     assert most == {"_aread_json": 3, "_alist": 3}
@@ -786,8 +899,10 @@ async def test_awalk_reads_and_lists_a_few_at_a_time(tmp_path, monkeypatch):
 
 @pytest.mark.anyio
 async def test_awalk_participants_need_a_table(tmp_path):
-    _write(BidsPath(str(tmp_path)),
-           {k: v for k, v in DATASET.items() if k != "participants.tsv"})
+    _write(
+        BidsPath(str(tmp_path)),
+        {k: v for k, v in DATASET.items() if k != "participants.tsv"},
+    )
     with pytest.raises(FileNotFoundError, match="participants.tsv"):
         await awalk(BidsFilter(participants={"age": Any}), str(tmp_path))
 
@@ -811,10 +926,19 @@ def test_dataclasses_missing_is_not_a_marker():
     assert _images(BidsFilter(acq=dataclasses.MISSING)) == set()
 
 
-@pytest.mark.parametrize("make", [
-    list, tuple, set, frozenset, lambda v: dict.fromkeys(v).keys(),
-    dict.fromkeys, iter, lambda v: (x for x in v),
-])
+@pytest.mark.parametrize(
+    "make",
+    [
+        list,
+        tuple,
+        set,
+        frozenset,
+        lambda v: dict.fromkeys(v).keys(),
+        dict.fromkeys,
+        iter,
+        lambda v: (x for x in v),
+    ],
+)
 def test_every_iterable_is_any_of_on_a_label(make):
     assert _images(BidsFilter(acq=make(["mprage", "fse"]))) == _images(
         BidsFilter(acq={"mprage", "fse"})

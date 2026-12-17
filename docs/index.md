@@ -34,8 +34,8 @@ from brainfilter import BidsPath, BidsFilter
 
 ds = BidsPath("s3://openneuro.org/ds000001", storage_options={"anon": True})
 
-ds["dataset_description.json"]["Name"]        # 'Balloon Analog Risk-taking Task'
-ds["participants.tsv"]["age"][:3]             # [26.0, 24.0, 27.0]
+ds["dataset_description.json"]["Name"]  # 'Balloon Analog Risk-taking Task'
+ds["participants.tsv"]["age"][:3]  # [26.0, 24.0, 27.0]
 
 anat = ds.with_filter(sub=[1, 2], datatype="anat")  # a filtered view
 sorted(p.name for p in anat.rglob("*.nii.gz"))

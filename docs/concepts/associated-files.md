@@ -24,8 +24,11 @@ files come along with which, and why.
 ```pycon
 >>> from brainfilter import BidsFilter
 >>> listing = [
-...     "dataset_description.json", "README", "participants.tsv",
-...     "participants.json", "task-rest_bold.json",
+...     "dataset_description.json",
+...     "README",
+...     "participants.tsv",
+...     "participants.json",
+...     "task-rest_bold.json",
 ...     "sub-01/sub-01_sessions.tsv",
 ...     "sub-01/ses-1/sub-01_ses-1_scans.tsv",
 ...     "sub-01/ses-1/func/sub-01_ses-1_task-rest_bold.nii.gz",

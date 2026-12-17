@@ -5,6 +5,7 @@ decisions on the returned paths and the symbolic links). They run sync,
 async in a worker thread and natively async where the finding is about
 both families.
 """
+
 import os
 import threading
 import time
@@ -36,8 +37,9 @@ NAV = {
     "sub-01/sub-01_task-rest_bold.json": '{"RepetitionTime": 2}',
     "sub-01/func/sub-01_task-rest_bold.nii.gz": "x",
     "sub-01/fmap/sub-01_phasediff.nii.gz": "x",
-    "sub-01/fmap/sub-01_phasediff.json":
-        '{"IntendedFor": "func/sub-01_task-rest_bold.nii.gz"}',
+    "sub-01/fmap/sub-01_phasediff.json": (
+        '{"IntendedFor": "func/sub-01_task-rest_bold.nii.gz"}'
+    ),
     "sub-01/fmap/sub-01_magnitude1.nii.gz": "x",
 }
 
@@ -57,6 +59,7 @@ def test_h1_virtual_navigation_finds_the_root_it_does_not_list(family):
 
 
 # -- H2: a cached listing read while files change -----------------------------------
+
 
 @pytest.mark.parametrize("virtual", [False, True])
 def test_h2_a_removal_while_a_cached_listing_is_read(family, virtual):
@@ -106,7 +109,7 @@ def test_h2_listings_and_writes_from_threads(filtered_store):
                     (ds / name).write_text("x")
                 for name in names:
                     (ds / name).unlink()
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             errors.append(error)
 
     thread = threading.Thread(target=churn)
@@ -124,6 +127,7 @@ def test_h2_listings_and_writes_from_threads(filtered_store):
 
 
 # -- H3: what a virtual path lets be written --------------------------------------
+
 
 def test_h3a_a_matching_name_in_a_folder_it_rules_out_is_refused(family):
     v = family(URL, mode="w").with_filter(sub=1, virtual=True)
@@ -151,7 +155,7 @@ def test_h3b_a_folder_is_not_written_onto_a_virtual_path(family):
     ):
         with pytest.raises(FilteredOutError, match="folder"):
             run(call())
-    with pytest.raises(FilteredOutError):     # its name rules it out too
+    with pytest.raises(FilteredOutError):  # its name rules it out too
         run(folder.copy_into(v / "sub-01"))
     assert run((_bare(v) / "sub-02/ses-1").exists())
 
@@ -184,6 +188,7 @@ def test_returned_paths_have_the_filter_of_where_they_go(family):
 
 # -- H4: staged() on a filtered path ---------------------------------------------
 
+
 def test_h4a_a_virtual_file_is_staged(family):
     v = family(URL, mode="w").with_filter(sub=1, virtual=True)
     t2w = v / "sub-01/anat/sub-01_T2w.nii.gz"
@@ -212,8 +217,7 @@ def test_h4b_staging_a_filtered_folder_replaces_it_whole(filtered_store):
     ds = BidsPath(URL, mode="w").with_filter(datatype="anat")
     with (ds / "sub-01").staged(copy=True) as tmp:
         copied = sorted(
-            p.relative_to(tmp).as_posix() for p in tmp.rglob("*")
-            if p.is_file()
+            p.relative_to(tmp).as_posix() for p in tmp.rglob("*") if p.is_file()
         )
     # every file was copied in, not the filtered ones alone
     assert "func/sub-01_task-rest_bold.nii.gz" in copied
@@ -223,7 +227,8 @@ def test_h4b_staging_a_filtered_folder_replaces_it_whole(filtered_store):
         (tmp / "anat" / "sub-01_T1w.nii.gz").write_text("y")
     left = sorted(
         p.relative_to(_bare(ds) / "sub-01").as_posix()
-        for p in (_bare(ds) / "sub-01").rglob("*") if p.is_file()
+        for p in (_bare(ds) / "sub-01").rglob("*")
+        if p.is_file()
     )
     assert left == ["anat/sub-01_T1w.nii.gz"]
 
@@ -238,29 +243,36 @@ def test_the_check_catches_a_filtered_walk_or_glob_from_bagof(filtered_store):
 
 # -- M1, M2: the cache after writes ----------------------------------------------
 
+
 def test_m1_a_copy_or_rename_to_a_string_updates_the_cache(tmp_path):
     import pathlib
 
-    write_files(str(tmp_path), {
-        "dataset_description.json": "{}", "README": "x",
-        "sub-01/anat/sub-01_T1w.nii.gz": "x",
-    })
+    write_files(
+        str(tmp_path),
+        {
+            "dataset_description.json": "{}",
+            "README": "x",
+            "sub-01/anat/sub-01_T1w.nii.gz": "x",
+        },
+    )
     root = BidsPath(str(tmp_path), mode="w")
     ds = root.with_filter(suffix="T1w", associated=True)
     assert rel(ds.rglob("*"), str(tmp_path))
     targets = {
         "sub-01/anat/sub-01_acq-a_T1w.nii.gz": lambda t: (root / "README").copy(str(t)),
-        "sub-01/anat/sub-01_acq-b_T1w.nii.gz":
-            lambda t: (root / "README").copy(pathlib.Path(os.fspath(t))),
-        "sub-01/anat/sub-01_acq-c_T1w.nii.gz":
-            lambda t: (root / "sub-01/anat/sub-01_acq-a_T1w.nii.gz").rename(str(t)),
+        "sub-01/anat/sub-01_acq-b_T1w.nii.gz": lambda t: (root / "README").copy(
+            pathlib.Path(os.fspath(t))
+        ),
+        "sub-01/anat/sub-01_acq-c_T1w.nii.gz": lambda t: (
+            root / "sub-01/anat/sub-01_acq-a_T1w.nii.gz"
+        ).rename(str(t)),
     }
     for name, call in targets.items():
         call(root / name)
     listed = rel(ds.rglob("*"), str(tmp_path))
     assert "sub-01/anat/sub-01_acq-b_T1w.nii.gz" in listed
     assert "sub-01/anat/sub-01_acq-c_T1w.nii.gz" in listed
-    assert "sub-01/anat/sub-01_acq-a_T1w.nii.gz" not in listed       # renamed
+    assert "sub-01/anat/sub-01_acq-a_T1w.nii.gz" not in listed  # renamed
     fresh = rel(ds.with_filter(associated=True).rglob("*"), str(tmp_path))
     assert listed == fresh
 
@@ -278,12 +290,16 @@ def test_m2_staging_a_folder_keeps_the_cache_right(filtered_store):
 
 # -- M3: the filter after resolve() and absolute() --------------------------------
 
+
 def test_m3_resolve_and_absolute_keep_the_filter(tmp_path, monkeypatch):
-    write_files(str(tmp_path / "ds"), {
-        "dataset_description.json": "{}",
-        "sub-01/anat/sub-01_T1w.nii.gz": "x",
-        "sub-02/anat/sub-02_T1w.nii.gz": "x",
-    })
+    write_files(
+        str(tmp_path / "ds"),
+        {
+            "dataset_description.json": "{}",
+            "sub-01/anat/sub-01_T1w.nii.gz": "x",
+            "sub-02/anat/sub-02_T1w.nii.gz": "x",
+        },
+    )
     monkeypatch.chdir(tmp_path)
     ds = BidsPath("ds").with_filter(sub=1)
     for path in (ds, ds.resolve(), ds.absolute()):
@@ -303,6 +319,7 @@ def test_m3_resolve_and_absolute_keep_the_filter(tmp_path, monkeypatch):
 
 
 # -- M4: virtual writes do not grow with the dataset ------------------------------
+
 
 def _virtual_writes(tmp_path, subjects):
     root = BidsPath(str(tmp_path / f"ds{subjects}"), mode="w")
@@ -341,11 +358,11 @@ M4_FILTERS = [
     {"suffix": "T1w", "associated": True},
 ]
 M4_WRITTEN = {
-    "sub-01/anat/sub-01_acq-new_T1w.nii.gz": "x",           # kept
-    "sub-01/anat/sub-01_acq-new_T1w.json": '{"A": 1}',      # its sidecar
-    "sub-01/anat/sub-01_acq-new_T2w.nii.gz": "x",           # another suffix
-    "sub-01/anat/sub-01_acq-ign_T1w.nii.gz": "x",           # .bidsignore'd
-    "sub-01/anat/.sub-01_acq-hid_T1w.nii.gz": "x",          # hidden
+    "sub-01/anat/sub-01_acq-new_T1w.nii.gz": "x",  # kept
+    "sub-01/anat/sub-01_acq-new_T1w.json": '{"A": 1}',  # its sidecar
+    "sub-01/anat/sub-01_acq-new_T2w.nii.gz": "x",  # another suffix
+    "sub-01/anat/sub-01_acq-ign_T1w.nii.gz": "x",  # .bidsignore'd
+    "sub-01/anat/.sub-01_acq-hid_T1w.nii.gz": "x",  # hidden
     "sub-02/ses-1/anat/sub-02_ses-1_acq-new_T1w.nii.gz": "x",  # group b
     "sub-03/anat/sub-03_acq-new_T1w.nii.gz": "x",
     "derivatives/prep/sub-01/anat/sub-01_acq-new_T1w.nii.gz": "x",
@@ -355,7 +372,8 @@ M4_REMOVED = ["sub-01/anat/sub-01_T1w.nii.gz", "sub-03/anat/sub-03_T1w.nii.gz"]
 
 @pytest.mark.parametrize("given", M4_FILTERS, ids=str)
 def test_m4_a_cached_selection_after_writes_is_the_selection_made_again(
-    family, given,
+    family,
+    given,
 ):
     v = family(URL, mode="w")
     run((v / ".bidsignore").write_text("*_acq-ign_*\n"))
@@ -372,10 +390,13 @@ def test_m4_a_cached_selection_after_writes_is_the_selection_made_again(
 
 @pytest.mark.parametrize(
     # a virtual path with a sidecar filter refuses the file before its sidecar
-    "given", [g for g in M4_FILTERS if "sidecar" not in g], ids=str,
+    "given",
+    [g for g in M4_FILTERS if "sidecar" not in g],
+    ids=str,
 )
 def test_m4_the_overlay_of_a_block_is_the_selection_made_again(
-    filtered_store, given,
+    filtered_store,
+    given,
 ):
     v = BidsPath(URL, mode="w").with_filter(**given, virtual=True)
     list(v.rglob("*"))
@@ -389,14 +410,16 @@ def test_m4_the_overlay_of_a_block_is_the_selection_made_again(
 
 
 def test_m4_a_write_judges_again_only_the_files_it_changed(
-    filtered_store, monkeypatch,
+    filtered_store,
+    monkeypatch,
 ):
     import brainfilter.filter as filter_module
 
     made = []
     real = filter_module._Selection
     monkeypatch.setattr(
-        filter_module, "_Selection",
+        filter_module,
+        "_Selection",
         lambda *args, **kwargs: made.append(1) or real(*args, **kwargs),
     )
     v = BidsPath(URL, mode="w").with_filter(suffix="T1w", virtual=True)
@@ -420,7 +443,8 @@ def test_m4_the_overlay_of_a_block_is_made_once(filtered_store, monkeypatch):
     made = []
     real = filter_module._overlay
     monkeypatch.setattr(
-        filter_module, "_overlay",
+        filter_module,
+        "_overlay",
         lambda *args: made.append(1) or real(*args),
     )
     ds = BidsPath(URL, mode="w").with_filter(suffix="T1w", associated=True)
@@ -436,6 +460,7 @@ def test_m4_the_overlay_of_a_block_is_made_once(filtered_store, monkeypatch):
 
 # -- M5: a write between prepare() and the selection ------------------------------
 
+
 def test_m5_a_write_after_the_anchor_is_listed_is_seen(filtered_store):
     w = BidsPath(URL, mode="w").with_filter(kind="dataset", associated=True)
     filt = w._filt
@@ -447,6 +472,7 @@ def test_m5_a_write_after_the_anchor_is_listed_is_seen(filtered_store):
 
 
 # -- L1, L4, L8: listings that agree ---------------------------------------------
+
 
 def test_l1_a_folder_made_by_a_write_is_listed_from_the_cache(filtered_store):
     ds = BidsPath(URL, mode="w").with_filter(suffix="T1w", associated={"sidecar"})
@@ -461,9 +487,7 @@ def test_l1_a_folder_made_by_a_write_is_listed_from_the_cache(filtered_store):
 
 @pytest.mark.parametrize("cached", [False, True])
 def test_l4_listing_a_file_raises_not_a_directory(family, cached):
-    ds = family(URL).with_filter(
-        kind="dataset", associated=True if cached else None
-    )
+    ds = family(URL).with_filter(kind="dataset", associated=True if cached else None)
     # as a bare path's listing raises (but the native async driver's)
     with pytest.raises(NotADirectoryError):
         run((ds / "README").iterdir())
@@ -477,8 +501,12 @@ def test_l8_a_virtual_read_of_a_held_file_goes_through_the_block(family):
         async with v:
             await new.write({"A": 1})
             handle = await new.open("r")
-            return (await new.exists(), await new.read_text(),
-                    await new.read_bytes(), await handle.read())
+            return (
+                await new.exists(),
+                await new.read_text(),
+                await new.read_bytes(),
+                await handle.read(),
+            )
 
     def block():
         with v:
@@ -492,10 +520,15 @@ def test_l8_a_virtual_read_of_a_held_file_goes_through_the_block(family):
 
 # -- L2: a folder above the root, replaced ------------------------------------------
 
+
 def test_l2_staging_a_folder_above_the_root_walks_again(tmp_path):
-    write_files(str(tmp_path / "top" / "ds"), {
-        "dataset_description.json": "{}", "sub-01/anat/sub-01_T1w.nii.gz": "x",
-    })
+    write_files(
+        str(tmp_path / "top" / "ds"),
+        {
+            "dataset_description.json": "{}",
+            "sub-01/anat/sub-01_T1w.nii.gz": "x",
+        },
+    )
     ds = BidsPath(str(tmp_path / "top" / "ds")).with_filter(
         suffix="T1w", associated=True
     )
@@ -510,6 +543,7 @@ def test_l2_staging_a_folder_above_the_root_walks_again(tmp_path):
 
 # -- L6: the sync staged() of an async virtual path ------------------------------
 
+
 def test_l6_the_staged_of_an_async_virtual_path_is_checked_at_commit(filtered_store):
     v = AsyncBidsPath(URL, mode="w").with_filter(
         sub=1, kind="data", associated=True, virtual=True
@@ -517,7 +551,7 @@ def test_l6_the_staged_of_an_async_virtual_path_is_checked_at_commit(filtered_st
     notes = v / "sub-01/anat/notes.txt"
 
     async def stage():
-        async with notes.staged() as tmp:      # the name alone lets it by
+        async with notes.staged() as tmp:  # the name alone lets it by
             await tmp.write_text("x")
 
     import asyncio
@@ -529,14 +563,18 @@ def test_l6_the_staged_of_an_async_virtual_path_is_checked_at_commit(filtered_st
 
 # -- symbolic links to folders ----------------------------------------------------
 
+
 @pytest.mark.skipif(os.name == "nt", reason="symbolic links need privileges")
 @pytest.mark.parametrize("cached", [False, True])
 def test_a_link_to_a_folder_is_shown_and_never_walked(tmp_path, cached):
-    write_files(str(tmp_path), {
-        "dataset_description.json": "{}",
-        "sub-01/anat/sub-01_T1w.nii.gz": "x",
-        "elsewhere/sub-09/anat/sub-09_T1w.nii.gz": "x",
-    })
+    write_files(
+        str(tmp_path),
+        {
+            "dataset_description.json": "{}",
+            "sub-01/anat/sub-01_T1w.nii.gz": "x",
+            "elsewhere/sub-09/anat/sub-09_T1w.nii.gz": "x",
+        },
+    )
     os.symlink(tmp_path / "elsewhere" / "sub-09", tmp_path / "sub-09")
     ds = BidsPath(str(tmp_path)).with_filter(
         suffix="T1w", associated=True if cached else None

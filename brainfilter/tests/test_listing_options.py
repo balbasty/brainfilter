@@ -6,6 +6,7 @@ the listing says, with no request; `filter=` selects further for one call:
 sets overriding the path's, and the paths it yields keep the path's own
 filter. Both run sync, async in a worker thread and natively async.
 """
+
 import asyncio
 import os
 import sys
@@ -18,18 +19,20 @@ from brainfilter.tests.conftest import DATASET, URL, rel, run, write_files
 
 def _kind(paths, kind):
     """The paths bagof-paths says are of `kind`, each asked afresh (an oracle)."""
+
     def of(path):
         bare = path.with_filter(None)
         return run(bare.is_file() if kind == "file" else bare.is_dir())
+
     return [p for p in paths if of(p)]
 
 
 FILTERED = [
-    None,                                               # no filter
-    {"sub": "01"},                                      # streaming
-    {"sub": "01", "associated": True},                  # cached
-    {"sub": "03"},                                      # a .ds recording
-    {"sub": ["01", "02"], "virtual": True},             # virtual
+    None,  # no filter
+    {"sub": "01"},  # streaming
+    {"sub": "01", "associated": True},  # cached
+    {"sub": "03"},  # a .ds recording
+    {"sub": ["01", "02"], "virtual": True},  # virtual
     {"suffix": "T1w", "associated": True, "virtual": True},  # virtual, cached
 ]
 
@@ -44,13 +47,12 @@ def _path(family, case):
 
 # -- type= -----------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("case", FILTERED)
 def test_type_keeps_the_files_or_the_folders(family, case):
     ds = _path(family, case)
     if case is not None:
-        assert ds._filt.cached is bool(
-            case.get("associated") or case.get("virtual")
-        )
+        assert ds._filt.cached is bool(case.get("associated") or case.get("virtual"))
     everything = run(ds.rglob("*"))
     for kind in ("file", "dir"):
         got = run(ds.rglob("*", type=kind))
@@ -96,16 +98,14 @@ def test_type_gives_a_generator_as_glob_does(family):
 def test_a_bad_type_raises(family, bad):
     for ds in (family(URL), family(URL).with_filter(sub="01")):
         with pytest.raises(ValueError, match="'file', 'dir' or None"):
-            ds.glob("*", type=bad)          # before the listing is iterated
+            ds.glob("*", type=bad)  # before the listing is iterated
         with pytest.raises(ValueError, match="'file', 'dir' or None"):
             ds.rglob("*", type=bad)
 
 
 @pytest.mark.parametrize("associated", [None, True])
 def test_a_file_a_block_holds_is_a_file(filtered_store, associated):
-    ds = BidsPath(URL, mode="w").with_filter(
-        sub="01", associated=associated
-    )
+    ds = BidsPath(URL, mode="w").with_filter(sub="01", associated=associated)
     new = "sub-01/anat/sub-01_acq-n_T1w.json"
     with ds:
         (ds / new).write({"A": 1})
@@ -127,11 +127,14 @@ def test_a_file_a_block_holds_is_a_file_async(filtered_store):
 
 
 def _linked(tmp_path):
-    write_files(str(tmp_path), {
-        "dataset_description.json": "{}",
-        "sub-01/anat/sub-01_T1w.nii.gz": "x",
-        "elsewhere/sub-09/anat/sub-09_T1w.nii.gz": "x",
-    })
+    write_files(
+        str(tmp_path),
+        {
+            "dataset_description.json": "{}",
+            "sub-01/anat/sub-01_T1w.nii.gz": "x",
+            "elsewhere/sub-09/anat/sub-09_T1w.nii.gz": "x",
+        },
+    )
     anat = tmp_path / "sub-01" / "anat"
     os.symlink(tmp_path / "elsewhere" / "sub-09", tmp_path / "sub-09")
     os.symlink(anat / "sub-01_T1w.nii.gz", anat / "sub-01_acq-l_T1w.nii.gz")
@@ -140,11 +143,16 @@ def _linked(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symbolic links")
-@pytest.mark.parametrize("case", [
-    None, {"suffix": "T1w"}, {"suffix": "T1w", "associated": True},
-    {"suffix": "T1w", "virtual": True},
-    {"suffix": "T1w", "associated": True, "virtual": True},
-])
+@pytest.mark.parametrize(
+    "case",
+    [
+        None,
+        {"suffix": "T1w"},
+        {"suffix": "T1w", "associated": True},
+        {"suffix": "T1w", "virtual": True},
+        {"suffix": "T1w", "associated": True, "virtual": True},
+    ],
+)
 @pytest.mark.parametrize("cls", [BidsPath, AsyncBidsPath])
 def test_a_link_is_what_it_leads_to(tmp_path, case, cls):
     # a link to a folder is a "dir" (never walked into), a link to a file a
@@ -191,9 +199,7 @@ def test_filter_is_with_filter_for_one_call(family, case):
     ds = _path(family, case)
     alone = ds.with_filter(G)
     assert rel(run(ds.rglob("*", filter=G))) == rel(run(alone.rglob("*")))
-    assert rel(run(ds.glob("sub-0*/*", filter=G))) == rel(
-        run(alone.glob("sub-0*/*"))
-    )
+    assert rel(run(ds.glob("sub-0*/*", filter=G))) == rel(run(alone.glob("sub-0*/*")))
     assert rel(run(ds.rglob("*", type="file", filter=G))) == rel(
         run(alone.rglob("*", type="file"))
     )
@@ -206,10 +212,10 @@ def test_filter_is_with_filter_for_one_call(family, case):
                 run(here.iterdir(filter=G))
             continue
         assert rel(run(here.iterdir(filter=G))) == expected
-    rows = [(rel([p])[0], sorted(d), sorted(f))
-            for p, d, f in run(ds.walk(filter=G))]
-    assert rows == [(rel([p])[0], sorted(d), sorted(f))
-                    for p, d, f in run(alone.walk())]
+    rows = [(rel([p])[0], sorted(d), sorted(f)) for p, d, f in run(ds.walk(filter=G))]
+    assert rows == [
+        (rel([p])[0], sorted(d), sorted(f)) for p, d, f in run(alone.walk())
+    ]
 
 
 @pytest.mark.parametrize("case", FILTERED)
@@ -217,12 +223,13 @@ def test_filter_yields_paths_with_the_paths_own_filter(family, case):
     ds = _path(family, case)
     own = ds._filt
     for listing in (
-        ds.rglob("*", filter=G), ds.glob("**", filter=G),
+        ds.rglob("*", filter=G),
+        ds.glob("**", filter=G),
         ds.iterdir(filter=G),
     ):
         got = run(listing)
         assert got and all(p._filt is own for p in got)
-    assert ds in run(ds.glob("**", filter=G))       # the path itself
+    assert ds in run(ds.glob("**", filter=G))  # the path itself
     for path, _, _ in run(ds.walk(filter=G)):
         assert path._filt is own
     # the per-call filter is not kept
@@ -233,27 +240,42 @@ def test_filter_yields_paths_with_the_paths_own_filter(family, case):
 def test_filter_overrides_the_options_without_conflict(family):
     ds = family(URL).with_filter(sub="01", associated=True)
     g = BidsFilter(
-        suffix="T1w", extension=".nii.gz", associated=False,
+        suffix="T1w",
+        extension=".nii.gz",
+        associated=False,
         folders="derivatives",
     )
     alone = family(URL).with_filter(
         BidsFilter(sub="01") & BidsFilter(suffix="T1w", extension=".nii.gz"),
-        associated=False, folders="derivatives",
+        associated=False,
+        folders="derivatives",
     )
     expected = rel(run(alone.rglob("*")))
     assert rel(run(ds.rglob("*", filter=g))) == expected
-    assert rel(run(ds.rglob("*", filter={
-        "suffix": "T1w", "extension": ".nii.gz", "associated": False,
-        "folders": "derivatives",
-    }))) == expected
-    assert "sub-01/anat/sub-01_T1w.json" not in expected       # no sidecar
+    assert (
+        rel(
+            run(
+                ds.rglob(
+                    "*",
+                    filter={
+                        "suffix": "T1w",
+                        "extension": ".nii.gz",
+                        "associated": False,
+                        "folders": "derivatives",
+                    },
+                )
+            )
+        )
+        == expected
+    )
+    assert "sub-01/anat/sub-01_T1w.json" not in expected  # no sidecar
     assert "derivatives/prep/sub-01/anat/sub-01_desc-x_T1w.nii.gz" in expected
     # the path's own options are kept for its own listings
     assert "sub-01/anat/sub-01_T1w.json" in rel(run(ds.rglob("*")))
     # ... and with the call's filter alone, they come back
-    with_sidecars = rel(run(ds.rglob(
-        "*", filter=BidsFilter(suffix="T1w", extension=".nii.gz")
-    )))
+    with_sidecars = rel(
+        run(ds.rglob("*", filter=BidsFilter(suffix="T1w", extension=".nii.gz")))
+    )
     assert "sub-01/anat/sub-01_T1w.json" in with_sidecars
     # combining the filters with & would raise: the options disagree
     with pytest.raises(ValueError, match="associated="):
@@ -274,7 +296,8 @@ def test_filter_on_a_path_without_one(family):
     assert rel(got) == rel(run(ds.with_filter(G).rglob("*")))
     assert all(p.filter is None for p in got)
     assert run(ds.subjects(filter={"participants": {"group": "a"}})) == [
-        "01", "03",
+        "01",
+        "03",
     ]
 
 
@@ -282,10 +305,14 @@ def test_a_mapping_is_a_bids_filter(family):
     ds = family(URL).with_filter(sub="01")
     for g, mapping in [
         (G, {"datatype": "anat"}),
-        (BidsFilter(suffix="T1w", associated=True),
-         {"suffix": "T1w", "associated": True}),
-        (BidsFilter(folders="derivatives", desc="x", bidsignore=False),
-         {"folders": "derivatives", "desc": "x", "bidsignore": False}),
+        (
+            BidsFilter(suffix="T1w", associated=True),
+            {"suffix": "T1w", "associated": True},
+        ),
+        (
+            BidsFilter(folders="derivatives", desc="x", bidsignore=False),
+            {"folders": "derivatives", "desc": "x", "bidsignore": False},
+        ),
     ]:
         assert rel(run(ds.rglob("*", filter=mapping))) == rel(
             run(ds.rglob("*", filter=g))
@@ -302,8 +329,10 @@ def test_a_mapping_is_a_bids_filter(family):
 def test_a_bad_filter_raises(family, bad):
     for ds in (family(URL), family(URL).with_filter(sub="01")):
         for call in (
-            lambda: ds.iterdir(filter=bad), lambda: ds.glob("*", filter=bad),
-            lambda: ds.rglob("*", filter=bad), lambda: ds.walk(filter=bad),
+            lambda: ds.iterdir(filter=bad),
+            lambda: ds.glob("*", filter=bad),
+            lambda: ds.rglob("*", filter=bad),
+            lambda: ds.walk(filter=bad),
             lambda: run(ds.subjects(filter=bad)),
             lambda: run(ds.sessions(filter=bad)),
         ):
@@ -365,7 +394,8 @@ def test_filter_is_select_on_random_datasets(filtered_store, seed):
             below = [r for r in expected if r.startswith(f"{top}/") or not top]
             here = root / top if top else root
             for path in (
-                here, here.with_filter(BidsFilter()),
+                here,
+                here.with_filter(BidsFilter()),
                 here.with_filter(BidsFilter(), virtual=True),
             ):
                 got = rel(path.rglob("*", type="file", filter=g), str(root))
@@ -387,14 +417,10 @@ def test_filter_is_select_on_random_datasets_async(filtered_store, seed):
             g = f._with_options(**options)
             expected = rel(g.select(listing, root=root), str(root))
             for top in ("", folder):
-                below = [
-                    r for r in expected if r.startswith(f"{top}/") or not top
-                ]
+                below = [r for r in expected if r.startswith(f"{top}/") or not top]
                 here = AsyncBidsPath(str(root / top if top else root))
                 for path in (here, here.with_filter(BidsFilter(), virtual=True)):
-                    got = [
-                        p async for p in path.rglob("*", type="file", filter=g)
-                    ]
+                    got = [p async for p in path.rglob("*", type="file", filter=g)]
                     assert rel(got, str(root)) == below, (f, options, top)
 
     asyncio.run(main())

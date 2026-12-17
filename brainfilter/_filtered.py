@@ -8,6 +8,7 @@ object on the path's `_filt` slot, shared by all the paths derived from it,
 as bagof-paths copies every slot onto a derived path. It is left out of
 equality and hashing, and shown in the repr.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -67,7 +68,10 @@ class _Filtered:
     """
 
     def __init__(
-        self, f: BidsFilter, virtual: bool, anchor: Any,  # noqa: ANN401
+        self,
+        f: BidsFilter,
+        virtual: bool,
+        anchor: Any,  # noqa: ANN401
         root: Any = None,  # noqa: ANN401
     ) -> None:
         self.filter = f
@@ -116,9 +120,7 @@ class _Filtered:
         from brainfilter._family import in_family
 
         root = None if self.root is None else in_family(self.root, cls)
-        return _Filtered(
-            self.filter, self.virtual, in_family(self.anchor, cls), root
-        )
+        return _Filtered(self.filter, self.virtual, in_family(self.anchor, cls), root)
 
     # -- where a path is -------------------------------------------------------
     @property
@@ -130,17 +132,14 @@ class _Filtered:
         each listing streams (see `filter._stream`).
         """
         return bool(
-            self.settings.associated or self.virtual
-            or self.filter._reads_sidecars
+            self.settings.associated or self.virtual or self.filter._reads_sidecars
         )
 
     def parts(self, path: object) -> tuple[str, ...] | None:
         """Return the parts of `path` below the dataset root, or `None`."""
         return _below(path, self.root)
 
-    def locator(
-        self, top: object
-    ) -> Callable[[tuple[str, ...]], tuple[str, Any]]:
+    def locator(self, top: object) -> Callable[[tuple[str, ...]], tuple[str, Any]]:
         """Return where each path below `top` is, by its parts below `top`.
 
         `("in", parts)`: in the dataset root's tree, at `parts` below the
@@ -154,10 +153,10 @@ class _Filtered:
 
         def locate(rel: tuple[str, ...]) -> tuple[str, Any]:
             if up is not None:
-                if len(rel) < len(up) and rel == up[:len(rel)]:
+                if len(rel) < len(up) and rel == up[: len(rel)]:
                     return "above", up[len(rel)]
-                if rel[:len(up)] == up:
-                    return "in", rel[len(up):]
+                if rel[: len(up)] == up:
+                    return "in", rel[len(up) :]
             return "out", None
 
         return locate
@@ -205,7 +204,7 @@ class _Filtered:
         from brainfilter.filter import _list, _read_facts, _read_root
         from brainfilter.transaction import listen
 
-        listen(self)        # a write made meanwhile is noted
+        listen(self)  # a write made meanwhile is noted
         version = self.version
         try:
             listing = _list(self.anchor)
@@ -229,7 +228,7 @@ class _Filtered:
         except FileNotFoundError:
             if not self.filter._reads_participants:
                 raise
-            facts.unread = True     # unless a block holds one (see `state`)
+            facts.unread = True  # unless a block holds one (see `state`)
         return self._learnt(root, settings, facts, listing, version)
 
     async def aprepare(self) -> dict:
@@ -248,7 +247,7 @@ class _Filtered:
         from brainfilter.filter import _alist, _aread_facts, _aread_root
         from brainfilter.transaction import listen
 
-        listen(self)        # a write made meanwhile is noted
+        listen(self)  # a write made meanwhile is noted
         version = self.version
         try:
             listing = await _alist(self.anchor)
@@ -274,7 +273,7 @@ class _Filtered:
         except FileNotFoundError:
             if not self.filter._reads_participants:
                 raise
-            facts.unread = True     # unless a block holds one (see `state`)
+            facts.unread = True  # unless a block holds one (see `state`)
         return self._learnt(root, settings, facts, listing, version)
 
     def _root_from(self, listing: list | None) -> Any:  # noqa: ANN401
@@ -306,8 +305,12 @@ class _Filtered:
         return facts, settings
 
     def _learnt(
-        self, root: object, settings: _Settings, facts: _Walk,
-        listing: list | None, version: int,
+        self,
+        root: object,
+        settings: _Settings,
+        facts: _Walk,
+        listing: list | None,
+        version: int,
     ) -> dict:
         """Keep what `prepare` found; return the anchor's listing, by parts.
 
@@ -398,7 +401,10 @@ class _Filtered:
 
     # -- the cache of a selection --------------------------------------------
     def view(
-        self, state: _Walk, known: dict | None = None, overlay: bool = True,
+        self,
+        state: _Walk,
+        known: dict | None = None,
+        overlay: bool = True,
     ) -> _Cache:
         """Return the selection a cached listing shows (sync).
 
@@ -423,14 +429,18 @@ class _Filtered:
                         cache = _selected(self, listings)
                     else:
                         cache = _settle(
-                            self, self._journaled(cache, journal),
+                            self,
+                            self._journaled(cache, journal),
                             changed=journal,
                         )
                     self._install(cache, version)
         return self._overlaid(cache, state) if overlay else cache
 
     async def aview(
-        self, state: _Walk, known: dict | None = None, overlay: bool = True,
+        self,
+        state: _Walk,
+        known: dict | None = None,
+        overlay: bool = True,
     ) -> _Cache:
         """Return the selection a cached listing shows (see `view`)."""
         from brainfilter.filter import _aselected, _asettle
@@ -447,7 +457,8 @@ class _Filtered:
                         cache = await _aselected(self, listings)
                     else:
                         cache = await _asettle(
-                            self, self._journaled(cache, journal),
+                            self,
+                            self._journaled(cache, journal),
                             changed=journal,
                         )
                     self._install(cache, version)
@@ -528,9 +539,7 @@ class _Filtered:
         """Return the cache if it holds the selection as it is, else `None`."""
         with self.lock:
             cache = self.cache
-            if (
-                cache is None or cache.stale or self.journal or self.refresh
-            ):
+            if cache is None or cache.stale or self.journal or self.refresh:
                 return None
             return cache
 
@@ -547,8 +556,11 @@ class _Filtered:
 
     # -- what brainfilter changes ---------------------------------------------
     def changed(
-        self, path: object = None, member: str | None = None,
-        target: object = None, places: tuple = (None, None),
+        self,
+        path: object = None,
+        member: str | None = None,
+        target: object = None,
+        places: tuple = (None, None),
     ) -> None:
         """Note a change brainfilter made to a store (see `transaction.changed`).
 
@@ -567,24 +579,24 @@ class _Filtered:
         top = self.place
         if top is None:
             with self.lock:
-                self.version += 1       # being prepared: read it again
+                self.version += 1  # being prepared: read it again
             return
         at, into = (
-            None if where is None or where[:len(top)] != top
-            else where[len(top):]
+            None if where is None or where[: len(top)] != top else where[len(top) :]
             for where in places
         )
         source = at
         if member in _TARGET_ONLY:
-            at = None           # the path is read, not changed
+            at = None  # the path is read, not changed
         if at is None and into is None:
             if path is None and target is None:
                 self._stale(True)
                 return
             for where, changes in (
-                (places[0], member not in _TARGET_ONLY), (places[1], True),
+                (places[0], member not in _TARGET_ONLY),
+                (places[1], True),
             ):
-                if changes and where is not None and top[:len(where)] == where:
+                if changes and where is not None and top[: len(where)] == where:
                     # a folder at or above the root, moved, removed, replaced
                     self._stale(True)
                     return
@@ -652,7 +664,10 @@ class _Filtered:
         return shown
 
     def _shows_now(
-        self, cache: _Cache, state: _Walk, at: tuple[str, ...],
+        self,
+        cache: _Cache,
+        state: _Walk,
+        at: tuple[str, ...],
     ) -> str | bool | None:
         """Return `listed` from the cache and the name, or `None` if a selection tells.
 
@@ -669,9 +684,11 @@ class _Filtered:
         if held or at in cache.dirs:
             return "dir" if self.visible(at, state) else False
         rel = "/".join(at)
-        if (held is False or rel in cache.found) and self.visible(
-            at[:-1], state
-        ) and _verdict(self.filter, self.settings, rel, state) is True:
+        if (
+            (held is False or rel in cache.found)
+            and self.visible(at[:-1], state)
+            and _verdict(self.filter, self.settings, rel, state) is True
+        ):
             return "file"
         return None
 
@@ -761,7 +778,9 @@ class _Filtered:
         return answer
 
     async def awould_list(
-        self, path: object, is_dir: bool | None = None,
+        self,
+        path: object,
+        is_dir: bool | None = None,
     ) -> bool:
         """Whether a virtual listing would show `path` (see `would_list`)."""
         from brainfilter.filter import _awould_keep
@@ -783,7 +802,10 @@ class _Filtered:
         return answer
 
     def _by_name(
-        self, state: _Walk, at: tuple[str, ...], is_dir: bool | None,
+        self,
+        state: _Walk,
+        at: tuple[str, ...],
+        is_dir: bool | None,
     ) -> bool | None:
         """`would_list` from the name alone; `None` when the listing tells."""
         from brainfilter.filter import _verdict
@@ -800,7 +822,10 @@ class _Filtered:
         return None
 
     def _would(
-        self, view: _Cache, state: _Walk, at: tuple[str, ...],
+        self,
+        view: _Cache,
+        state: _Walk,
+        at: tuple[str, ...],
         is_dir: bool | None,
     ) -> bool | None:
         """`would_list` from the listing; `None` when the selection tells."""
@@ -836,9 +861,7 @@ class _Filtered:
             return False
         at = _below(path, self.root)
         cache = self.cache
-        return at is not None and (
-            not at or (cache is not None and at in cache.dirs)
-        )
+        return at is not None and (not at or (cache is not None and at in cache.dirs))
 
     def _would_list_now(self, path: object, is_dir: bool | None) -> bool:
         """`would_list` without reading anything (the sync check of an async path).
@@ -861,9 +884,7 @@ class _Filtered:
             return self.filter.could_match(rel)
         if len(at) > 1 and not self.filter.could_match("/".join(at[:-1])):
             return False
-        return bool(self.settings.associated) or (
-            self.filter.matches(rel) is not False
-        )
+        return bool(self.settings.associated) or (self.filter.matches(rel) is not False)
 
     def _stale(self, refresh: bool) -> None:
         with self.lock:
@@ -890,24 +911,37 @@ class _Filtered:
             # The installed cache is never changed (a listing may be
             # reading it): the next `view` makes a copy with the journal.
             self.journal[rel] = (
-                cache.found.get(rel) or self.root.joinpath(*parts)
-                if present else None
+                cache.found.get(rel) or self.root.joinpath(*parts) if present else None
             )
 
 
 # The members after which a file is there (or, `unlink`, is not), and those
 # that change no listing (see `_Filtered.changed`).
-_FILE_MEMBERS = frozenset({
-    "write_text", "write_bytes", "open", "touch", "hardlink_to", "unlink",
-    "write_file",
-})
+_FILE_MEMBERS = frozenset(
+    {
+        "write_text",
+        "write_bytes",
+        "open",
+        "touch",
+        "hardlink_to",
+        "unlink",
+        "write_file",
+    }
+)
 # The members that replace what is at the path, which may be a folder: a
 # file update when the cache knows it as a file, else a walk.
 _REPLACES = frozenset({"staged", "upload_from"})
 # The members that move or copy a file to another place.
-_MOVES_FILE = frozenset({
-    "rename", "replace", "move", "move_into", "copy", "copy_into",
-})
+_MOVES_FILE = frozenset(
+    {
+        "rename",
+        "replace",
+        "move",
+        "move_into",
+        "copy",
+        "copy_into",
+    }
+)
 _NO_CHANGE = frozenset({"chmod", "lchmod"})
 # The members that change their destination alone.
 _TARGET_ONLY = frozenset({"copy", "copy_into", "download_to", "link_to"})
@@ -990,10 +1024,8 @@ def _below(path: object, top: object) -> tuple[str, ...] | None:
         return None
     for where in (_spot, place):
         below, above = where(path), where(top)
-        if below is not None and above is not None and (
-            below[:len(above)] == above
-        ):
-            return tuple(below[len(above):])
+        if below is not None and above is not None and (below[: len(above)] == above):
+            return tuple(below[len(above) :])
     return None
 
 
@@ -1001,9 +1033,7 @@ def _spot(path: object) -> tuple | None:
     """Return where `path` is, by its absolute name: `place` without links."""
     try:
         if path.is_local():  # type: ignore[attr-defined]
-            return (
-                "", *PurePath(os.path.abspath(os.fspath(path))).parts
-            )
+            return ("", *PurePath(os.path.abspath(os.fspath(path))).parts)
         scheme, _, rest = str(path).rpartition("://")
     except (AttributeError, OSError, TypeError, ValueError):
         return None
@@ -1027,11 +1057,13 @@ def _same(base: type) -> Callable[[Callable], Callable]:
     The members `guard_members` wraps show bagof-paths' own (what a filter
     changes in them is documented on `with_filter`).
     """
+
     def same(member: Callable) -> Callable:
         real = getattr(base, member.__name__)
         member.__doc__ = real.__doc__
         member.__wrapped__ = real  # type: ignore[attr-defined]
         return member
+
     return same
 
 
@@ -1089,9 +1121,11 @@ _COPY_DOC = """
 
 def _with_doc(text: str) -> Callable[[Callable], Callable]:
     """Give an override of a copy member its documentation (see `_COPY_DOC`)."""
+
     def documented(member: Callable) -> Callable:
         member.__doc__ = text + _COPY_DOC
         return member
+
     return documented
 
 
@@ -1121,10 +1155,7 @@ def _onto(path: Any, member: str, target: object) -> list:  # noqa: ANN401
     """Return the destinations a copy member of `path` writes, and its verb."""
     from brainfilter._mode import _ONTO, _destinations
 
-    return [
-        (written, _ONTO[member])
-        for written in _destinations(member, path, target)
-    ]
+    return [(written, _ONTO[member]) for written in _destinations(member, path, target)]
 
 
 def _first_error(outcomes: list) -> None:
@@ -1135,7 +1166,10 @@ def _first_error(outcomes: list) -> None:
 
 
 def _copy_file(
-    source: Any, dest: Any, follow_symlinks: bool, preserve_metadata: bool,  # noqa: ANN401
+    source: Any,  # noqa: ANN401
+    dest: Any,  # noqa: ANN401
+    follow_symlinks: bool,
+    preserve_metadata: bool,
 ) -> BaseException | None:
     """Copy the bare file `source` to the bare path `dest`; return the error.
 
@@ -1152,15 +1186,17 @@ def _copy_file(
         super(FilteredMixin, dest.parent).mkdir(parents=True, exist_ok=True)
         if source._store() == dest._store():
             super(FilteredMixin, source).copy(
-                dest, follow_symlinks=follow_symlinks,
+                dest,
+                follow_symlinks=follow_symlinks,
                 preserve_metadata=preserve_metadata,
             )
         else:
-            with super(FilteredMixin, source).open("rb") as read, (
-                super(FilteredMixin, dest).open("wb")
-            ) as write:
+            with (
+                super(FilteredMixin, source).open("rb") as read,
+                super(FilteredMixin, dest).open("wb") as write,
+            ):
                 shutil.copyfileobj(read, write)
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         changed(dest)
         return error
     changed(dest, "write_bytes")
@@ -1168,24 +1204,26 @@ def _copy_file(
 
 
 async def _acopy_file(
-    source: Any, dest: Any, follow_symlinks: bool, preserve_metadata: bool,  # noqa: ANN401
+    source: Any,  # noqa: ANN401
+    dest: Any,  # noqa: ANN401
+    follow_symlinks: bool,
+    preserve_metadata: bool,
 ) -> BaseException | None:
     """Copy the bare file `source` to the bare path `dest` (see `_copy_file`)."""
     from brainfilter.transaction import changed
 
     try:
-        await super(AsyncFilteredMixin, dest.parent).mkdir(
-            parents=True, exist_ok=True
-        )
+        await super(AsyncFilteredMixin, dest.parent).mkdir(parents=True, exist_ok=True)
         if source._store() == dest._store():
             await super(AsyncFilteredMixin, source).copy(
-                dest, follow_symlinks=follow_symlinks,
+                dest,
+                follow_symlinks=follow_symlinks,
                 preserve_metadata=preserve_metadata,
             )
         else:
             data = await super(AsyncFilteredMixin, source).read_bytes()
             await super(AsyncFilteredMixin, dest).write_bytes(data)
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         changed(dest)
         return error
     changed(dest, "write_bytes")
@@ -1339,16 +1377,18 @@ class FilterStateMixin:
 
         old = _filt(self)
         options = {
-            "associated": associated, "folders": folders,
+            "associated": associated,
+            "folders": folders,
             "bidsignore": bidsignore,
         }
         if f is None:
-            if conditions or virtual is not None or any(
-                value is not None for value in options.values()
+            if (
+                conditions
+                or virtual is not None
+                or any(value is not None for value in options.values())
             ):
                 raise TypeError(
-                    "with_filter(None) removes the filter, and takes no "
-                    "other argument"
+                    "with_filter(None) removes the filter, and takes no other argument"
                 )
             return self._bare()
         new = None if f is _UNSET else _as_filter(f, "with_filter()")
@@ -1357,16 +1397,16 @@ class FilterStateMixin:
             new = given if new is None else new & given
         if old is None:
             new = BidsFilter() if new is None else new
-            filt = _Filtered(
-                new._with_options(**options), bool(virtual), self._bare()
-            )
+            filt = _Filtered(new._with_options(**options), bool(virtual), self._bare())
         else:
             combined = old.filter._with_options(**options)
             if new is not None:
                 combined = combined & new._with_options(**options)
             filt = _Filtered(
-                combined, old.virtual if virtual is None else virtual,
-                old.anchor, old.root,
+                combined,
+                old.virtual if virtual is None else virtual,
+                old.anchor,
+                old.root,
             )
         path = copy.copy(self)
         path._filt = filt
@@ -1432,12 +1472,13 @@ class FilteredMixin(FilterStateMixin):
         view = filt.view(state, known) if filt.cached else None
         children = _children(filt, bare, where, at, state, known, view)
         return [
-            (_handed(child, filt, self.mode), is_dir)
-            for child, is_dir, _ in children
+            (_handed(child, filt, self.mode), is_dir) for child, is_dir, _ in children
         ]
 
     def iterdir(
-        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+        self,
+        *,
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> Iterator[Self]:
         """Yield the children of this directory, filtered by the path's filter.
 
@@ -1501,15 +1542,25 @@ class FilteredMixin(FilterStateMixin):
         kind = _glob_type(type)
         if filter is not None:
             call = self._for_call(filter)
-            return _owned(self, call, call.glob(
-                pattern, case_sensitive=case_sensitive,
-                recurse_symlinks=recurse_symlinks, type=kind,
-            ))
+            return _owned(
+                self,
+                call,
+                call.glob(
+                    pattern,
+                    case_sensitive=case_sensitive,
+                    recurse_symlinks=recurse_symlinks,
+                    type=kind,
+                ),
+            )
         if _filt(self) is None:
-            return _of_type(super().glob(  # type: ignore[misc]
-                pattern, case_sensitive=case_sensitive,
-                recurse_symlinks=recurse_symlinks,
-            ), kind)
+            return _of_type(
+                super().glob(  # type: ignore[misc]
+                    pattern,
+                    case_sensitive=case_sensitive,
+                    recurse_symlinks=recurse_symlinks,
+                ),
+                kind,
+            )
         return self._globbed(
             _pattern(self, pattern, case_sensitive, recurse_symlinks, False),
             kind,
@@ -1532,15 +1583,25 @@ class FilteredMixin(FilterStateMixin):
         kind = _glob_type(type)
         if filter is not None:
             call = self._for_call(filter)
-            return _owned(self, call, call.rglob(
-                pattern, case_sensitive=case_sensitive,
-                recurse_symlinks=recurse_symlinks, type=kind,
-            ))
+            return _owned(
+                self,
+                call,
+                call.rglob(
+                    pattern,
+                    case_sensitive=case_sensitive,
+                    recurse_symlinks=recurse_symlinks,
+                    type=kind,
+                ),
+            )
         if _filt(self) is None:
-            return _of_type(super().rglob(  # type: ignore[misc]
-                pattern, case_sensitive=case_sensitive,
-                recurse_symlinks=recurse_symlinks,
-            ), kind)
+            return _of_type(
+                super().rglob(  # type: ignore[misc]
+                    pattern,
+                    case_sensitive=case_sensitive,
+                    recurse_symlinks=recurse_symlinks,
+                ),
+                kind,
+            )
         return self._globbed(
             _pattern(self, pattern, case_sensitive, recurse_symlinks, True),
             kind,
@@ -1567,9 +1628,7 @@ class FilteredMixin(FilterStateMixin):
             if pattern.match(rel, is_dir):
                 yield rel, _handed(path, filt, self.mode), is_dir, is_link
 
-    def groupby(
-        self, *entities: str
-    ) -> Iterator[tuple[tuple[str | None, ...], Self]]:
+    def groupby(self, *entities: str) -> Iterator[tuple[tuple[str | None, ...], Self]]:
         """Group the data files the path selects by the labels of entities.
 
         ```python
@@ -1632,9 +1691,9 @@ class FilteredMixin(FilterStateMixin):
         """
         if filter is not None:
             call = self._for_call(filter)
-            return _owned_rows(self, call, call.walk(
-                top_down, on_error, follow_symlinks
-            ))
+            return _owned_rows(
+                self, call, call.walk(top_down, on_error, follow_symlinks)
+            )
         if _filt(self) is None:
             return super().walk(  # type: ignore[misc]
                 top_down, on_error, follow_symlinks
@@ -1663,9 +1722,7 @@ class FilteredMixin(FilterStateMixin):
             rel, directory = stack.pop()
             where, at = locate(rel)
             try:
-                children = _children(
-                    filt, directory, where, at, state, known, view
-                )
+                children = _children(filt, directory, where, at, state, known, view)
             except OSError as error:
                 if on_error is not None:
                     on_error(error)
@@ -1856,12 +1913,14 @@ class FilteredMixin(FilterStateMixin):
         """Stage a new version of the path, as `bagof.paths.Path.staged`."""
         if _filt(self) is None:
             return super().staged(  # type: ignore[misc]
-                copy=copy, replace_type=replace_type,
+                copy=copy,
+                replace_type=replace_type,
                 keep_on_failure=keep_on_failure,
             )
         self._whole("replace")
         return super(FilteredMixin, self._bare()).staged(  # type: ignore[misc]
-            copy=copy, replace_type=replace_type,
+            copy=copy,
+            replace_type=replace_type,
             keep_on_failure=keep_on_failure,
         )
 
@@ -1872,10 +1931,14 @@ class FilteredMixin(FilterStateMixin):
         *,
         follow_symlinks: bool = True,
         preserve_metadata: bool = False,
-        filter: BidsFilter | Mapping[str, object] | None = None,  # noqa: A002
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> Self:
         return self._copy(
-            "copy", target, filter, follow_symlinks, preserve_metadata,
+            "copy",
+            target,
+            filter,
+            follow_symlinks,
+            preserve_metadata,
         )
 
     @_with_doc("Copy into `target_dir`, as `bagof.paths.Path.copy_into`.")
@@ -1885,10 +1948,13 @@ class FilteredMixin(FilterStateMixin):
         *,
         follow_symlinks: bool = True,
         preserve_metadata: bool = False,
-        filter: BidsFilter | Mapping[str, object] | None = None,  # noqa: A002
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> Self:
         return self._copy(
-            "copy_into", target_dir, filter, follow_symlinks,
+            "copy_into",
+            target_dir,
+            filter,
+            follow_symlinks,
             preserve_metadata,
         )
 
@@ -1897,17 +1963,23 @@ class FilteredMixin(FilterStateMixin):
         self,
         destination: Any,  # noqa: ANN401
         *,
-        filter: BidsFilter | Mapping[str, object] | None = None,  # noqa: A002
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> Any:  # noqa: ANN401
         return self._copy("download_to", destination, filter, True, False)
 
     def _copy(
-        self, member: str, target: Any, given: object,  # noqa: ANN401
-        follow_symlinks: bool, preserve_metadata: bool,
+        self,
+        member: str,
+        target: Any,  # noqa: ANN401
+        given: object,
+        follow_symlinks: bool,
+        preserve_metadata: bool,
     ) -> Any:  # noqa: ANN401
         """Copy, as `member` (`copy`, `copy_into`, `download_to`) does."""
         options = (
-            {} if member == "download_to" else {
+            {}
+            if member == "download_to"
+            else {
                 "follow_symlinks": follow_symlinks,
                 "preserve_metadata": preserve_metadata,
             }
@@ -1925,9 +1997,7 @@ class FilteredMixin(FilterStateMixin):
         bare = path._bare()
         if not path.pathinfo.is_dir():
             result = getattr(bare, member)(target, **options)
-            return result if member == "download_to" else _again(
-                result, filt, target
-            )
+            return result if member == "download_to" else _again(result, filt, target)
         from brainfilter import filter as _filter
         from brainfilter._mode import _ONTO, require_listable
 
@@ -1943,13 +2013,17 @@ class FilteredMixin(FilterStateMixin):
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=_filter._CONCURRENCY) as pool:
-            outcomes = list(pool.map(
-                lambda pair: _copy_file(
-                    pair[0], pair[1]._bare(), follow_symlinks,
-                    preserve_metadata,
-                ),
-                pairs,
-            ))
+            outcomes = list(
+                pool.map(
+                    lambda pair: _copy_file(
+                        pair[0],
+                        pair[1]._bare(),
+                        follow_symlinks,
+                        preserve_metadata,
+                    ),
+                    pairs,
+                )
+            )
         _first_error(outcomes)
         return _copied(self, filt, dest, target)
 
@@ -1976,12 +2050,13 @@ class AsyncFilteredMixin(FilterStateMixin):
         view = await filt.aview(state, known) if filt.cached else None
         children = await _achildren(filt, bare, where, at, state, known, view)
         return [
-            (_handed(child, filt, self.mode), is_dir)
-            for child, is_dir, _ in children
+            (_handed(child, filt, self.mode), is_dir) for child, is_dir, _ in children
         ]
 
     def iterdir(
-        self, *, filter: BidsFilter | Mapping[str, object] | None = None,
+        self,
+        *,
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> AsyncIterator[Self]:
         """Yield the children of this directory, filtered (see `BidsPath.iterdir`).
 
@@ -2016,15 +2091,25 @@ class AsyncFilteredMixin(FilterStateMixin):
         kind = _glob_type(type)
         if filter is not None:
             call = self._for_call(filter)
-            return _aowned(self, call, call.glob(
-                pattern, case_sensitive=case_sensitive,
-                recurse_symlinks=recurse_symlinks, type=kind,
-            ))
+            return _aowned(
+                self,
+                call,
+                call.glob(
+                    pattern,
+                    case_sensitive=case_sensitive,
+                    recurse_symlinks=recurse_symlinks,
+                    type=kind,
+                ),
+            )
         if _filt(self) is None:
-            return _aof_type(super().glob(  # type: ignore[misc]
-                pattern, case_sensitive=case_sensitive,
-                recurse_symlinks=recurse_symlinks,
-            ), kind)
+            return _aof_type(
+                super().glob(  # type: ignore[misc]
+                    pattern,
+                    case_sensitive=case_sensitive,
+                    recurse_symlinks=recurse_symlinks,
+                ),
+                kind,
+            )
         return self._aglobbed(
             _pattern(self, pattern, case_sensitive, recurse_symlinks, False),
             kind,
@@ -2043,15 +2128,25 @@ class AsyncFilteredMixin(FilterStateMixin):
         kind = _glob_type(type)
         if filter is not None:
             call = self._for_call(filter)
-            return _aowned(self, call, call.rglob(
-                pattern, case_sensitive=case_sensitive,
-                recurse_symlinks=recurse_symlinks, type=kind,
-            ))
+            return _aowned(
+                self,
+                call,
+                call.rglob(
+                    pattern,
+                    case_sensitive=case_sensitive,
+                    recurse_symlinks=recurse_symlinks,
+                    type=kind,
+                ),
+            )
         if _filt(self) is None:
-            return _aof_type(super().rglob(  # type: ignore[misc]
-                pattern, case_sensitive=case_sensitive,
-                recurse_symlinks=recurse_symlinks,
-            ), kind)
+            return _aof_type(
+                super().rglob(  # type: ignore[misc]
+                    pattern,
+                    case_sensitive=case_sensitive,
+                    recurse_symlinks=recurse_symlinks,
+                ),
+                kind,
+            )
         return self._aglobbed(
             _pattern(self, pattern, case_sensitive, recurse_symlinks, True),
             kind,
@@ -2089,9 +2184,7 @@ class AsyncFilteredMixin(FilterStateMixin):
         self, keys: tuple[str, ...]
     ) -> AsyncIterator[tuple[tuple[str | None, ...], Self]]:
         found = set()
-        async for path in self.rglob(
-            "*", type="file", filter={"kind": "data"}
-        ):
+        async for path in self.rglob("*", type="file", filter={"kind": "data"}):
             found.add(_group_labels(path, keys))
         for labels in sorted(found, key=_group_order):
             yield labels, self.with_filter(_group_filter(keys, labels))
@@ -2107,9 +2200,9 @@ class AsyncFilteredMixin(FilterStateMixin):
         """Walk the tree, filtered (see `BidsPath.walk`), a folder at a time."""
         if filter is not None:
             call = self._for_call(filter)
-            return _aowned_rows(self, call, call.walk(
-                top_down, on_error, follow_symlinks
-            ))
+            return _aowned_rows(
+                self, call, call.walk(top_down, on_error, follow_symlinks)
+            )
         if _filt(self) is None:
             return super().walk(  # type: ignore[misc]
                 top_down, on_error, follow_symlinks
@@ -2271,8 +2364,11 @@ class AsyncFilteredMixin(FilterStateMixin):
     async def _whole(self, member: str, recursive: bool = True) -> None:
         """Refuse, in virtual mode, a member acting on a whole listed folder."""
         filt = _filt(self)
-        if recursive and filt is not None and filt.virtual and (
-            await filt.afolder(self)
+        if (
+            recursive
+            and filt is not None
+            and filt.virtual
+            and (await filt.afolder(self))
         ):
             raise _tree_out(self, member)
 
@@ -2345,13 +2441,15 @@ class AsyncFilteredMixin(FilterStateMixin):
         filt = _filt(self)
         if filt is None:
             return super().staged(  # type: ignore[misc]
-                copy=copy, replace_type=replace_type,
+                copy=copy,
+                replace_type=replace_type,
                 keep_on_failure=keep_on_failure,
             )
         if filt.virtual and filt.cached_folder(self):
             raise _tree_out(self, "replace")
         stage = super(AsyncFilteredMixin, self._bare()).staged(  # type: ignore[misc]
-            copy=copy, replace_type=replace_type,
+            copy=copy,
+            replace_type=replace_type,
             keep_on_failure=keep_on_failure,
         )
         return _CheckedStage(stage, self) if filt.virtual else stage
@@ -2363,10 +2461,14 @@ class AsyncFilteredMixin(FilterStateMixin):
         *,
         follow_symlinks: bool = True,
         preserve_metadata: bool = False,
-        filter: BidsFilter | Mapping[str, object] | None = None,  # noqa: A002
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> Self:
         return await self._copy(
-            "copy", target, filter, follow_symlinks, preserve_metadata,
+            "copy",
+            target,
+            filter,
+            follow_symlinks,
+            preserve_metadata,
         )
 
     @_with_doc("Copy into `target_dir`, as `AsyncPath.copy_into`.")
@@ -2376,10 +2478,13 @@ class AsyncFilteredMixin(FilterStateMixin):
         *,
         follow_symlinks: bool = True,
         preserve_metadata: bool = False,
-        filter: BidsFilter | Mapping[str, object] | None = None,  # noqa: A002
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> Self:
         return await self._copy(
-            "copy_into", target_dir, filter, follow_symlinks,
+            "copy_into",
+            target_dir,
+            filter,
+            follow_symlinks,
             preserve_metadata,
         )
 
@@ -2388,17 +2493,23 @@ class AsyncFilteredMixin(FilterStateMixin):
         self,
         destination: Any,  # noqa: ANN401
         *,
-        filter: BidsFilter | Mapping[str, object] | None = None,  # noqa: A002
+        filter: BidsFilter | Mapping[str, object] | None = None,
     ) -> Any:  # noqa: ANN401
         return await self._copy("download_to", destination, filter, True, False)
 
     async def _copy(
-        self, member: str, target: Any, given: object,  # noqa: ANN401
-        follow_symlinks: bool, preserve_metadata: bool,
+        self,
+        member: str,
+        target: Any,  # noqa: ANN401
+        given: object,
+        follow_symlinks: bool,
+        preserve_metadata: bool,
     ) -> Any:  # noqa: ANN401
         """Copy, as `member` (`copy`, `copy_into`, `download_to`) does."""
         options = (
-            {} if member == "download_to" else {
+            {}
+            if member == "download_to"
+            else {
                 "follow_symlinks": follow_symlinks,
                 "preserve_metadata": preserve_metadata,
             }
@@ -2416,9 +2527,7 @@ class AsyncFilteredMixin(FilterStateMixin):
         bare = path._bare()
         if not await path.pathinfo.is_dir():
             result = await getattr(bare, member)(target, **options)
-            return result if member == "download_to" else _again(
-                result, filt, target
-            )
+            return result if member == "download_to" else _again(result, filt, target)
         from brainfilter._mode import _ONTO, arequire_listable
         from brainfilter.filter import _gather
 
@@ -2433,7 +2542,10 @@ class AsyncFilteredMixin(FilterStateMixin):
             await arequire_listable(written, _ONTO[member], False)
         outcomes = await _gather(
             lambda pair: _acopy_file(
-                pair[0], pair[1]._bare(), follow_symlinks, preserve_metadata,
+                pair[0],
+                pair[1]._bare(),
+                follow_symlinks,
+                preserve_metadata,
             ),
             pairs,
         )
@@ -2466,21 +2578,20 @@ class _CheckedStage:
             from brainfilter._mode import arequire_listable
 
             try:
-                await arequire_listable(
-                    self._path, "stage a new version of"
-                )
+                await arequire_listable(self._path, "stage a new version of")
                 await self._path._whole("replace")
             except BaseException as error:
-                await self._stage.__aexit__(
-                    type(error), error, error.__traceback__
-                )
+                await self._stage.__aexit__(type(error), error, error.__traceback__)
                 raise
         return await self._stage.__aexit__(*exc)
 
 
 def _pattern(
-    path: Any, pattern: object, case_sensitive: bool | None,  # noqa: ANN401
-    recurse_symlinks: bool, recursive: bool,
+    path: Any,  # noqa: ANN401
+    pattern: object,
+    case_sensitive: bool | None,
+    recurse_symlinks: bool,
+    recursive: bool,
 ) -> _GlobPattern:
     """Read a `glob` (`rglob`, when `recursive`) pattern of a filtered path."""
     from brainfilter.filter import _GlobPattern, _pattern_text
@@ -2505,7 +2616,9 @@ def _owned(owner: Any, call: Any, paths: Iterator[Any]) -> Iterator[Any]:  # noq
 
 
 async def _aowned(
-    owner: Any, call: Any, paths: AsyncIterator[Any],  # noqa: ANN401
+    owner: Any,  # noqa: ANN401
+    call: Any,  # noqa: ANN401
+    paths: AsyncIterator[Any],
 ) -> AsyncIterator[Any]:
     """Yield what an async listing given `filter=` yields (see `_owned`)."""
     filt = _filt(owner)
@@ -2514,7 +2627,9 @@ async def _aowned(
 
 
 def _owned_rows(
-    owner: Any, call: Any, rows: Iterator[tuple],  # noqa: ANN401
+    owner: Any,  # noqa: ANN401
+    call: Any,  # noqa: ANN401
+    rows: Iterator[tuple],
 ) -> Iterator[tuple]:
     """Yield the rows of a walk given `filter=`, with the owner's filter.
 
@@ -2523,20 +2638,18 @@ def _owned_rows(
     """
     filt = _filt(owner)
     for path, dirnames, filenames in rows:
-        yield (
-            owner if path is call else _given(path, filt), dirnames, filenames
-        )
+        yield (owner if path is call else _given(path, filt), dirnames, filenames)
 
 
 async def _aowned_rows(
-    owner: Any, call: Any, rows: AsyncIterator[tuple],  # noqa: ANN401
+    owner: Any,  # noqa: ANN401
+    call: Any,  # noqa: ANN401
+    rows: AsyncIterator[tuple],
 ) -> AsyncIterator[tuple]:
     """Yield the rows of an async walk given `filter=` (see `_owned_rows`)."""
     filt = _filt(owner)
     async for path, dirnames, filenames in rows:
-        yield (
-            owner if path is call else _given(path, filt), dirnames, filenames
-        )
+        yield (owner if path is call else _given(path, filt), dirnames, filenames)
 
 
 def _given(path: Any, filt: _Filtered | None) -> Any:  # noqa: ANN401
@@ -2552,9 +2665,7 @@ def _glob_type(kind: object) -> str | None:
     """Read the `type=` of `glob` and `rglob`: `"file"`, `"dir"` or `None`."""
     if kind is None or (isinstance(kind, str) and kind in _GLOB_TYPES):
         return kind  # type: ignore[return-value]
-    raise ValueError(
-        f"glob type= must be 'file', 'dir' or None, not {kind!r}"
-    )
+    raise ValueError(f"glob type= must be 'file', 'dir' or None, not {kind!r}")
 
 
 def _of_type(paths: Iterator[Any], kind: str | None) -> Iterator[Any]:
@@ -2570,13 +2681,12 @@ def _of_type(paths: Iterator[Any], kind: str | None) -> Iterator[Any]:
     return (path for path in paths if path.pathinfo.is_file())
 
 
-async def _aof_type(
-    paths: AsyncIterator[Any], kind: str | None
-) -> AsyncIterator[Any]:
+async def _aof_type(paths: AsyncIterator[Any], kind: str | None) -> AsyncIterator[Any]:
     """Keep the paths of an unfiltered async glob that are of `kind`."""
     async for path in paths:
         if kind is None or (
-            await path.pathinfo.is_dir() if kind == "dir"
+            await path.pathinfo.is_dir()
+            if kind == "dir"
             else await path.pathinfo.is_file()
         ):
             yield path
@@ -2594,7 +2704,10 @@ def _is_kind(kind: str, path: Any, is_dir: bool, is_link: bool) -> bool:  # noqa
 
 
 async def _ais_kind(
-    kind: str, path: Any, is_dir: bool, is_link: bool,  # noqa: ANN401
+    kind: str,
+    path: Any,  # noqa: ANN401
+    is_dir: bool,
+    is_link: bool,
 ) -> bool:
     """Whether an entry of a filtered listing is of `kind`, as a coroutine."""
     if kind == "dir":
@@ -2603,8 +2716,11 @@ async def _ais_kind(
 
 
 def _row(
-    top: Any, rel: tuple[str, ...], directory: Any,  # noqa: ANN401
-    children: list[tuple], filt: _Filtered,
+    top: Any,  # noqa: ANN401
+    rel: tuple[str, ...],
+    directory: Any,  # noqa: ANN401
+    children: list[tuple],
+    filt: _Filtered,
 ) -> tuple[Any, list[str], list[str]]:
     """Return a row of a filtered walk: `(path, dirnames, filenames)`.
 
@@ -2613,30 +2729,30 @@ def _row(
     """
     path = top if not rel else _handed(directory, filt, top.mode)
     dirnames = [
-        child.name for child, is_dir, is_link in children
-        if is_dir and not is_link
+        child.name for child, is_dir, is_link in children if is_dir and not is_link
     ]
     filenames = [
-        child.name for child, is_dir, is_link in children
-        if not is_dir or is_link
+        child.name for child, is_dir, is_link in children if not is_dir or is_link
     ]
     return path, dirnames, filenames
 
 
 def _below_row(
-    rel: tuple[str, ...], dirnames: list[str], children: list[tuple],
+    rel: tuple[str, ...],
+    dirnames: list[str],
+    children: list[tuple],
 ) -> list[tuple[tuple[str, ...], Any]]:
     """Return the folders a walk goes into next, as `dirnames` now holds them.
 
     A symbolic link to a folder is not walked into, as in `os.walk`.
     """
     folders = {
-        child.name: child for child, is_dir, is_link in children
+        child.name: child
+        for child, is_dir, is_link in children
         if is_dir and not is_link
     }
     return [
-        ((*rel, name), folders[name])
-        for name in reversed(dirnames) if name in folders
+        ((*rel, name), folders[name]) for name in reversed(dirnames) if name in folders
     ]
 
 
@@ -2649,16 +2765,12 @@ _GROUP_PARTS = ("datatype", "suffix", "extension")
 def _group_keys(entities: tuple[object, ...]) -> tuple[str, ...]:
     """Check the entities of `groupby`."""
     for key in entities:
-        if not isinstance(key, str) or not key.isidentifier() \
-                or key != key.lower():
+        if not isinstance(key, str) or not key.isidentifier() or key != key.lower():
             raise ValueError(
-                f"groupby takes entity names (`sub`, `ses`, `task`...), "
-                f"not {key!r}"
+                f"groupby takes entity names (`sub`, `ses`, `task`...), not {key!r}"
             )
         if key == "kind":
-            raise ValueError(
-                "groupby lists data files only: it cannot group by `kind`"
-            )
+            raise ValueError("groupby lists data files only: it cannot group by `kind`")
     if len(set(entities)) != len(entities):
         raise ValueError(f"an entity is given twice: {entities!r}")
     return tuple(entities)  # type: ignore[arg-type]
@@ -2668,7 +2780,8 @@ def _group_labels(path: Any, keys: tuple[str, ...]) -> tuple[str | None, ...]:  
     """Return the labels of a data file (of its recording) for `keys`."""
     recording = path.recording
     return tuple(
-        (getattr(recording, key) or None) if key in _GROUP_PARTS
+        (getattr(recording, key) or None)
+        if key in _GROUP_PARTS
         else recording._label(key)
         for key in keys
     )
@@ -2679,14 +2792,11 @@ def _group_order(labels: tuple[str | None, ...]) -> tuple:
     return tuple((label is not None, label or "") for label in labels)
 
 
-def _group_filter(
-    keys: tuple[str, ...], labels: tuple[str | None, ...]
-) -> BidsFilter:
+def _group_filter(keys: tuple[str, ...], labels: tuple[str | None, ...]) -> BidsFilter:
     """Return the filter of one group: its labels, `Missing` for `None`."""
     from brainfilter.conditions import Missing
     from brainfilter.filter import BidsFilter
 
-    return BidsFilter(**{
-        key: Missing if label is None else label
-        for key, label in zip(keys, labels)
-    })
+    return BidsFilter(
+        **{key: Missing if label is None else label for key, label in zip(keys, labels)}
+    )
