@@ -1567,6 +1567,54 @@ class FilteredMixin(FilterStateMixin):
             if pattern.match(rel, is_dir):
                 yield rel, _handed(path, filt, self.mode), is_dir, is_link
 
+    def groupby(
+        self, *entities: str
+    ) -> Iterator[tuple[tuple[str | None, ...], Self]]:
+        """Group the data files the path selects by the labels of entities.
+
+        ```python
+        ds = BidsPath("ds").with_filter(datatype="anat")
+        for (sub, ses), path in ds.groupby("sub", "ses"):
+            ...                         # path: ds, filtered to sub and ses
+        dict(ds.groupby("sub"))         # {("01",): ..., ("02",): ...}
+        [p for _, p in ds.groupby("sub")]
+        ```
+
+        The data files that the path selects (its listing, as `rglob`
+        gives it, kept to `kind="data"`: no sidecar, table or dataset
+        file) are grouped by their labels of `entities`: those of the
+        name, else (`sub`, `ses`) of the `sub-<label>/` and
+        `ses-<label>/` folders above it; a file inside a directory
+        recording has the labels of the recording. `datatype`, `suffix`
+        and `extension` group too. A file without one of them has `None`
+        for it: a dataset without sessions gives `("01", None)`.
+
+        Each group is yielded once, in sorted order (`None` first), as
+        its labels and this path with one more filter: the labels, and
+        `Missing` for a `None`. Labels are strings, as written. With no
+        entity, the one group is `((), self)`, if anything is selected.
+
+        The whole selection is listed before the first group is yielded.
+
+        Raises
+        ------
+        ValueError
+            If an entity is not a lower-case name, is `kind`, or is
+            given twice.
+        """
+        keys = _group_keys(entities)
+        return self._grouped(keys)
+
+    def _grouped(
+        self, keys: tuple[str, ...]
+    ) -> Iterator[tuple[tuple[str | None, ...], Self]]:
+        found = {
+            _group_labels(path, keys)
+            for path in self.rglob("*", type="file", filter={"kind": "data"})
+        }
+        for labels in sorted(found, key=_group_order):
+            yield labels, self.with_filter(_group_filter(keys, labels))
+
     def walk(
         self,
         top_down: bool = True,
@@ -2029,6 +2077,24 @@ class AsyncFilteredMixin(FilterStateMixin):
         ):
             if pattern.match(rel, is_dir):
                 yield rel, _handed(path, filt, self.mode), is_dir, is_link
+
+    def groupby(
+        self, *entities: str
+    ) -> AsyncIterator[tuple[tuple[str | None, ...], Self]]:
+        """Group the data files the path selects (see `BidsPath.groupby`)."""
+        keys = _group_keys(entities)
+        return self._agrouped(keys)
+
+    async def _agrouped(
+        self, keys: tuple[str, ...]
+    ) -> AsyncIterator[tuple[tuple[str | None, ...], Self]]:
+        found = set()
+        async for path in self.rglob(
+            "*", type="file", filter={"kind": "data"}
+        ):
+            found.add(_group_labels(path, keys))
+        for labels in sorted(found, key=_group_order):
+            yield labels, self.with_filter(_group_filter(keys, labels))
 
     def walk(
         self,
@@ -2572,3 +2638,55 @@ def _below_row(
         ((*rel, name), folders[name])
         for name in reversed(dirnames) if name in folders
     ]
+
+
+# --- groupby ----------------------------------------------------------
+
+#: What `groupby` reads from a name besides its entities
+_GROUP_PARTS = ("datatype", "suffix", "extension")
+
+
+def _group_keys(entities: tuple[object, ...]) -> tuple[str, ...]:
+    """Check the entities of `groupby`."""
+    for key in entities:
+        if not isinstance(key, str) or not key.isidentifier() \
+                or key != key.lower():
+            raise ValueError(
+                f"groupby takes entity names (`sub`, `ses`, `task`...), "
+                f"not {key!r}"
+            )
+        if key == "kind":
+            raise ValueError(
+                "groupby lists data files only: it cannot group by `kind`"
+            )
+    if len(set(entities)) != len(entities):
+        raise ValueError(f"an entity is given twice: {entities!r}")
+    return tuple(entities)  # type: ignore[arg-type]
+
+
+def _group_labels(path: Any, keys: tuple[str, ...]) -> tuple[str | None, ...]:  # noqa: ANN401
+    """Return the labels of a data file (of its recording) for `keys`."""
+    recording = path.recording
+    return tuple(
+        (getattr(recording, key) or None) if key in _GROUP_PARTS
+        else recording._label(key)
+        for key in keys
+    )
+
+
+def _group_order(labels: tuple[str | None, ...]) -> tuple:
+    """Sort key of groups: `None` first, then by label."""
+    return tuple((label is not None, label or "") for label in labels)
+
+
+def _group_filter(
+    keys: tuple[str, ...], labels: tuple[str | None, ...]
+) -> BidsFilter:
+    """Return the filter of one group: its labels, `Missing` for `None`."""
+    from brainfilter.conditions import Missing
+    from brainfilter.filter import BidsFilter
+
+    return BidsFilter(**{
+        key: Missing if label is None else label
+        for key, label in zip(keys, labels)
+    })
